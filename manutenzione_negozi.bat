@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=03/12/2026-3"
+set "VERSIONE=03/12/2026-4"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -1537,6 +1537,8 @@ function ScaricaFileUfficio {
         $chiave = $f.id + '|' + $f.ver
         if ($ricevuti -contains $chiave) { continue }
         if ((Get-Date) -ge $fine) { Log 'File dall ufficio: tempo finito, continuo la prossima notte'; break }
+        # senza l impronta MD5 di Google non posso garantire che arrivi intero: non lo scarico
+        if ([string]$f.md5 -notmatch '^[0-9a-fA-F]{32}$') { Log ('File dall ufficio: ' + $f.nome + ' saltato, Google non da il controllo MD5 (e un documento Google o una scorciatoia?)'); StatoFileGoogle $f 'saltato: senza controllo MD5'; continue }
         $part = Join-Path $cart ($f.id + '_' + $f.ver + '.part')
         $tot = [int64]$f.byte
         $fatti = [int64]0
@@ -1585,7 +1587,7 @@ function ScaricaFileUfficio {
             if ($err) { break }
             continue
         }
-        if ($f.md5 -and (Get-FileHash -LiteralPath $part -Algorithm MD5).Hash.ToLower() -ne ([string]$f.md5).ToLower()) {
+        if ((Get-Item -LiteralPath $part).Length -ne $tot -or (Get-FileHash -LiteralPath $part -Algorithm MD5).Hash.ToLower() -ne ([string]$f.md5).ToLower()) {
             Remove-Item -LiteralPath $part -Force
             Log ('File dall ufficio: ' + $f.nome + ' arrivato rovinato (controllo MD5), lo riscarico la prossima notte')
             StatoFileGoogle $f 'arrivato rovinato, lo riscarica'
@@ -1604,7 +1606,7 @@ function ScaricaFileUfficio {
         Add-Content -LiteralPath $fr -Value $chiave
         $ricevuti += $chiave
         Log ('File dall ufficio: ' + $nome + ' (' + [math]::Round($tot / 1MB) + ' MB) messo sul desktop nella cartella File ufficio (' + $min + ' min)')
-        StatoFileGoogle $f 'OK'
+        StatoFileGoogle $f 'OK (intero, controllato)'
     }
 }
 # Aggiornamento automatico: se su Google c e una versione piu nuova la scarica e la installa alle 02:30 (FAI TUTTO automatico)

@@ -239,7 +239,7 @@ $web = Start-Job -ArgumentList $M -ScriptBlock {
         elseif ($tipo -eq 'aggiornamento') {
             if ($modo -eq 'NESSUNO') { $txt = 'NESSUNO' } elseif ($modo -eq 'SPAZZATURA') { $txt = '<html>pagina di errore di Google</html>' } else { $txt = [IO.File]::ReadAllText($modo) }
         } elseif ($tipo -eq 'file') {
-            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Sort-Object Name)) { $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $h } })
+            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Sort-Object Name)) { $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); if ($f.Name -eq 'senzamd5.bin') { $h = '' }; @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $(if ($h) { $h } else { 't123' }) } })
             $txt = ConvertTo-Json @{ file = $lst } -Depth 4 -Compress
         } elseif ($tipo -eq 'pezzo') {
             $n = 0; if (Test-Path "$M\web_pezzi.txt") { $n = [int](Get-Content "$M\web_pezzi.txt") }
@@ -318,6 +318,12 @@ $rnd3 = New-Object byte[] (1MB); [IO.File]::WriteAllBytes("$M\finto_drive\nuovo.
 ComeSystem 'file6' (@("`$env:FILE_RISERVA_GB = '100000'") + $fu) 5
 Write-Host ('   pezzi chiesti (0): ' + (Pezzi)); NuoveRighe $n0
 Remove-Item "$M\finto_drive\nuovo.bin" -Force
+Write-Host '--- notte 7: file senza controllo MD5 -> NON va sul desktop'
+$n0 = @(Get-Content $logf).Count
+[IO.File]::WriteAllBytes("$M\finto_drive\senzamd5.bin", (New-Object byte[] 1000))
+ComeSystem 'file7' $fu 5
+Write-Host ('   pezzi chiesti (0): ' + (Pezzi) + ', sul desktop: ' + (Test-Path (Join-Path $desk 'senzamd5.bin'))); NuoveRighe $n0
+Remove-Item "$M\finto_drive\senzamd5.bin" -Force
 Write-Host '--- stati mandati a Google:'
 Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' } | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
 
