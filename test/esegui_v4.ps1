@@ -55,7 +55,8 @@ function Veloci($titolo) {
     $c = @(Blocchi @()) + @(
         "foreach (`$v in @(VociVeloci)) { `$k = Get-Item -LiteralPath `$v[0] -ErrorAction SilentlyContinue; `$x = if (`$k -and (`$k.GetValueNames() -contains `$v[1])) { `$k.GetValue(`$v[1]) } else { '(assente)' }; Write-Host ('   ' + `$v[1] + ' = ' + `$x + '   [' + `$v[0] + ']') }",
         "foreach (`$t in @(AttivitaVeloci)) { `$d = DividiAttivita `$t; `$x = Get-ScheduledTask -TaskPath `$d[0] -TaskName `$d[1] -ErrorAction SilentlyContinue; Write-Host ('   attivita ' + `$d[1] + ': ' + `$(if (`$x) { `$x.State } else { '(non esiste)' })) }",
-        "Write-Host ('   Teredo = ' + (Get-NetTeredoConfiguration).Type)")
+        "Write-Host ('   Teredo = ' + (Get-NetTeredoConfiguration).Type)",
+        "Write-Host ('   WSAIFabricSvc = ' + (Get-CimInstance Win32_Service -Filter `"Name='WSAIFabricSvc'`").StartMode)")
     Set-Content "$M\prova_veloci.ps1" -Value $c -Encoding UTF8
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$M\prova_veloci.ps1"
 }
@@ -72,6 +73,8 @@ function StatoSql($titolo) {
     $rd = $c.ExecuteReader(); while ($rd.Read()) { Write-Host ('   ' + $rd.GetString(0)) }; $rd.Close()
     $c.CommandText = "SELECT servicename + ' | ' + service_account + ' | IFI ' + instant_file_initialization_enabled FROM sys.dm_server_services WHERE filename LIKE '%sqlservr.exe%'"; Write-Host ('   ' + $c.ExecuteScalar())
     $c.CommandText = "SELECT CAST(COUNT(*) AS varchar(20)) + ' righe, checksum ' + CAST(CHECKSUM_AGG(BINARY_CHECKSUM(*)) AS varchar(20)) FROM NegozioTest.dbo.Scontrini"; Write-Host ('   DATI NegozioTest.Scontrini (devono restare uguali): ' + $c.ExecuteScalar())
+    $c.CommandText = "SELECT STUFF((SELECT ', ' + d.name + ' ' + d.recovery_model_desc + ' VLF ' + CAST((SELECT COUNT(*) FROM sys.dm_db_log_info(d.database_id)) AS varchar(10)) + ' log ' + CAST((SELECT SUM(size) * 8 / 1024 FROM sys.master_files WHERE database_id = d.database_id AND type = 1) AS varchar(10)) + ' MB' FROM sys.databases d WHERE d.name LIKE 'Negozio%' ORDER BY d.name FOR XML PATH('')), 1, 2, '')"; Write-Host ('   LOG: ' + $c.ExecuteScalar())
+    $c.CommandText = "SELECT CAST(COUNT(*) AS varchar(20)) + ' righe, checksum ' + CAST(CHECKSUM_AGG(BINARY_CHECKSUM(*)) AS varchar(20)) FROM NegozioVlf.dbo.Righe"; Write-Host ('   DATI NegozioVlf.Righe (devono restare uguali): ' + $c.ExecuteScalar())
     $c.CommandText = 'DBCC CHECKDB(NegozioTest) WITH NO_INFOMSGS'; try { [void]$c.ExecuteNonQuery(); Write-Host '   CHECKDB NegozioTest: OK' } catch { Write-Host ('   CHECKDB NegozioTest: ERRORE ' + $_.Exception.Message) }
     $cn.Close()
     $sec = Join-Path $env:TEMP 'diritti.inf'; & secedit /export /areas USER_RIGHTS /cfg $sec | Out-Null; Write-Host ('   diritto volume: ' + ((Get-Content $sec | Where-Object { $_ -match '^SeManageVolumePrivilege' }) -join ' '))
@@ -326,6 +329,15 @@ Write-Host ('ultima_pulizia_componenti.txt: ' + (Get-Content "$M\ultima_pulizia_
 Write-Host '--- sql log ---'
 Get-Content "$M\sql_$env:COMPUTERNAME.txt" -Tail 8 | Write-Host
 
+Titolo 'LOG SQL A PEZZETTI: manutenzione SQL come SYSTEM con soglia 50 VLF -> NegozioVlf (SIMPLE) sistemato, NegozioVlfFull (FULL) solo segnalato'
+StatoSql 'PRIMA della sistemazione del log'
+ComeSystem 'vlf' @("`$env:VLF_SOGLIA = '50'", "& 'C:\Manutenzione\manutenzione_sql.ps1'") 30
+Get-Content "$M\sql_$env:COMPUTERNAME.txt" -Tail 14 | Write-Host
+StatoSql 'DOPO la sistemazione del log (NegozioVlf: meno VLF, stessi dati; NegozioVlfFull: uguale)'
+Titolo 'DETTAGLI SQL (diagnosi): priority boost, statistiche automatiche, VLF'
+Set-Content "$M\prova_dettagli.ps1" -Encoding UTF8 -Value (@(Blocchi @()) + @("DettagliSql | ForEach-Object { Write-Host ('   ' + `$_) }", "Write-Host ('   .NET ngen secondi: ' + (OttimizzaNet))"))
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$M\prova_dettagli.ps1"
+
 Titolo 'RIPARAZIONE WINDOWS: stanotte c era la pulizia componenti -> deve essere rimandata'
 Write-Host ('   ' + ((Get-Content $logf | Select-String 'Riparazione Windows') -join ' / '))
 Titolo 'RIPARAZIONE WINDOWS come SYSTEM (pulizia componenti di 7 giorni fa): deve fare DISM + SFC'
@@ -469,8 +481,11 @@ $fr = "$M\backup_originale\registro.xml"
 $nomiA = @('Enabled','DisablePCA','AITEnable','DisableInventory','DisableUAR','Disabled','StartupDelayInMSec','AutoDownload','AllowCloudSearch','ConnectedSearchUseWeb','DisableWebSearch','DisableSearchBoxSuggestions','BingSearchEnabled','workCompleted','Win32PrioritySeparation','SystemResponsiveness','NtfsDisableLastAccessUpdate')
 $r = @(Import-Clixml $fr | Where-Object { $nomiA -notcontains $_.Name }); $r | Export-Clixml $fr
 Remove-Item "$M\backup_originale\attivita_extra.xml" -Force
+$fsv = "$M\backup_originale\servizi.xml"; @(Import-Clixml $fsv | Where-Object { $_.Name -ne 'WSAIFabricSvc' }) | Export-Clixml $fsv
+Write-Host ('WSAIFabricSvc nel backup servizi dopo averlo tolto: ' + [bool](Import-Clixml $fsv | Where-Object { $_.Name -eq 'WSAIFabricSvc' }))
 Write-Host ('Voci nel backup dopo averle tolte: ' + $r.Count)
 Esegui 7 '7_velocizza_backup_vecchio'
+Write-Host ('WSAIFabricSvc nel backup servizi dopo opzione 7: ' + (@(Import-Clixml $fsv | Where-Object { $_.Name -eq 'WSAIFabricSvc' } | ForEach-Object { $_.StartMode }) -join ','))
 Write-Host ('Voci nel backup dopo opzione 7: ' + @(Import-Clixml $fr).Count + '   attivita_extra.xml esiste: ' + (Test-Path "$M\backup_originale\attivita_extra.xml"))
 Esegui 16 '16_ripristina_bis'
 Veloci 'DOPO SECONDO RIPRISTINO (deve essere come PRIMA)'

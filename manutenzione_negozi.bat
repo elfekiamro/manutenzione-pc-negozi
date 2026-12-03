@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=03/12/2026-1"
+set "VERSIONE=03/12/2026-2"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -1758,6 +1758,53 @@ function DisattivaAutoClose($cn) {
     }
     return , ($fatti.ToArray())
 }
+# VLF = pezzi interni del file di log. Con troppi pezzi (oltre 1000) SQL parte piano e le scritture rallentano.
+# Colonne: database, VLF, modello recupero, attesa log, file di log, MB log, nome file log (serve SQL 2016 SP2 o piu nuovo)
+$Q_VLF = "SELECT d.name, COUNT(*), d.recovery_model_desc, d.log_reuse_wait_desc, " +
+    "(SELECT COUNT(*) FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 1), " +
+    "(SELECT SUM(CAST(f.size AS bigint)) * 8 / 1024 FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 1), " +
+    "(SELECT TOP 1 f.name FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 1) " +
+    "FROM sys.databases d CROSS APPLY sys.dm_db_log_info(d.database_id) l " +
+    "WHERE d.database_id > 4 AND d.state_desc = 'ONLINE' AND d.is_read_only = 0 " +
+    "GROUP BY d.name, d.database_id, d.recovery_model_desc, d.log_reuse_wait_desc ORDER BY d.name"
+function SistemaVlf($cn) {
+    $fatti = New-Object System.Collections.Generic.List[string]
+    $soglia = 1000
+    if ($env:VLF_SOGLIA) { $soglia = [int]$env:VLF_SOGLIA }
+    $righe = @()
+    try { $righe = SqlRighe $cn $Q_VLF } catch { return , ($fatti.ToArray()) }
+    foreach ($r in $righe) {
+        $db = [string]$r[0]; $n = [int]$r[1]; $fn = [string]$r[6]
+        if ($n -le $soglia) { continue }
+        if ([string]$r[2] -ne 'SIMPLE') { $fatti.Add($db + ': log con ' + $n + ' VLF, non toccato perche il database e in ' + $r[2]); continue }
+        if ([int]$r[4] -ne 1 -or @('NOTHING', 'CHECKPOINT') -notcontains [string]$r[3]) { $fatti.Add($db + ': log con ' + $n + ' VLF, non toccato adesso (log in uso: ' + $r[3] + ')'); continue }
+        $mb = [int64]$r[5]
+        $giusto = [math]::Max(256, [math]::Min($mb, 8192))
+        $nf = "N'" + $fn.Replace("'", "''") + "'"
+        try {
+            $cn.ChangeDatabase($db)
+            foreach ($k in 1, 2) { SqlEsegui $cn 'CHECKPOINT' 600; SqlEsegui $cn ('DBCC SHRINKFILE (' + $nf + ', 1) WITH NO_INFOMSGS') 600 }
+            $ora = [int64](SqlValore $cn 'SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.database_files WHERE type = 1')
+            if ($ora -lt $giusto) { SqlEsegui $cn ('ALTER DATABASE ' + (Q $db) + ' MODIFY FILE (NAME = ' + $nf + ', SIZE = ' + $giusto + 'MB)') 900 }
+            $dopo = [int](SqlValore $cn 'SELECT COUNT(*) FROM sys.dm_db_log_info(DB_ID())')
+            $fatti.Add($db + ': log riorganizzato, VLF da ' + $n + ' a ' + $dopo + ' (log ' + $mb + ' MB -> ' + [math]::Max($ora, $giusto) + ' MB)')
+        } catch { $fatti.Add('ERRORE riorganizzazione log ' + $db + ': ' + $_.Exception.Message) }
+        finally { try { $cn.ChangeDatabase('master') } catch { } }
+    }
+    return , ($fatti.ToArray())
+}
+# Dopo un aggiornamento di .NET Windows deve ricompilare i programmi (TS Retail compreso): lo faccio di notte,
+# cosi la mattina la cassa parte subito invece di farlo mentre si lavora
+function OttimizzaNet {
+    $t0 = Get-Date
+    foreach ($d in @('Framework64', 'Framework')) {
+        $e = Join-Path $env:WINDIR ('Microsoft.NET\' + $d + '\v4.0.30319\ngen.exe')
+        if (Test-Path -LiteralPath $e) { & $e executeQueuedItems /nologo /silent | Out-Null }
+    }
+    $sec = [math]::Round(((Get-Date) - $t0).TotalSeconds)
+    if ($sec -ge 60) { Log ('Programmi .NET ricompilati dopo un aggiornamento (' + $sec + ' secondi)') }
+    return $sec
+}
 # Crescita dei file a 64 MB (non a 1 MB o a percentuale) e verifica pagine CHECKSUM, con copia dei valori originali
 function SistemaFileSql($cn, $server) {
     $fatti = New-Object System.Collections.Generic.List[string]
@@ -1934,19 +1981,25 @@ function DettagliSql {
         if (-not $cn) { $r += ($i.Server + ': non raggiungibile'); continue }
         try {
             $v = @{}
-            foreach ($x in (SqlRighe $cn "SELECT name, CAST(value_in_use AS int) FROM sys.configurations WHERE name IN ('cost threshold for parallelism', 'optimize for ad hoc workloads', 'max degree of parallelism', 'max server memory (MB)')")) { $v[[string]$x[0]] = $x[1] }
+            foreach ($x in (SqlRighe $cn "SELECT name, CAST(value_in_use AS int) FROM sys.configurations WHERE name IN ('cost threshold for parallelism', 'optimize for ad hoc workloads', 'max degree of parallelism', 'max server memory (MB)', 'priority boost')")) { $v[[string]$x[0]] = $x[1] }
             $ifi = '?'
             try { $ifi = [string](SqlValore $cn "SELECT TOP 1 instant_file_initialization_enabled FROM sys.dm_server_services WHERE filename LIKE '%sqlservr.exe%'") } catch { }
             $avvio = ''
             try { $avvio = ([datetime](SqlValore $cn 'SELECT sqlserver_start_time FROM sys.dm_os_sys_info')).ToString('dd/MM HH:mm') } catch { }
             $r += ($i.Server + ' - SQL ' + $i.Versione + ' ' + $i.Edizione + ' ' + $i.Patch + ' (acceso dal ' + $avvio + ')')
-            $r += ('  soglia parallelismo ' + $v['cost threshold for parallelism'] + ', ad hoc ' + $v['optimize for ad hoc workloads'] + ', MAXDOP ' + $v['max degree of parallelism'] + ', memoria max ' + $v['max server memory (MB)'] + ' MB, inizializzazione veloce file ' + $ifi)
+            $r += ('  soglia parallelismo ' + $v['cost threshold for parallelism'] + ', ad hoc ' + $v['optimize for ad hoc workloads'] + ', MAXDOP ' + $v['max degree of parallelism'] + ', memoria max ' + $v['max server memory (MB)'] + ' MB, inizializzazione veloce file ' + $ifi + ', priority boost ' + $v['priority boost'] + ' (giusto 0)')
             foreach ($x in (SqlRighe $cn ("SELECT d.name, d.compatibility_level, d.recovery_model_desc, d.page_verify_option_desc, d.is_read_committed_snapshot_on, " +
                 "(SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.master_files WHERE database_id = d.database_id AND type = 0), " +
-                "(SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.master_files WHERE database_id = d.database_id AND type = 1), d.collation_name " +
-                "FROM sys.databases d WHERE d.database_id > 4 ORDER BY d.name"))) {
-                $r += ('  ' + $x[0] + ': livello ' + $x[1] + ', ' + $x[2] + ', verifica ' + $x[3] + ', RCSI ' + $x[4] + ', dati ' + $x[5] + ' MB, log ' + $x[6] + ' MB, ' + $x[7])
+                "(SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.master_files WHERE database_id = d.database_id AND type = 1), d.collation_name, " +
+                "d.is_auto_create_stats_on, d.is_auto_update_stats_on FROM sys.databases d WHERE d.database_id > 4 ORDER BY d.name"))) {
+                $st = 'statistiche automatiche OK'
+                if (-not [bool]$x[8] -or -not [bool]$x[9]) { $st = 'ATTENZIONE statistiche automatiche spente (crea ' + $x[8] + ', aggiorna ' + $x[9] + ')' }
+                $r += ('  ' + $x[0] + ': livello ' + $x[1] + ', ' + $x[2] + ', verifica ' + $x[3] + ', RCSI ' + $x[4] + ', dati ' + $x[5] + ' MB, log ' + $x[6] + ' MB, ' + $x[7] + ', ' + $st)
             }
+            try {
+                $vl = @(); foreach ($x in (SqlRighe $cn $Q_VLF)) { $vl += ([string]$x[0] + ' ' + $x[1]) }
+                $r += ('  pezzi del log (VLF, buono sotto 1000): ' + ($vl -join ', '))
+            } catch { }
             $lat = @()
             foreach ($x in (SqlRighe $cn ("SELECT DB_NAME(s.database_id), SUM(s.num_of_reads), SUM(s.io_stall_read_ms), SUM(s.num_of_writes), SUM(s.io_stall_write_ms) " +
                 "FROM sys.dm_io_virtual_file_stats(NULL, NULL) s WHERE s.database_id > 4 OR s.database_id = 2 GROUP BY s.database_id ORDER BY 1"))) {
@@ -2322,11 +2375,16 @@ foreach ($i in $istanze) {
             }
             SqlEsegui $cn 'EXEC sp_updatestats'
             $chk = 'OK'
-            try { SqlEsegui $cn 'DBCC CHECKDB WITH NO_INFOMSGS, PHYSICAL_ONLY' } catch { $chk = 'PROBLEMI - ' + $_.Exception.Message }
+            # controllo completo se il database e piccolo (sotto 20 GB, ci mette pochi minuti), altrimenti solo quello fisico
+            $tipo = 'DBCC CHECKDB WITH NO_INFOMSGS, PHYSICAL_ONLY'
+            if ([int64](SqlValore $cn 'SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.database_files WHERE type = 0') -lt 20480) { $tipo = 'DBCC CHECKDB WITH NO_INFOMSGS'; $chk = 'OK (completo)' }
+            try { SqlEsegui $cn $tipo } catch { $chk = 'PROBLEMI - ' + $_.Exception.Message }
             $min = [math]::Round(((Get-Date) - $t0).TotalMinutes, 1)
             Scrivi ($i.Server + ' | ' + $db + ' | indici ricostruiti ' + $reb + ', riordinati ' + $reo + ', errori ' + $err + ' | statistiche OK | integrita ' + $chk + ' | ' + $min + ' min')
         } catch { Scrivi ('ERRORE su ' + $db + ': ' + $_.Exception.Message) }
     }
+    try { $cn.ChangeDatabase('master') } catch { }
+    foreach ($x in (SistemaVlf $cn)) { Scrivi ($i.Server + ' | ' + $x) }
     $cn.Close()
 }
 Scrivi '===== FINE ====='
@@ -2498,7 +2556,7 @@ $reg | Export-Clixml -LiteralPath (Join-Path $b 'registro.xml')
 $tc = Get-NetTeredoConfiguration
 if ($tc) { Set-Content -LiteralPath (Join-Path $b 'teredo.txt') -Value ([string]$tc.Type) }
 
-$svc = foreach ($n in @('DiagTrack', 'dmwappushservice', 'SysMain', 'WSearch', 'MapsBroker', 'RetailDemo', 'WerSvc', 'lfsvc', 'Fax', 'XblAuthManager', 'XblGameSave', 'XboxNetApiSvc', 'XboxGipSvc', 'w32time', 'WinDefend', 'wuauserv', 'bits')) {
+$svc = foreach ($n in @('DiagTrack', 'dmwappushservice', 'SysMain', 'WSearch', 'MapsBroker', 'RetailDemo', 'WerSvc', 'lfsvc', 'Fax', 'XblAuthManager', 'XblGameSave', 'XboxNetApiSvc', 'XboxGipSvc', 'w32time', 'WinDefend', 'wuauserv', 'bits', 'WSAIFabricSvc')) {
     $s = Get-CimInstance Win32_Service -Filter ("Name='" + $n + "'")
     if ($s) { [pscustomobject]@{ Name = $n; StartMode = $s.StartMode; Delayed = [bool]$s.DelayedAutoStart; State = $s.State } }
 }
@@ -3439,6 +3497,7 @@ foreach ($x in $pr) {
     Log ('Controllo giornaliero: ' + $x.Chiave + ' - ' + $x.Testo)
     Avviso $x.Chiave $x.Testo
 }
+$null = OttimizzaNet
 ControllaAggiornamento
 #FINE_CONTROLLOJOB
 
@@ -3655,6 +3714,14 @@ $fa = Join-Path $b 'attivita_extra.xml'
 if ((Test-Path -LiteralPath $b) -and -not (Test-Path -LiteralPath $fa)) { @(FotoAttivita) | Export-Clixml -LiteralPath $fa }
 $ft = Join-Path $b 'teredo.txt'
 if ((Test-Path -LiteralPath $b) -and -not (Test-Path -LiteralPath $ft)) { $tc = Get-NetTeredoConfiguration; if ($tc) { Set-Content -LiteralPath $ft -Value ([string]$tc.Type) } }
+# Servizio AI di Windows 11 (WSAIFabricSvc): resta installato ma parte solo se serve, cosi non tiene occupata memoria
+$ai = Get-CimInstance Win32_Service -Filter "Name='WSAIFabricSvc'"
+$fs = Join-Path $b 'servizi.xml'
+if ($ai -and (Test-Path -LiteralPath $fs)) {
+    $sv = @(Import-Clixml -LiteralPath $fs)
+    if (-not ($sv | Where-Object { $_.Name -eq 'WSAIFabricSvc' })) { $sv += [pscustomobject]@{ Name = 'WSAIFabricSvc'; StartMode = $ai.StartMode; Delayed = [bool]$ai.DelayedAutoStart; State = $ai.State }; $sv | Export-Clixml -LiteralPath $fs }
+}
+if ($ai -and $ai.StartMode -eq 'Auto') { & sc.exe config WSAIFabricSvc start= demand | Out-Null; Write-Host '       - servizio AI di Windows (WSAIFabricSvc) parte solo quando serve' }
 
 foreach ($v in @(VociVeloci)) {
     $tipo = 'DWord'; if ($v.Count -gt 3) { $tipo = $v[3] }

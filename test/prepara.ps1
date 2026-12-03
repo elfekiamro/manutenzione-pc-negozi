@@ -31,6 +31,19 @@ Write-Host ('Frammentazione PK: ' + (Sql "SELECT MAX(avg_fragmentation_in_percen
 Write-Host ('AUTO_CLOSE NegozioTest: ' + (Sql "SELECT is_auto_close_on FROM sys.databases WHERE name='NegozioTest'"))
 Write-Host ('Lingua installazione SQL: ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\Setup').Language)
 
+Write-Host '=== Database con il log a pezzetti (tanti VLF): NegozioVlf in SIMPLE, NegozioVlfFull in FULL ==='
+foreach ($x in @(@('NegozioVlf', 'SIMPLE'), @('NegozioVlfFull', 'FULL'))) {
+    $d = $x[0]
+    Sql ("CREATE DATABASE $d") | Out-Null
+    Sql ("ALTER DATABASE $d SET RECOVERY " + $x[1] + "; ALTER DATABASE $d MODIFY FILE (NAME = N'" + $d + "_log', FILEGROWTH = 1MB)") | Out-Null
+    Sql "CREATE TABLE dbo.Righe (Id int IDENTITY PRIMARY KEY, Testo char(900) NOT NULL); INSERT INTO dbo.Righe (Testo) SELECT TOP (110000) CAST(NEWID() AS char(36)) FROM sys.all_objects a CROSS JOIN sys.all_objects b" $d | Out-Null
+    Write-Host ($d + ': VLF ' + (Sql 'SELECT COUNT(*) FROM sys.dm_db_log_info(DB_ID())' $d) + ', log MB ' + (Sql 'SELECT SUM(size) * 8 / 1024 FROM sys.database_files WHERE type = 1' $d) + ', ' + (Sql "SELECT recovery_model_desc FROM sys.databases WHERE name = DB_NAME()" $d))
+}
+
+Write-Host '=== Finto servizio AI di Windows 11 (WSAIFabricSvc, avvio automatico) ==='
+& sc.exe create WSAIFabricSvc binPath= "$env:SystemRoot\System32\notepad.exe" start= auto DisplayName= "Finto WSAIFabricSvc"
+Write-Host ('WSAIFabricSvc: ' + (Get-CimInstance Win32_Service -Filter "Name='WSAIFabricSvc'").StartMode)
+
 Write-Host '=== Installo SSMS 22 (stesso link e comando del file) ==='
 $t0 = Get-Date
 $bs = Join-Path $env:TEMP 'vs_SSMS.exe'
