@@ -8,7 +8,13 @@ Write-Host '=== Sistema ==='
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
 Write-Host '=== Installo SQL Server Express ==='
 $t0 = Get-Date
-choco install sql-server-express -y --no-progress | Select-Object -Last 15
+foreach ($prova in 1..3) {
+    choco install sql-server-express -y --no-progress --force | Select-Object -Last 15
+    if (Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue) { break }
+    Write-Host ('Installazione SQL fallita (tentativo ' + $prova + '), riprovo tra 30 secondi')
+    Start-Sleep 30
+}
+if (-not (Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) { Write-Host 'SQL Server Express non installato: test inutile, mi fermo'; exit 1 }
 Write-Host ('Installazione SQL: ' + [int]((Get-Date) - $t0).TotalMinutes + ' min')
 Get-Service *SQL* | Format-Table Name, Status, StartType -AutoSize
 Write-Host ('Versione: ' + (Sql 'SELECT @@VERSION'))
