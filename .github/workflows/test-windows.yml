@@ -1,0 +1,39 @@
+name: Test manutenzione negozi (Windows)
+# Repository pubblico: i minuti di Actions sono gratuiti
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepara ambiente (SQL 2022 Express, database di prova)
+        shell: powershell
+        env:
+          SALTA_SSMS: '1'
+        run: .\test\prepara.ps1
+      - name: Test email, attivita notturne, log, stato
+        shell: powershell
+        run: .\test\esegui_v4.ps1
+      - name: Test copia in C:\Manutenzione
+        shell: powershell
+        run: .\test\esegui_copia.ps1
+      - name: Copia risultati
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force risultati | Out-Null
+          Copy-Item C:\Manutenzione -Destination risultati\Manutenzione -Recurse -Force -ErrorAction SilentlyContinue
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-${{ matrix.os }}
+          path: risultati

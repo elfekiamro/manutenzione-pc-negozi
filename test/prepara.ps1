@@ -1,0 +1,66 @@
+$ErrorActionPreference = 'Continue'
+function Sql($q, $db = 'master') {
+    $cn = New-Object System.Data.SqlClient.SqlConnection ("Server=.\SQLEXPRESS;Database=$db;Integrated Security=True;Connect Timeout=30")
+    $cn.Open(); $c = $cn.CreateCommand(); $c.CommandTimeout = 600; $c.CommandText = $q
+    $r = $c.ExecuteScalar(); $cn.Close(); return $r
+}
+Write-Host '=== Sistema ==='
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
+Write-Host '=== Installo SQL Server Express ==='
+$t0 = Get-Date
+choco install sql-server-express -y --no-progress | Select-Object -Last 15
+Write-Host ('Installazione SQL: ' + [int]((Get-Date) - $t0).TotalMinutes + ' min')
+Get-Service *SQL* | Format-Table Name, Status, StartType -AutoSize
+Write-Host ('Versione: ' + (Sql 'SELECT @@VERSION'))
+Write-Host ('Utente attuale sysadmin: ' + (Sql "SELECT IS_SRVROLEMEMBER('sysadmin')"))
+
+Write-Host '=== Database di prova (AUTO_CLOSE/AUTO_SHRINK ON, indici frammentati) ==='
+Sql "CREATE DATABASE NegozioTest" | Out-Null
+Sql "ALTER DATABASE NegozioTest SET AUTO_CLOSE ON; ALTER DATABASE NegozioTest SET AUTO_SHRINK ON;" | Out-Null
+Sql "CREATE TABLE dbo.Scontrini (Id uniqueidentifier NOT NULL DEFAULT NEWID() PRIMARY KEY CLUSTERED, Data datetime2 DEFAULT SYSDATETIME(), Importo decimal(10,2), Note nvarchar(200)); CREATE INDEX IX_Importo ON dbo.Scontrini(Importo);" 'NegozioTest' | Out-Null
+Sql "DECLARE @i int = 0; WHILE @i < 400 BEGIN INSERT INTO dbo.Scontrini (Importo, Note) SELECT TOP (100) ABS(CHECKSUM(NEWID())) % 10000 / 100.0, REPLICATE('x', 120) FROM sys.all_objects; SET @i += 1; END" 'NegozioTest' | Out-Null
+Sql "CREATE DATABASE NegozioNormale" | Out-Null
+Sql "ALTER DATABASE NegozioTest MODIFY FILE (NAME = N'NegozioTest', FILEGROWTH = 1MB); ALTER DATABASE NegozioTest MODIFY FILE (NAME = N'NegozioTest_log', FILEGROWTH = 10%); ALTER DATABASE NegozioTest SET PAGE_VERIFY TORN_PAGE_DETECTION;" | Out-Null
+Write-Host ('Frammentazione PK: ' + (Sql "SELECT MAX(avg_fragmentation_in_percent) FROM sys.dm_db_index_physical_stats(DB_ID(), NULL, NULL, NULL, 'LIMITED') WHERE page_count > 100" 'NegozioTest'))
+Write-Host ('AUTO_CLOSE NegozioTest: ' + (Sql "SELECT is_auto_close_on FROM sys.databases WHERE name='NegozioTest'"))
+Write-Host ('Lingua installazione SQL: ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\Setup').Language)
+
+Write-Host '=== Installo SSMS 22 (stesso link e comando del file) ==='
+$t0 = Get-Date
+$bs = Join-Path $env:TEMP 'vs_SSMS.exe'
+try { Invoke-WebRequest -Uri 'https://aka.ms/ssms/22/release/vs_SSMS.exe' -OutFile $bs -UseBasicParsing -ErrorAction Stop; Write-Host ('Scaricato: ' + (Get-Item $bs).Length + ' byte, firma: ' + (Get-AuthenticodeSignature $bs).Status) } catch { Write-Host ('ERRORE download SSMS: ' + $_.Exception.Message) }
+if ($env:SALTA_SSMS -eq '1') { Write-Host 'SSMS saltato (test breve)'; Remove-Item $bs -Force -ErrorAction SilentlyContinue }
+if (Test-Path $bs) {
+    $p = Start-Process -FilePath $bs -ArgumentList @('--quiet', '--wait', '--norestart') -WorkingDirectory $env:TEMP -Wait -PassThru
+    Write-Host ('SSMS installazione: codice ' + $p.ExitCode + ' in ' + [int]((Get-Date) - $t0).TotalMinutes + ' min')
+}
+$vsw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (Test-Path $vsw) { & $vsw -all -prerelease -products Microsoft.VisualStudio.Product.SSMS -format json | Out-String | Write-Host }
+
+Write-Host '=== Finto TeamSystem / TS Retail ==='
+New-Item -ItemType Directory -Force 'C:\TeamSystem\TSRetail\bin' | Out-Null
+Copy-Item "$env:SystemRoot\System32\notepad.exe" 'C:\TeamSystem\TSRetail\bin\TSRetail.exe'
+Copy-Item "$env:SystemRoot\System32\notepad.exe" 'C:\TeamSystem\TSRetail\TSRetailService.exe'
+New-Item -ItemType Directory -Force "${env:ProgramFiles(x86)}\TeamSystem\Comunicazioni" | Out-Null
+Copy-Item "$env:SystemRoot\System32\notepad.exe" "${env:ProgramFiles(x86)}\TeamSystem\Comunicazioni\TSComm.exe"
+
+Write-Host '=== Finti OneDrive e Teams all avvio ==='
+$np = "$env:SystemRoot\System32\notepad.exe"
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OneDrive' -Value ('"' + $np + '" /background') -PropertyType String -Force | Out-Null
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'com.squirrel.Teams.Teams' -Value ('"' + $np + '" --processStart') -PropertyType String -Force | Out-Null
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ProgrammaCassa' -Value $np -PropertyType String -Force | Out-Null
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' | Format-List | Out-String | Write-Host
+
+Write-Host '=== Attivita shutdown come nei negozi (utente connesso, 01:00) ==='
+schtasks /Create /TN shutdown /TR "shutdown /s /f /t 0" /SC DAILY /ST 01:00 /F
+Get-ScheduledTask -TaskName shutdown | Select-Object TaskName, @{n='Utente';e={$_.Principal.UserId}}, @{n='Logon';e={$_.Principal.LogonType}} | Format-List
+
+Write-Host '=== Firewall spento e Defender in tempo reale spento (come nei negozi) ==='
+netsh advfirewall set allprofiles state off
+Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+Get-NetFirewallProfile | Format-Table Name, Enabled -AutoSize
+$s = Get-MpComputerStatus -ErrorAction SilentlyContinue
+if ($s) { Write-Host ('Defender attivo: ' + $s.AntivirusEnabled + '  tempo reale: ' + $s.RealTimeProtectionEnabled) } else { Write-Host 'Defender non disponibile' }
+Write-Host ('Fuso orario: ' + (Get-TimeZone).Id)
+powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e
+Write-Host ('Piano energia (come nei negozi): ' + (powercfg /getactivescheme))
