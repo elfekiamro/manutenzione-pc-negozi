@@ -238,7 +238,24 @@ $web = Start-Job -ArgumentList $M -ScriptBlock {
         elseif ($tipo -eq 'accensione') { $txt = 'OK' }
         elseif ($tipo -eq 'aggiornamento') {
             if ($modo -eq 'NESSUNO') { $txt = 'NESSUNO' } elseif ($modo -eq 'SPAZZATURA') { $txt = '<html>pagina di errore di Google</html>' } else { $txt = [IO.File]::ReadAllText($modo) }
-        } else { $txt = 'ERRORE' }
+        } elseif ($tipo -eq 'file') {
+            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Sort-Object Name)) { $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $h } })
+            $txt = ConvertTo-Json @{ file = $lst } -Depth 4 -Compress
+        } elseif ($tipo -eq 'pezzo') {
+            $n = 0; if (Test-Path "$M\web_pezzi.txt") { $n = [int](Get-Content "$M\web_pezzi.txt") }
+            $max = -1; if (Test-Path "$M\web_pezzi_max.txt") { $max = [int](Get-Content "$M\web_pezzi_max.txt") }
+            if ($max -ge 0 -and $n -ge $max) { $txt = 'ERRORE: Drive ha risposto 500 (finto)' }
+            else {
+                $f = Get-ChildItem "$M\finto_drive" -File | Where-Object { ($_.BaseName -replace '[^A-Za-z0-9]', '') -eq $c.Request.QueryString['id'] } | Select-Object -First 1
+                $da = [int64]$c.Request.QueryString['da']; $a = [math]::Min([int64]$c.Request.QueryString['a'], $f.Length - 1)
+                $buf = New-Object byte[] ([int]($a - $da + 1))
+                $s = [IO.File]::OpenRead($f.FullName); $s.Position = $da; $letti = 0; while ($letti -lt $buf.Length) { $letti += $s.Read($buf, $letti, $buf.Length - $letti) }; $s.Close()
+                if ((Test-Path "$M\web_rovina.txt") -and $da -eq 0 -and $c.Request.QueryString['id'] -eq 'rovinato') { $buf[0] = $buf[0] -bxor 255 }
+                $txt = [Convert]::ToBase64String($buf)
+                Set-Content "$M\web_pezzi.txt" ($n + 1)
+            }
+        } elseif ($tipo -eq 'statofile') { $txt = 'OK' }
+        else { $txt = 'ERRORE' }
         $b = [Text.Encoding]::UTF8.GetBytes($txt)
         $c.Response.ContentType = 'text/plain; charset=utf-8'
         $c.Response.OutputStream.Write($b, 0, $b.Length)
@@ -253,6 +270,57 @@ Esegui 21 '21_google'
 $env:GOOGLE_URL = ''
 Write-Host ('   google.txt: ' + (Get-Content "$M\google.txt" -ErrorAction SilentlyContinue))
 Attivita 'Avvio PC' | Write-Host
+Titolo 'FILE DALL UFFICIO: attivita notturna + Drive finto (file da 30 MB a pezzi da 8 MB e listino piccolo)'
+Attivita 'File dall ufficio' | Write-Host
+New-Item -ItemType Directory -Force "$M\finto_drive" | Out-Null
+$rnd = New-Object byte[] (30MB + 12345); (New-Object Random 7).NextBytes($rnd); [IO.File]::WriteAllBytes("$M\finto_drive\grande.bin", $rnd)
+Set-Content "$M\finto_drive\listino prezzi.txt" -Value ('prezzi versione 1 ' * 500)
+$desk = 'C:\Users\Public\Desktop\File ufficio'
+$fu = @("`$env:FILE_SUBITO = '1'", "`$env:FILE_ATTESA = '1'", "& 'C:\Manutenzione\file_ufficio.ps1'")
+function Pezzi { $x = 0; if (Test-Path "$M\web_pezzi.txt") { $x = [int](Get-Content "$M\web_pezzi.txt") }; Remove-Item "$M\web_pezzi.txt" -Force -ErrorAction SilentlyContinue; $x }
+function StatoDesk {
+    foreach ($n in 'grande.bin', 'listino prezzi.txt', 'rovinato.bin') {
+        $o = "$M\finto_drive\$n"; $d = Join-Path $desk $n
+        Write-Host ('   ' + $n + ': ' + $(if (Test-Path $d) { if (-not (Test-Path $o)) { 'sul desktop' } elseif ((Get-FileHash $d).Hash -eq (Get-FileHash $o).Hash) { 'sul desktop, UGUALE all originale' } else { 'sul desktop, DIVERSO!' } } else { 'non sul desktop' }))
+    }
+    Write-Host ('   pezzi a meta: ' + (@(Get-ChildItem "$M\file_ufficio" -Filter *.part -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + [math]::Round($_.Length / 1MB) + ' MB' }) -join ', '))
+}
+$n0 = @(Get-Content $logf).Count; Remove-Item "$M\web_richieste.txt" -Force -ErrorAction SilentlyContinue
+Write-Host '--- notte 1: Google si ferma dopo 2 pezzi -> deve fermarsi al 53% e riprovare la notte dopo'
+Set-Content "$M\web_pezzi_max.txt" 2
+ComeSystem 'file1' $fu 5
+Remove-Item "$M\web_pezzi_max.txt" -Force
+Write-Host ('   pezzi chiesti: ' + (Pezzi)); NuoveRighe $n0; StatoDesk
+$n0 = @(Get-Content $logf).Count
+Write-Host '--- notte 2: Google risponde -> riprende da 16 MB (solo 2 pezzi) + listino'
+ComeSystem 'file2' $fu 5
+Write-Host ('   pezzi chiesti (devono essere 3): ' + (Pezzi)); NuoveRighe $n0; StatoDesk
+Write-Host ('   permessi cartella: ' + ((@(& icacls $desk) -match 'Users|Utenti|S-1-5-32-545') -join ' '))
+$n0 = @(Get-Content $logf).Count
+Write-Host '--- notte 3: niente di nuovo -> 0 pezzi'
+ComeSystem 'file3' $fu 5
+Write-Host ('   pezzi chiesti (0): ' + (Pezzi)); NuoveRighe $n0
+$n0 = @(Get-Content $logf).Count
+Write-Host '--- notte 4: listino cambiato in Drive + file nuovo arrivato rovinato -> listino nuovo sul desktop, rovinato NO'
+Set-Content "$M\finto_drive\listino prezzi.txt" -Value ('prezzi versione 2 ' * 600)
+$rnd2 = New-Object byte[] (3MB); (New-Object Random 9).NextBytes($rnd2); [IO.File]::WriteAllBytes("$M\finto_drive\rovinato.bin", $rnd2)
+New-Item -ItemType File -Force "$M\web_rovina.txt" | Out-Null
+ComeSystem 'file4' $fu 5
+Remove-Item "$M\web_rovina.txt" -Force
+Write-Host ('   pezzi chiesti: ' + (Pezzi)); NuoveRighe $n0; StatoDesk
+$n0 = @(Get-Content $logf).Count
+Write-Host '--- notte 5: rovinato riscaricato giusto'
+ComeSystem 'file5' $fu 5
+Write-Host ('   pezzi chiesti: ' + (Pezzi)); NuoveRighe $n0; StatoDesk
+$n0 = @(Get-Content $logf).Count
+Write-Host '--- notte 6: file nuovo ma spazio insufficiente (riserva finta 100000 GB) -> non scarica, avviso'
+$rnd3 = New-Object byte[] (1MB); [IO.File]::WriteAllBytes("$M\finto_drive\nuovo.bin", $rnd3)
+ComeSystem 'file6' (@("`$env:FILE_RISERVA_GB = '100000'") + $fu) 5
+Write-Host ('   pezzi chiesti (0): ' + (Pezzi)); NuoveRighe $n0
+Remove-Item "$M\finto_drive\nuovo.bin" -Force
+Write-Host '--- stati mandati a Google:'
+Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' } | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
+
 Titolo 'SEGNALE DI ACCENSIONE come SYSTEM (attivita vera Avvio PC, dispositivi messi da parte): Google finto deve ricevere pc, negozio, versione e AnyDesk'
 Move-Item "$M\dispositivi.txt" "$M\dispositivi_via.txt" -Force
 schtasks /Run /TN 'Avvio PC' | Out-Null; Aspetta 'Avvio PC' 5
@@ -471,6 +539,7 @@ Write-Host ('   versione: ' + (Get-Content "$M\versione.txt" -Raw).Trim())
 
 Esegui 16 '16_ripristina'
 foreach ($n in 'shutdown', 'Manutenzione SQL', 'Pulizia settimanale', 'Controllo giornaliero', 'Diagnosi PC', 'Diagnosi PC riprendi', 'Controllo dispositivi', 'Segnale accensione', 'Avvio PC', 'Aggiornamento manutenzione') { Attivita $n | Write-Host }
+Write-Host ('   File dall ufficio dopo ripristino (deve essere ASSENTE): ' + $(if (Get-ScheduledTask -TaskName 'File dall ufficio' -ErrorAction SilentlyContinue) { 'PRESENTE' } else { 'ASSENTE' }) + ', file sul desktop rimasti: ' + @(Get-ChildItem 'C:\Users\Public\Desktop\File ufficio' -File -ErrorAction SilentlyContinue).Count)
 Write-Host ('   Avvio PC dopo ripristino (deve essere ASSENTE): ' + $(if (Get-ScheduledTask -TaskName 'Avvio PC' -ErrorAction SilentlyContinue) { 'PRESENTE' } else { 'ASSENTE' }))
 
 Veloci 'DOPO RIPRISTINO (deve essere come PRIMA)'

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=03/12/2026-2"
+set "VERSIONE=03/12/2026-3"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -292,11 +292,13 @@ goto fine_op
 
 :op_google
 call :scrivi_script AVVIOJOB "%LOGDIR%\avvio.ps1"
+call :scrivi_script FILEJOB "%LOGDIR%\file_ufficio.ps1"
 call :esegui_ps GOOGLE
 goto fine_op
 
 :op_dispositivi
 call :scrivi_script AVVIOJOB "%LOGDIR%\avvio.ps1"
+call :scrivi_script FILEJOB "%LOGDIR%\file_ufficio.ps1"
 call :esegui_ps DISPOSITIVI
 goto fine_op
 
@@ -492,6 +494,7 @@ if %errorlevel% neq 0 (
 echo       OK - controllo ogni notte alle %ORA_CONTROLLO%, avviso per email se trova un problema
 >>"%LOG%" echo [%date% %time%] Controllo giornaliero impostato alle %ORA_CONTROLLO%
 call :scrivi_script AVVIOJOB "%LOGDIR%\avvio.ps1"
+call :scrivi_script FILEJOB "%LOGDIR%\file_ufficio.ps1"
 call :esegui_ps AVVIOATTIVITA
 exit /b
 
@@ -1461,6 +1464,7 @@ function AttivitaAvvio {
     foreach ($vf in 'dispositivi.ps1', 'segnale.ps1') { Remove-Item -LiteralPath (Join-Path (CartellaManutenzione) $vf) -Force }
     $google = [bool](LeggiGoogle)
     $disp = @(LeggiDispositivi).Count
+    $fileUff = AttivitaFileUfficio $google
     if (-not $google -and $disp -eq 0) {
         if (Get-ScheduledTask -TaskName 'Avvio PC') { Unregister-ScheduledTask -TaskName 'Avvio PC' -Confirm:$false }
         return 'controllo del mattino non attivo (niente dispositivi e niente Google)'
@@ -1474,8 +1478,134 @@ function AttivitaAvvio {
     $cosa = @()
     if ($google) { $cosa += 'segnale a Google' }
     if ($disp -gt 0) { $cosa += ('controllo di ' + $disp + ' dispositivi') }
-    try { Register-ScheduledTask -TaskName 'Avvio PC' -Action $az -Trigger $t1, $t2 -Principal $pr -Settings $im -Force -ErrorAction Stop | Out-Null; 'ogni mattina (all accensione e alle 10:30): ' + ($cosa -join ' + ') }
+    try { Register-ScheduledTask -TaskName 'Avvio PC' -Action $az -Trigger $t1, $t2 -Principal $pr -Settings $im -Force -ErrorAction Stop | Out-Null; 'ogni mattina (all accensione e alle 10:30): ' + ($cosa -join ' + ') + $fileUff }
     catch { 'ERRORE: attivita del mattino non impostata - ' + $_.Exception.Message }
+}
+# --- File mandati dall ufficio: cartella Drive "File per i negozi" (TUTTI, oppure quella col nome del negozio) ---
+# Ogni notte alle 01:30 il PC li scarica a pezzi (riprende da dove era rimasto) e li mette sul desktop, cartella "File ufficio".
+# Non li apre e non li installa: li mette solo li.
+$PEZZO_FILE = 8MB
+function AttivitaFileUfficio($google) {
+    if (-not $google) {
+        if (Get-ScheduledTask -TaskName 'File dall ufficio') { Unregister-ScheduledTask -TaskName 'File dall ufficio' -Confirm:$false }
+        return ''
+    }
+    $az = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path (CartellaManutenzione) 'file_ufficio.ps1') + '"')
+    $tr = New-ScheduledTaskTrigger -Daily -At '01:30'
+    $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
+    $im = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    try { Register-ScheduledTask -TaskName 'File dall ufficio' -Action $az -Trigger $tr -Principal $pr -Settings $im -Force -ErrorAction Stop | Out-Null; ' | file dall ufficio: ogni notte alle 01:30 sul desktop' }
+    catch { ' | ERRORE attivita file dall ufficio: ' + $_.Exception.Message }
+}
+function CartellaFileUfficio {
+    $d = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'File ufficio'
+    if ($env:FILE_UFFICIO_CARTELLA) { $d = $env:FILE_UFFICIO_CARTELLA }
+    if (-not (Test-Path -LiteralPath $d)) {
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        # tutti gli utenti del PC possono aprire, spostare e cancellare i file
+        & icacls.exe $d /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    }
+    $d
+}
+function StatoFileGoogle($f, $stato) {
+    $p = DatiPC
+    $p['tipo'] = 'statofile'; $p['id'] = $f.id; $p['nome'] = $f.nome; $p['stato'] = $stato
+    $null = ChiamaGoogle $p 30
+}
+function ScaricaFileUfficio {
+    $ProgressPreference = 'SilentlyContinue'
+    if (-not (LeggiGoogle)) { return }
+    # alle 03:50 smetto (alle 4 il PC si spegne): quello che manca lo scarica la notte dopo
+    $fine = (Get-Date).Date.AddHours(3).AddMinutes(50)
+    if ((Get-Date) -ge $fine) { $fine = (Get-Date).AddHours(2) }
+    if ($env:FILE_MINUTI) { $fine = (Get-Date).AddMinutes([int]$env:FILE_MINUTI) }
+    $d = DatiPC
+    $r = ChiamaGoogle (@{ tipo = 'file'; pc = $d.pc; negozio = $d.negozio }) 120
+    if (-not $r) { Log ('File dall ufficio: Google non risponde (' + $script:ErroreGoogle + ')'); return }
+    $r = $r.Trim()
+    if (-not $r.StartsWith('{')) { Log ('File dall ufficio: risposta strana da Google (' + $r.Substring(0, [math]::Min(80, $r.Length)) + '). Hai aggiornato lo script Google?'); return }
+    $elenco = @(($r | ConvertFrom-Json).file | Where-Object { $_ -and $_.id -match '^[A-Za-z0-9_-]+$' -and $_.ver -match '^[A-Za-z0-9]+$' })
+    $cart = Join-Path (CartellaManutenzione) 'file_ufficio'
+    New-Item -ItemType Directory -Path $cart -Force | Out-Null
+    $fr = Join-Path $cart 'ricevuti.txt'
+    $ricevuti = @()
+    if (Test-Path -LiteralPath $fr) { $ricevuti = @(Get-Content -LiteralPath $fr) }
+    # pezzi di file tolti da Drive o cambiati nel frattempo: non servono piu
+    $validi = @($elenco | ForEach-Object { $_.id + '_' + $_.ver + '.part' })
+    Get-ChildItem -LiteralPath $cart -Filter '*.part' | Where-Object { $validi -notcontains $_.Name } | Remove-Item -Force
+    foreach ($f in $elenco) {
+        $chiave = $f.id + '|' + $f.ver
+        if ($ricevuti -contains $chiave) { continue }
+        if ((Get-Date) -ge $fine) { Log 'File dall ufficio: tempo finito, continuo la prossima notte'; break }
+        $part = Join-Path $cart ($f.id + '_' + $f.ver + '.part')
+        $tot = [int64]$f.byte
+        $fatti = [int64]0
+        if (Test-Path -LiteralPath $part) { $fatti = [int64](Get-Item -LiteralPath $part).Length }
+        if ($fatti -gt $tot) { Remove-Item -LiteralPath $part -Force; $fatti = 0 }
+        $libero = [int64](Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'").FreeSpace
+        $riserva = 10GB
+        if ($env:FILE_RISERVA_GB) { $riserva = [int64]$env:FILE_RISERVA_GB * 1GB }
+        $serve = $tot - $fatti + $riserva
+        if ($libero -lt $serve) {
+            $t = 'Per scaricare ' + $f.nome + ' (' + [math]::Round($tot / 1GB, 1) + ' GB) servono almeno ' + [math]::Round($serve / 1GB, 1) + ' GB liberi su C:, ce ne sono ' + [math]::Round($libero / 1GB, 1) + '. Libera spazio e la notte dopo riprova da solo.'
+            Log ('File dall ufficio: ' + $t)
+            StatoFileGoogle $f 'spazio insufficiente'
+            Avviso 'Spazio per i file dall ufficio' $t
+            continue
+        }
+        $err = ''
+        $t0 = Get-Date
+        $partenza = $fatti
+        while ($fatti -lt $tot -and (Get-Date) -lt $fine) {
+            $a = [math]::Min($tot, $fatti + $PEZZO_FILE) - 1
+            $dati = $null
+            foreach ($prova in 1..4) {
+                $b = ChiamaGoogle (@{ tipo = 'pezzo'; pc = $d.pc; negozio = $d.negozio; id = $f.id; da = $fatti; a = $a }) 300
+                if ($b -and -not $b.StartsWith('ERRORE')) {
+                    try { $dati = [Convert]::FromBase64String($b.Trim()) } catch { $dati = $null }
+                    if ($dati -and $dati.Length -eq ($a - $fatti + 1)) { break }
+                    $script:ErroreGoogle = 'pezzo arrivato incompleto'
+                } elseif ($b) { $script:ErroreGoogle = $b.Trim() }
+                $dati = $null
+                if ($prova -lt 4) { $att = 20; if ($env:FILE_ATTESA) { $att = [int]$env:FILE_ATTESA }; Start-Sleep -Seconds ($att * $prova) }
+            }
+            if (-not $dati) { $err = $script:ErroreGoogle; break }
+            $s = New-Object System.IO.FileStream($part, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write)
+            try { $s.Write($dati, 0, $dati.Length) } finally { $s.Close() }
+            $fatti += $dati.Length
+            $dati = $null; $b = $null
+        }
+        $min = [math]::Round(((Get-Date) - $t0).TotalMinutes, 1)
+        $mb = [math]::Round(($fatti - $partenza) / 1MB)
+        if ($fatti -lt $tot) {
+            $perc = [math]::Floor($fatti * 100 / $tot)
+            if ($err) { Log ('File dall ufficio: ' + $f.nome + ' fermo al ' + $perc + '% (' + $err + '), riprovo la prossima notte') }
+            else { Log ('File dall ufficio: ' + $f.nome + ' scaricato al ' + $perc + '% (' + $mb + ' MB in ' + $min + ' min), continua la prossima notte') }
+            StatoFileGoogle $f ('in corso ' + $perc + '%')
+            if ($err) { break }
+            continue
+        }
+        if ($f.md5 -and (Get-FileHash -LiteralPath $part -Algorithm MD5).Hash.ToLower() -ne ([string]$f.md5).ToLower()) {
+            Remove-Item -LiteralPath $part -Force
+            Log ('File dall ufficio: ' + $f.nome + ' arrivato rovinato (controllo MD5), lo riscarico la prossima notte')
+            StatoFileGoogle $f 'arrivato rovinato, lo riscarica'
+            continue
+        }
+        $nome = ([string]$f.nome -replace '[\\/:*?"<>|]', '_').Trim()
+        $dest = Join-Path (CartellaFileUfficio) $nome
+        try {
+            if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction Stop }
+            Move-Item -LiteralPath $part -Destination $dest -Force -ErrorAction Stop
+        } catch {
+            Log ('File dall ufficio: ' + $nome + ' scaricato ma non riesco a metterlo sul desktop (forse il vecchio e aperto): ' + $_.Exception.Message)
+            StatoFileGoogle $f 'scaricato, ma il vecchio sul desktop era aperto'
+            continue
+        }
+        Add-Content -LiteralPath $fr -Value $chiave
+        $ricevuti += $chiave
+        Log ('File dall ufficio: ' + $nome + ' (' + [math]::Round($tot / 1MB) + ' MB) messo sul desktop nella cartella File ufficio (' + $min + ' min)')
+        StatoFileGoogle $f 'OK'
+    }
 }
 # Aggiornamento automatico: se su Google c e una versione piu nuova la scarica e la installa alle 02:30 (FAI TUTTO automatico)
 function ControllaAggiornamento {
@@ -1532,6 +1662,7 @@ function Verifica {
         @{ N = 'Pulizia settimanale'; F = 'pulizia_settimanale.ps1'; G = 9; C = 'Pulizia e report del martedi' })
     if ($sql.Count -gt 0) { $lista += @{ N = 'Manutenzione SQL'; F = 'manutenzione_sql.ps1'; G = 9; C = 'Manutenzione SQL del lunedi' } }
     if ((LeggiGoogle) -or (Test-Path -LiteralPath (Join-Path $cart 'dispositivi.txt'))) { $lista += @{ N = 'Avvio PC'; F = 'avvio.ps1'; G = 3; C = 'Controllo del mattino' } }
+    if (LeggiGoogle) { $lista += @{ N = 'File dall ufficio'; F = 'file_ufficio.ps1'; G = 3; C = 'File dall ufficio (notte)' } }
     foreach ($a in $lista) {
         $t = Get-ScheduledTask -TaskName $a.N
         if (-not $t) { V 'NO' $a.C ('attivita "' + $a.N + '" mancante: lancia FAI TUTTO (opzione 1)'); continue }
@@ -2615,6 +2746,8 @@ if ($a) {
     Stop-ScheduledTask -TaskName 'Controllo dispositivi'; Unregister-ScheduledTask -TaskName 'Controllo dispositivi' -Confirm:$false
     Stop-ScheduledTask -TaskName 'Segnale accensione'; Unregister-ScheduledTask -TaskName 'Segnale accensione' -Confirm:$false
     Stop-ScheduledTask -TaskName 'Avvio PC'; Unregister-ScheduledTask -TaskName 'Avvio PC' -Confirm:$false
+    Stop-ScheduledTask -TaskName 'File dall ufficio'; Unregister-ScheduledTask -TaskName 'File dall ufficio' -Confirm:$false
+    Get-ChildItem -LiteralPath (Join-Path $env:LOGDIR 'file_ufficio') -Filter '*.part' | Remove-Item -Force
     Unregister-ScheduledTask -TaskName 'Aggiornamento manutenzione' -Confirm:$false
     Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'diagnosi_in_corso.txt') -Force
     if (-not $a.PuliziaEsisteva) { Stop-ScheduledTask -TaskName 'Pulizia settimanale'; Unregister-ScheduledTask -TaskName 'Pulizia settimanale' -Confirm:$false }
@@ -3227,6 +3360,14 @@ if ($lista.Count -gt 0) {
     }
 }
 #FINE_AVVIOJOB
+#INIZIO_FILEJOB
+# Attivita "File dall ufficio" (creata da manutenzione_negozi.bat): ogni notte alle 01:30
+# scarica i file messi nella cartella Drive "File per i negozi" e li mette sul desktop (cartella "File ufficio")
+$env:LOG = Join-Path $PSScriptRoot ('log_' + $env:COMPUTERNAME + '.txt')
+# i 22 PC non partono tutti nello stesso minuto
+if (-not $env:FILE_SUBITO) { Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 1200) }
+ScaricaFileUfficio
+#FINE_FILEJOB
 #INIZIO_AVVIOATTIVITA
 Write-Host ('       Mattino: ' + (AttivitaAvvio))
 #FINE_AVVIOATTIVITA
