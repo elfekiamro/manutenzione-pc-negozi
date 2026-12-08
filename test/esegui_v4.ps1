@@ -339,7 +339,8 @@ Set-Content "$M\finto_drive\sbagliato.txt.dest" -Value 'C:\NonEsiste\Cartella'
 Set-Content "$M\finto_drive\nuovonome.txt" -Value 'rinominato ok'
 Set-Content "$M\finto_drive\nuovonome.txt.dest" -Value 'C:\FintoTS\Config\rinominato.ini'
 function StatoDest {
-    Write-Host ('   impostazioni.xml = ' + (Get-Content 'C:\FintoTS\Config\impostazioni.xml' -Raw).Trim() + ' | rinominato.ini = ' + $(if (Test-Path 'C:\FintoTS\Config\rinominato.ini') { (Get-Content 'C:\FintoTS\Config\rinominato.ini' -Raw).Trim() } else { '(assente)' }) + ' | in System32: ' + (Test-Path 'C:\Windows\System32\pericoloso.dll') + ' | C:\NonEsiste: ' + (Test-Path 'C:\NonEsiste'))
+    $imp = try { (Get-Content 'C:\FintoTS\Config\impostazioni.xml' -Raw -ErrorAction Stop).Trim() } catch { '(aperto da un programma)' }
+    Write-Host ('   impostazioni.xml = ' + $imp + ' | rinominato.ini = ' + $(if (Test-Path 'C:\FintoTS\Config\rinominato.ini') { (Get-Content 'C:\FintoTS\Config\rinominato.ini' -Raw).Trim() } else { '(assente)' }) + ' | in System32: ' + (Test-Path 'C:\Windows\System32\pericoloso.dll') + ' | C:\NonEsiste: ' + (Test-Path 'C:\NonEsiste'))
     Write-Host ('   copie dei vecchi: ' + (@(Get-ChildItem "$M\file_ufficio\sostituiti" -Recurse -File -Filter *.xml -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name + '\' + $_.Name + ' = ' + (Get-Content $_.FullName -Raw).Trim() }) -join ', '))
 }
 $smk = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
@@ -349,7 +350,7 @@ function Accensione($fai) {
     $resto = @(); $nostri = @()
     for ($i = 0; $i + 1 -lt $v.Count; $i += 2) { if (($v[$i] + $v[$i + 1]) -match 'FintoTS') { $nostri += ,@($v[$i], $v[$i + 1]) } else { $resto += $v[$i], $v[$i + 1] } }
     Write-Host ('   Windows ha in attesa per l accensione: ' + ((@($nostri | ForEach-Object { $_[0] + ' -> ' + $_[1] })) -join ' ; '))
-    if ($fai) { foreach ($p in $nostri) { Move-Item -LiteralPath ($p[0] -replace '^\\\?\?\\', '') -Destination ($p[1] -replace '^!?\\\?\?\\', '') -Force } }
+    if ($fai) { foreach ($p in $nostri) { Move-Item -LiteralPath ($p[0] -replace '^(\*\d+)?!?\\\?\?\\', '') -Destination ($p[1] -replace '^(\*\d+)?!?\\\?\?\\', '') -Force } }
     if ($resto.Count) { Set-ItemProperty $smk PendingFileRenameOperations -Value ([string[]]$resto) -Type MultiString } else { Remove-ItemProperty $smk PendingFileRenameOperations -ErrorAction SilentlyContinue }
 }
 $dopoAcc = @(Blocchi @()) + @("`$env:LOG = 'C:\Manutenzione\log_' + `$env:COMPUTERNAME + '.txt'", "ControllaFileInAttesa")
