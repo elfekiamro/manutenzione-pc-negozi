@@ -342,17 +342,54 @@ function StatoDest {
     Write-Host ('   impostazioni.xml = ' + (Get-Content 'C:\FintoTS\Config\impostazioni.xml' -Raw).Trim() + ' | rinominato.ini = ' + $(if (Test-Path 'C:\FintoTS\Config\rinominato.ini') { (Get-Content 'C:\FintoTS\Config\rinominato.ini' -Raw).Trim() } else { '(assente)' }) + ' | in System32: ' + (Test-Path 'C:\Windows\System32\pericoloso.dll') + ' | C:\NonEsiste: ' + (Test-Path 'C:\NonEsiste'))
     Write-Host ('   copie dei vecchi: ' + (@(Get-ChildItem "$M\file_ufficio\sostituiti" -Recurse -File -Filter *.xml -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name + '\' + $_.Name + ' = ' + (Get-Content $_.FullName -Raw).Trim() }) -join ', '))
 }
-Write-Host '--- notte 8: il vecchio impostazioni.xml e APERTO da un programma -> non lo tocca'
+$smk = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+# finta accensione: faccio io gli spostamenti che Windows farebbe all accensione ($fai = $false: accensione andata male)
+function Accensione($fai) {
+    $v = @((Get-ItemProperty $smk).PendingFileRenameOperations)
+    $resto = @(); $nostri = @()
+    for ($i = 0; $i + 1 -lt $v.Count; $i += 2) { if (($v[$i] + $v[$i + 1]) -match 'FintoTS') { $nostri += ,@($v[$i], $v[$i + 1]) } else { $resto += $v[$i], $v[$i + 1] } }
+    Write-Host ('   Windows ha in attesa per l accensione: ' + ((@($nostri | ForEach-Object { $_[0] + ' -> ' + $_[1] })) -join ' ; '))
+    if ($fai) { foreach ($p in $nostri) { Move-Item -LiteralPath ($p[0] -replace '^\\\?\?\\', '') -Destination ($p[1] -replace '^!?\\\?\?\\', '') -Force } }
+    if ($resto.Count) { Set-ItemProperty $smk PendingFileRenameOperations -Value ([string[]]$resto) -Type MultiString } else { Remove-ItemProperty $smk PendingFileRenameOperations -ErrorAction SilentlyContinue }
+}
+$dopoAcc = @(Blocchi @()) + @("`$env:LOG = 'C:\Manutenzione\log_' + `$env:COMPUTERNAME + '.txt'", "ControllaFileInAttesa")
+Write-Host '--- notte 8: impostazioni.xml e APERTO da un programma (come TS Retail) -> non lo chiude, prepara la sostituzione all accensione'
 $n0 = @(Get-Content $logf).Count
 $blocco = [IO.File]::Open('C:\FintoTS\Config\impostazioni.xml', 'Open', 'Read', 'None')
 ComeSystem 'file8' $fu 5
-$blocco.Close()
 NuoveRighe $n0; StatoDest
-Write-Host '--- notte 9: file libero -> sostituito, vecchio salvato; System32 e cartella inesistente rifiutati'
+Write-Host ('   impostazioni.xml.nuovo pronto: ' + (Test-Path 'C:\FintoTS\Config\impostazioni.xml.nuovo'))
+Write-Host '--- il PC si spegne alle 4 e si riaccende: Windows scambia i file prima dei programmi'
+$blocco.Close()
+Accensione $true
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'acc1' $dopoAcc 3
+NuoveRighe $n0; StatoDest
+Write-Host ('   .nuovo rimasto: ' + (Test-Path 'C:\FintoTS\Config\impostazioni.xml.nuovo') + ', in attesa: ' + (Test-Path "$M\file_ufficio\in_attesa.txt"))
+Write-Host '--- notte 9: niente da rifare per impostazioni.xml; System32 e cartella inesistente sempre rifiutati'
 $n0 = @(Get-Content $logf).Count
 ComeSystem 'file9' $fu 5
 NuoveRighe $n0; StatoDest
 Write-Host ('   elenco sostituiti: ' + ((Get-Content "$M\file_ufficio\sostituiti\elenco.txt" -ErrorAction SilentlyContinue) -join ' / '))
+Write-Host '--- accensione andata MALE: bloccato.cfg aperto, nuova versione preparata, ma all accensione Windows non la mette'
+Set-Content 'C:\FintoTS\Config\bloccato.cfg' -Value 'cfg vecchio'
+Set-Content "$M\finto_drive\bloccato.cfg" -Value 'cfg nuovo'
+Set-Content "$M\finto_drive\bloccato.cfg.dest" -Value 'C:\FintoTS\Config'
+$blocco = [IO.File]::Open('C:\FintoTS\Config\bloccato.cfg', 'Open', 'Read', 'None')
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file9b' $fu 5
+$blocco.Close()
+Accensione $false
+ComeSystem 'acc2' $dopoAcc 3
+NuoveRighe $n0
+Write-Host ('   bloccato.cfg = ' + (Get-Content 'C:\FintoTS\Config\bloccato.cfg' -Raw).Trim() + ' (deve essere ancora il vecchio), .nuovo rimasto: ' + (Test-Path 'C:\FintoTS\Config\bloccato.cfg.nuovo'))
+Write-Host '--- notte dopo: il file e libero -> sostituito subito'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file9c' $fu 5
+NuoveRighe $n0
+Write-Host ('   bloccato.cfg = ' + (Get-Content 'C:\FintoTS\Config\bloccato.cfg' -Raw).Trim() + ' (deve essere il nuovo)')
+Remove-Item "$M\finto_drive\bloccato.cfg", "$M\finto_drive\bloccato.cfg.dest" -Force
+Write-Host ('   spostamenti di Windows rimasti per FintoTS: ' + @(@((Get-ItemProperty $smk).PendingFileRenameOperations) -match 'FintoTS').Count)
 Write-Host '--- notte 10: niente di nuovo -> non risostituisce'
 $n0 = @(Get-Content $logf).Count
 ComeSystem 'file10' $fu 5

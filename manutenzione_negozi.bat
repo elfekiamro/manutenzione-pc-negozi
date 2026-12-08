@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=08/12/2026-2"
+set "VERSIONE=08/12/2026-3"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -1528,6 +1528,49 @@ function DestinazioneFileUfficio($f) {
     if ([IO.Path]::GetExtension($d) -and (Test-Path -LiteralPath $su -PathType Container)) { return @{ Ok = $true; File = $d } }
     @{ Ok = $false; Motivo = 'la cartella ' + $d + ' non esiste su questo PC' }
 }
+# Windows sposta il file alla prossima accensione, prima che parta qualsiasi programma (come fanno gli aggiornamenti)
+function SpostaAllAccensione($da, $a) {
+    if (-not ('Manut.Sposta' -as [type])) {
+        Add-Type -Namespace Manut -Name Sposta -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);'
+    }
+    # 1 = sostituisci se esiste, 4 = alla prossima accensione
+    if (-not [Manut.Sposta]::MoveFileEx($da, $a, 5)) { throw ('Windows non accetta lo spostamento (errore ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error() + ')') }
+}
+function SpostamentiInAttesa {
+    [string]((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations -join "`n")
+}
+# Dopo l accensione: i file da sostituire all accensione sono al loro posto? Lo dico a Google e al log
+function ControllaFileInAttesa {
+    $cart = Join-Path (CartellaManutenzione) 'file_ufficio'
+    $fa = Join-Path $cart 'in_attesa.txt'
+    if (-not (Test-Path -LiteralPath $fa)) { return }
+    $fr = Join-Path $cart 'ricevuti.txt'
+    $pend = SpostamentiInAttesa
+    $restano = @()
+    foreach ($riga in @(Get-Content -LiteralPath $fa)) {
+        $c = $riga -split "`t"
+        if ($c.Count -lt 6) { continue }
+        $chiave = $c[0]; $dest = $c[1]; $md5 = $c[2]; $bk = $c[3]
+        $f = @{ id = $c[4]; nome = $c[5] }
+        $nuovo = $dest + '.nuovo'
+        # il PC non si e ancora riacceso
+        if ($pend.IndexOf($nuovo, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $restano += $riga; continue }
+        $h = $null
+        if (Test-Path -LiteralPath $dest) { try { $h = (Get-FileHash -LiteralPath $dest -Algorithm MD5 -ErrorAction Stop).Hash.ToLower() } catch { $restano += $riga; continue } }
+        if ($h -eq $md5) {
+            Log ('File dall ufficio: ' + $dest + ' sostituito all accensione (il vecchio e in ' + $bk + ')')
+            StatoFileGoogle $f ('OK in ' + $dest + ' (sostituito all accensione, vecchio salvato)')
+            continue
+        }
+        # non e andata: rimetto le cose a posto e riprovo la notte dopo
+        if (-not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $bk)) { Copy-Item -LiteralPath $bk -Destination $dest -Force }
+        Remove-Item -LiteralPath $nuovo -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $fr) { @(Get-Content -LiteralPath $fr | Where-Object { $_ -ne $chiave }) | Set-Content -LiteralPath $fr }
+        Log ('File dall ufficio: ' + $dest + ' NON sostituito all accensione, riprovo stanotte')
+        StatoFileGoogle $f 'non sostituito all accensione: riprova stanotte'
+    }
+    if ($restano.Count -gt 0) { $restano | Set-Content -LiteralPath $fa } else { Remove-Item -LiteralPath $fa -Force }
+}
 function StatoFileGoogle($f, $stato) {
     $p = DatiPC
     $p['tipo'] = 'statofile'; $p['id'] = $f.id; $p['nome'] = $f.nome; $p['stato'] = $stato
@@ -1548,6 +1591,7 @@ function ScaricaFileUfficio {
     $elenco = @(($r | ConvertFrom-Json).file | Where-Object { $_ -and $_.id -match '^[A-Za-z0-9_-]+$' -and $_.ver -match '^[A-Za-z0-9]+$' })
     $cart = Join-Path (CartellaManutenzione) 'file_ufficio'
     New-Item -ItemType Directory -Path $cart -Force | Out-Null
+    ControllaFileInAttesa
     $fr = Join-Path $cart 'ricevuti.txt'
     $ricevuti = @()
     if (Test-Path -LiteralPath $fr) { $ricevuti = @(Get-Content -LiteralPath $fr) }
@@ -1624,9 +1668,43 @@ function ScaricaFileUfficio {
             # il file vecchio e aperto da un programma (es. TS Retail)? Non lo tocco: riprovo la notte dopo
             $usabile = $true
             try { $st = [IO.File]::Open($dest, 'Open', 'ReadWrite', 'None'); $st.Close() } catch { $usabile = $false }
+            if (-not $usabile -and $dove.Desktop) {
+                Log ('File dall ufficio: ' + $dest + ' e aperto, lo sostituisco la prossima notte')
+                StatoFileGoogle $f ('scaricato, ma ' + $nome + ' e aperto: riprova la notte dopo')
+                continue
+            }
             if (-not $usabile) {
-                Log ('File dall ufficio: ' + $dest + ' e aperto da un programma, lo sostituisco la prossima notte')
-                StatoFileGoogle $f ('scaricato, ma ' + $nome + ' e in uso: riprova la notte dopo')
+                # aperto da un programma (es. TS Retail): non lo chiudo. Metto il nuovo accanto e Windows li scambia
+                # alla prossima accensione, prima che parta il programma. Il vecchio va nella cartella dei sostituiti.
+                $nuovo = $dest + '.nuovo'
+                if ((SpostamentiInAttesa).IndexOf($nuovo, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    Log ('File dall ufficio: ' + $dest + ' ha gia una sostituzione che aspetta l accensione, questa versione la metto dopo')
+                    StatoFileGoogle $f 'aspetta: c e gia una sostituzione per la prossima accensione'
+                    continue
+                }
+                $radice = [IO.Path]::GetPathRoot($dest)
+                if ($radice -ieq [IO.Path]::GetPathRoot($cart)) { $bkDir = Join-Path $cart ('sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss')) }
+                else { $bkDir = Join-Path $radice ('Manutenzione_sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss')) }
+                $bk = Join-Path $bkDir $nome
+                try {
+                    Copy-Item -LiteralPath $part -Destination $nuovo -Force -ErrorAction Stop
+                    if ((Get-Item -LiteralPath $nuovo).Length -ne $tot) { throw 'copia incompleta' }
+                    New-Item -ItemType Directory -Path $bkDir -Force | Out-Null
+                    SpostaAllAccensione $dest $bk
+                    SpostaAllAccensione $nuovo $dest
+                } catch {
+                    Remove-Item -LiteralPath $nuovo -Force -ErrorAction SilentlyContinue
+                    Log ('File dall ufficio: ' + $nome + ' non preparato per l accensione: ' + $_.Exception.Message)
+                    StatoFileGoogle $f ('errore: ' + $_.Exception.Message)
+                    continue
+                }
+                Remove-Item -LiteralPath $part -Force
+                Add-Content -LiteralPath (Join-Path $cart 'in_attesa.txt') -Value (@($chiave, $dest, ([string]$f.md5).ToLower(), $bk, $f.id, $f.nome) -join "`t")
+                Add-Content -LiteralPath (Join-Path $cart 'sostituiti\elenco.txt') -Value ((Get-Date -Format 'dd/MM/yyyy HH:mm') + ' | ' + $dest + ' | alla prossima accensione, vecchio in ' + $bk)
+                Add-Content -LiteralPath $fr -Value $chiave
+                $ricevuti += $chiave
+                Log ('File dall ufficio: ' + $dest + ' e aperto da un programma: il nuovo e pronto, Windows lo mette alla prossima accensione')
+                StatoFileGoogle $f 'pronto: lo mette alla prossima accensione (il programma era aperto)'
                 continue
             }
             if (-not $dove.Desktop) {
@@ -3415,6 +3493,8 @@ if ((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).LastWriteTime -
 # Attivita "Avvio PC" (creata da manutenzione_negozi.bat): all accensione e alle 10:30
 # manda il segnale di accensione a Google e controlla che i dispositivi in rete rispondano
 $env:LOG = Join-Path $PSScriptRoot ('log_' + $env:COMPUTERNAME + '.txt')
+# file dell ufficio da sostituire all accensione: sono andati al loro posto?
+try { ControllaFileInAttesa } catch { }
 $lista = @(LeggiDispositivi)
 $segnale = -not (LeggiGoogle)
 $attesa = 20
