@@ -56,7 +56,9 @@ function Veloci($titolo) {
         "foreach (`$v in @(VociVeloci)) { `$k = Get-Item -LiteralPath `$v[0] -ErrorAction SilentlyContinue; `$x = if (`$k -and (`$k.GetValueNames() -contains `$v[1])) { `$k.GetValue(`$v[1]) } else { '(assente)' }; Write-Host ('   ' + `$v[1] + ' = ' + `$x + '   [' + `$v[0] + ']') }",
         "foreach (`$t in @(AttivitaVeloci)) { `$d = DividiAttivita `$t; `$x = Get-ScheduledTask -TaskPath `$d[0] -TaskName `$d[1] -ErrorAction SilentlyContinue; Write-Host ('   attivita ' + `$d[1] + ': ' + `$(if (`$x) { `$x.State } else { '(non esiste)' })) }",
         "Write-Host ('   Teredo = ' + (Get-NetTeredoConfiguration).Type)",
-        "Write-Host ('   WSAIFabricSvc = ' + (Get-CimInstance Win32_Service -Filter `"Name='WSAIFabricSvc'`").StartMode)")
+        "Write-Host ('   WSAIFabricSvc = ' + (Get-CimInstance Win32_Service -Filter `"Name='WSAIFabricSvc'`").StartMode)",
+        "foreach (`$n in 'TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo', 'ExcludeWUDriversInQualityUpdate') { `$k = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue; Write-Host ('   WU ' + `$n + ' = ' + `$(if (`$k -and (`$k.GetValueNames() -contains `$n)) { `$k.GetValue(`$n) } else { '(assente)' })) }",
+        "Write-Host ('   Windows adesso: ' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion)")
     Set-Content "$M\prova_veloci.ps1" -Value $c -Encoding UTF8
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$M\prova_veloci.ps1"
 }
@@ -554,12 +556,15 @@ StatoSql 'DOPO RIPRISTINO (deve essere come PRIMA, IFI N)'
 Titolo 'BACKUP VECCHIO (senza i valori Atlas): opzione 7 li deve aggiungere prima di cambiarli, poi 16 li rimette'
 $fr = "$M\backup_originale\registro.xml"
 $nomiA = @('Enabled','DisablePCA','AITEnable','DisableInventory','DisableUAR','Disabled','StartupDelayInMSec','AutoDownload','AllowCloudSearch','ConnectedSearchUseWeb','DisableWebSearch','DisableSearchBoxSuggestions','BingSearchEnabled','workCompleted','Win32PrioritySeparation','SystemResponsiveness','NtfsDisableLastAccessUpdate')
+$nomiA += @('TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo', 'ExcludeWUDriversInQualityUpdate')
 $r = @(Import-Clixml $fr | Where-Object { $nomiA -notcontains $_.Name }); $r | Export-Clixml $fr
 Remove-Item "$M\backup_originale\attivita_extra.xml" -Force
 $fsv = "$M\backup_originale\servizi.xml"; @(Import-Clixml $fsv | Where-Object { $_.Name -ne 'WSAIFabricSvc' }) | Export-Clixml $fsv
 Write-Host ('WSAIFabricSvc nel backup servizi dopo averlo tolto: ' + [bool](Import-Clixml $fsv | Where-Object { $_.Name -eq 'WSAIFabricSvc' }))
 Write-Host ('Voci nel backup dopo averle tolte: ' + $r.Count)
 Esegui 7 '7_velocizza_backup_vecchio'
+Esegui 4 '4_windows_update_backup_vecchio'
+Write-Host ('Voci Windows Update nel backup dopo opzione 4: ' + @(Import-Clixml $fr | Where-Object { @('TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo', 'ExcludeWUDriversInQualityUpdate') -contains $_.Name }).Count)
 Write-Host ('WSAIFabricSvc nel backup servizi dopo opzione 7: ' + (@(Import-Clixml $fsv | Where-Object { $_.Name -eq 'WSAIFabricSvc' } | ForEach-Object { $_.StartMode }) -join ','))
 Write-Host ('Voci nel backup dopo opzione 7: ' + @(Import-Clixml $fr).Count + '   attivita_extra.xml esiste: ' + (Test-Path "$M\backup_originale\attivita_extra.xml"))
 Esegui 16 '16_ripristina_bis'

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=03/12/2026-4"
+set "VERSIONE=08/12/2026-1"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -560,6 +560,8 @@ reg delete "%WU%\AU" /v NoAutoRebootWithLoggedOnUsers /f >nul 2>&1
 reg add "%WU%" /v SetActiveHours /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "%WU%" /v ActiveHoursStart /t REG_DWORD /d 5 /f >nul 2>&1
 reg add "%WU%" /v ActiveHoursEnd /t REG_DWORD /d %ORA_AGGIORNAMENTI% /f >nul 2>&1
+:: niente nuove versioni di Windows (tipo 26H2) e niente driver da Windows Update: solo aggiornamenti di sicurezza
+call :esegui_ps BLOCCOWU
 net stop wuauserv >nul 2>&1
 net start wuauserv >nul 2>&1
 echo       OK - aggiornamenti e riavvio solo dalle %ORA_AGGIORNAMENTI%:00
@@ -1687,6 +1689,13 @@ function Verifica {
     # Windows Update e antivirus
     $wu = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU').ScheduledInstallTime
     if ($null -ne $wu) { V 'OK' 'Windows Update' ('installa alle ' + $wu + ':00') } else { V 'NO' 'Windows Update' 'orario non impostato: lancia FAI TUTTO (opzione 1)' }
+    $wp = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $ora = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+    $drv = $(if ($wp.ExcludeWUDriversInQualityUpdate -eq 1) { ', driver solo a mano' } else { ', driver ANCORA da Windows Update' })
+    if ($wp.TargetReleaseVersion -eq 1 -and $wp.TargetReleaseVersionInfo) {
+        $st = 'OK'; if ($drv -match 'ANCORA') { $st = 'NO' }
+        V $st 'Versione di Windows' ('bloccata su ' + $wp.TargetReleaseVersionInfo + ' (adesso ' + $ora + ')' + $drv)
+    } else { V 'NO' 'Versione di Windows' ('non bloccata: Windows puo passare da solo a una versione nuova' + $drv + '. Lancia FAI TUTTO') }
     $mp = Get-MpComputerStatus
     if (-not $mp) { V '--' 'Antivirus Defender' 'non disponibile (forse c e un altro antivirus)' }
     elseif (-not $mp.RealTimeProtectionEnabled) { V 'NO' 'Antivirus Defender' 'protezione in tempo reale SPENTA' }
@@ -2211,6 +2220,24 @@ function ElencoSSMS {
 }
 function E22($s) { ($s.channelId -like '*.22.*') -or ([string]$s.catalog.productDisplayVersion -like '22.*') }
 # Ottimizzazioni prese da AtlasOS e Chris Titus (solo quelle sicure per cassa, SQL e cartelle condivise): percorso, nome, valore, tipo (se manca: DWord)
+# Windows resta sulla versione che ha adesso (niente salti tipo 24H2 -> 26H2) e Windows Update non cambia i driver.
+# Gli aggiornamenti di sicurezza del mese e le definizioni dell antivirus continuano ad arrivare.
+function VociBloccoWU {
+    $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $ver = [string]$cv.DisplayVersion
+    if (-not $ver) { $ver = [string]$cv.ReleaseId }
+    $l = @()
+    if ($ver -match '^\d\d[Hh]\d$|^\d{4}$') {
+        $prod = 'Windows 10'
+        if ([int]$cv.CurrentBuild -ge 22000) { $prod = 'Windows 11' }
+        $l += ,@($wu, 'TargetReleaseVersion', 1)
+        $l += ,@($wu, 'ProductVersion', $prod, 'String')
+        $l += ,@($wu, 'TargetReleaseVersionInfo', $ver.ToUpper(), 'String')
+    }
+    $l += ,@($wu, 'ExcludeWUDriversInQualityUpdate', 1)
+    , $l
+}
 function VociVeloci {
     $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows'
     $us = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Orchestrator\UScheduler'
@@ -2683,6 +2710,7 @@ foreach ($x in @(VociAvvio)) { $voci += ,@($x.Chiave, $x.Nome) }
 $voci += ,@('HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\MSTeams_8wekyb3d8bbwe\TeamsTfwStartupTask', 'State')
 foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}')) { if ($k.PSChildName -match '^\d{4}$') { $voci += ,@($k.PSPath, 'PnPCapabilities') } }
 foreach ($v in @(VociVeloci)) { $voci += ,@($v[0], $v[1]) }
+foreach ($v in @(VociBloccoWU)) { $voci += ,@($v[0], $v[1]) }
 $reg = @(FotoRegistro $voci)
 $reg | Export-Clixml -LiteralPath (Join-Path $b 'registro.xml')
 @(FotoAttivita) | Export-Clixml -LiteralPath (Join-Path $b 'attivita_extra.xml')
@@ -3842,6 +3870,27 @@ if (Test-Path -LiteralPath $segno) {
     } catch { Write-Host ('       ERRORE - prima diagnosi non programmata: ' + $_.Exception.Message); Log ('ERRORE programmazione prima diagnosi: ' + $_.Exception.Message) }
 }
 #FINE_DIAGPRIMA
+
+#INIZIO_BLOCCOWU
+$b = Join-Path $env:LOGDIR 'backup_originale'
+$fr = Join-Path $b 'registro.xml'
+$vb = @(VociBloccoWU)
+# backup di una versione vecchia del file: aggiungo questi valori (ancora originali) prima di cambiarli
+if (Test-Path -LiteralPath $fr) {
+    $reg = @(Import-Clixml -LiteralPath $fr)
+    $mancano = @($vb | Where-Object { $v = $_; -not ($reg | Where-Object { $_.Path -eq $v[0] -and $_.Name -eq $v[1] }) })
+    if ($mancano.Count -gt 0) { $reg += @(FotoRegistro $mancano); $reg | Export-Clixml -LiteralPath $fr }
+}
+foreach ($v in $vb) {
+    $tipo = 'DWord'; if ($v.Count -gt 3) { $tipo = $v[3] }
+    if (-not (Test-Path -LiteralPath $v[0])) { New-Item -Path $v[0] -Force | Out-Null }
+    New-ItemProperty -LiteralPath $v[0] -Name $v[1] -Value $v[2] -PropertyType $tipo -Force | Out-Null
+}
+$fisso = @($vb | Where-Object { $_[1] -eq 'TargetReleaseVersionInfo' })
+if ($fisso.Count -gt 0) { Write-Host ('      OK - Windows resta su ' + (@($vb | Where-Object { $_[1] -eq 'ProductVersion' })[0][2]) + ' ' + $fisso[0][2] + ': niente nuove versioni da sole') }
+Write-Host '      OK - i driver non li cambia piu Windows Update (solo aggiornamenti di sicurezza)'
+Log ('Windows Update: versione bloccata su ' + $(if ($fisso.Count -gt 0) { $fisso[0][2] } else { '-' }) + ', driver esclusi')
+#FINE_BLOCCOWU
 
 #INIZIO_VELOCE
 # Ottimizzazioni prese da AtlasOS e Chris Titus, solo quelle sicure per una cassa
