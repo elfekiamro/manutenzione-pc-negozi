@@ -2236,7 +2236,8 @@ function VociBloccoWU {
         $l += ,@($wu, 'TargetReleaseVersionInfo', $ver.ToUpper(), 'String')
     }
     $l += ,@($wu, 'ExcludeWUDriversInQualityUpdate', 1)
-    , $l
+    # una coppia per volta (come VociVeloci): chi chiama fa @(VociBloccoWU)
+    foreach ($x in $l) { , $x }
 }
 function VociVeloci {
     $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows'
