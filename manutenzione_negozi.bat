@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=08/12/2026-1"
+set "VERSIONE=08/12/2026-2"
 title Manutenzione PC negozi
 
 :: ==================================================
@@ -1509,6 +1509,25 @@ function CartellaFileUfficio {
     }
     $d
 }
+# Dove va un file: la "Descrizione" del file su Drive puo contenere una cartella (es. C:\TeamSystem Software\Config)
+# o il percorso completo del file. Vuota = desktop, cartella "File ufficio".
+# Restituisce @{ Ok; File (percorso finale); Motivo }
+function DestinazioneFileUfficio($f) {
+    $nome = ([string]$f.nome -replace '[\\/:*?"<>|]', '_').Trim()
+    $d = ([string]$f.dest).Trim().Trim('"').Trim()
+    if (-not $d) { return @{ Ok = $true; File = (Join-Path (CartellaFileUfficio) $nome); Desktop = $true } }
+    if ($d -notmatch '^[A-Za-z]:\\' -or $d -match '[*?"<>|]' -or $d -match '\\\.\.(\\|$)' -or $d.Length -gt 240) { return @{ Ok = $false; Motivo = 'percorso non valido (deve essere tipo C:\cartella)' } }
+    try { $d = [IO.Path]::GetFullPath($d).TrimEnd('\') } catch { return @{ Ok = $false; Motivo = 'percorso non valido' } }
+    # cartelle di Windows e di questo programma: mai
+    $vietate = @($env:WINDIR, (Join-Path $env:SystemDrive 'System Volume Information'), (Join-Path $env:SystemDrive '$Recycle.Bin'), (Join-Path $env:SystemDrive 'Boot'), (Join-Path $env:ProgramData 'Microsoft'), (CartellaManutenzione))
+    foreach ($v in $vietate) { if ($v -and ($d -eq $v.TrimEnd('\') -or $d.StartsWith($v.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) { return @{ Ok = $false; Motivo = 'cartella protetta: ' + $v } } }
+    if ($d.Length -le 3) { return @{ Ok = $false; Motivo = 'non metto file nella radice del disco' } }
+    if (Test-Path -LiteralPath $d -PathType Container) { return @{ Ok = $true; File = (Join-Path $d $nome) } }
+    # percorso completo di un file (anche con un nome diverso), in una cartella che esiste
+    $su = Split-Path -Parent $d
+    if ([IO.Path]::GetExtension($d) -and (Test-Path -LiteralPath $su -PathType Container)) { return @{ Ok = $true; File = $d } }
+    @{ Ok = $false; Motivo = 'la cartella ' + $d + ' non esiste su questo PC' }
+}
 function StatoFileGoogle($f, $stato) {
     $p = DatiPC
     $p['tipo'] = 'statofile'; $p['id'] = $f.id; $p['nome'] = $f.nome; $p['stato'] = $stato
@@ -1537,8 +1556,11 @@ function ScaricaFileUfficio {
     Get-ChildItem -LiteralPath $cart -Filter '*.part' | Where-Object { $validi -notcontains $_.Name } | Remove-Item -Force
     foreach ($f in $elenco) {
         $chiave = $f.id + '|' + $f.ver
+        if (([string]$f.dest).Trim()) { $chiave += '|' + ([string]$f.dest).Trim().ToLower() }
         if ($ricevuti -contains $chiave) { continue }
         if ((Get-Date) -ge $fine) { Log 'File dall ufficio: tempo finito, continuo la prossima notte'; break }
+        $dove = DestinazioneFileUfficio $f
+        if (-not $dove.Ok) { Log ('File dall ufficio: ' + $f.nome + ' NON scaricato: ' + $dove.Motivo); StatoFileGoogle $f ('NON messo: ' + $dove.Motivo); continue }
         # senza l impronta MD5 di Google non posso garantire che arrivi intero: non lo scarico
         if ([string]$f.md5 -notmatch '^[0-9a-fA-F]{32}$') { Log ('File dall ufficio: ' + $f.nome + ' saltato, Google non da il controllo MD5 (e un documento Google o una scorciatoia?)'); StatoFileGoogle $f 'saltato: senza controllo MD5'; continue }
         $part = Join-Path $cart ($f.id + '_' + $f.ver + '.part')
@@ -1595,20 +1617,50 @@ function ScaricaFileUfficio {
             StatoFileGoogle $f 'arrivato rovinato, lo riscarica'
             continue
         }
-        $nome = ([string]$f.nome -replace '[\\/:*?"<>|]', '_').Trim()
-        $dest = Join-Path (CartellaFileUfficio) $nome
+        $dest = $dove.File
+        $nome = Split-Path -Leaf $dest
+        $salvato = ''
+        if (Test-Path -LiteralPath $dest) {
+            # il file vecchio e aperto da un programma (es. TS Retail)? Non lo tocco: riprovo la notte dopo
+            $usabile = $true
+            try { $st = [IO.File]::Open($dest, 'Open', 'ReadWrite', 'None'); $st.Close() } catch { $usabile = $false }
+            if (-not $usabile) {
+                Log ('File dall ufficio: ' + $dest + ' e aperto da un programma, lo sostituisco la prossima notte')
+                StatoFileGoogle $f ('scaricato, ma ' + $nome + ' e in uso: riprova la notte dopo')
+                continue
+            }
+            if (-not $dove.Desktop) {
+                # copia del vecchio, per poterlo rimettere
+                $bk = Join-Path $cart ('sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
+                New-Item -ItemType Directory -Path $bk -Force | Out-Null
+                Copy-Item -LiteralPath $dest -Destination (Join-Path $bk $nome) -Force
+                Add-Content -LiteralPath (Join-Path $cart 'sostituiti\elenco.txt') -Value ((Get-Date -Format 'dd/MM/yyyy HH:mm') + ' | ' + $dest + ' | vecchio in ' + (Join-Path $bk $nome))
+                $salvato = ', il vecchio e in ' + (Join-Path $bk $nome)
+            }
+        }
+        $tmp = $dest + '.nuovo'
         try {
+            # prima lo copio accanto con un altro nome, controllo che sia intero, poi lo scambio col vecchio
+            Copy-Item -LiteralPath $part -Destination $tmp -Force -ErrorAction Stop
+            if ((Get-Item -LiteralPath $tmp).Length -ne $tot) { throw 'copia incompleta' }
             if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction Stop }
-            Move-Item -LiteralPath $part -Destination $dest -Force -ErrorAction Stop
+            Move-Item -LiteralPath $tmp -Destination $dest -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $part -Force
         } catch {
-            Log ('File dall ufficio: ' + $nome + ' scaricato ma non riesco a metterlo sul desktop (forse il vecchio e aperto): ' + $_.Exception.Message)
-            StatoFileGoogle $f 'scaricato, ma il vecchio sul desktop era aperto'
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            Log ('File dall ufficio: ' + $nome + ' scaricato ma non riesco a metterlo in ' + $dest + ': ' + $_.Exception.Message)
+            StatoFileGoogle $f ('scaricato, ma non riesco a metterlo al suo posto: ' + $_.Exception.Message)
             continue
         }
         Add-Content -LiteralPath $fr -Value $chiave
         $ricevuti += $chiave
-        Log ('File dall ufficio: ' + $nome + ' (' + [math]::Round($tot / 1MB) + ' MB) messo sul desktop nella cartella File ufficio (' + $min + ' min)')
-        StatoFileGoogle $f 'OK (intero, controllato)'
+        if ($dove.Desktop) {
+            Log ('File dall ufficio: ' + $nome + ' (' + [math]::Round($tot / 1MB) + ' MB) messo sul desktop nella cartella File ufficio (' + $min + ' min)')
+            StatoFileGoogle $f 'OK (intero, controllato)'
+        } else {
+            Log ('File dall ufficio: ' + $nome + ' (' + [math]::Round($tot / 1MB) + ' MB) messo in ' + $dest + $salvato)
+            StatoFileGoogle $f ('OK in ' + $dest + $(if ($salvato) { ' (vecchio salvato)' } else { '' }))
+        }
     }
 }
 # Aggiornamento automatico: se su Google c e una versione piu nuova la scarica e la installa alle 02:30 (FAI TUTTO automatico)

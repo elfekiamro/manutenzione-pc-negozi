@@ -241,7 +241,7 @@ $web = Start-Job -ArgumentList $M -ScriptBlock {
         elseif ($tipo -eq 'aggiornamento') {
             if ($modo -eq 'NESSUNO') { $txt = 'NESSUNO' } elseif ($modo -eq 'SPAZZATURA') { $txt = '<html>pagina di errore di Google</html>' } else { $txt = [IO.File]::ReadAllText($modo) }
         } elseif ($tipo -eq 'file') {
-            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Sort-Object Name)) { $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); if ($f.Name -eq 'senzamd5.bin') { $h = '' }; @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $(if ($h) { $h } else { 't123' }) } })
+            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Where-Object { $_.Extension -ne '.dest' } | Sort-Object Name)) { $ds = ''; if (Test-Path ($f.FullName + '.dest')) { $ds = (Get-Content ($f.FullName + '.dest') -Raw).Trim() }; $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); if ($f.Name -eq 'senzamd5.bin') { $h = '' }; @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $(if ($h) { $h } else { 't123' }); dest = $ds } })
             $txt = ConvertTo-Json @{ file = $lst } -Depth 4 -Compress
         } elseif ($tipo -eq 'pezzo') {
             $n = 0; if (Test-Path "$M\web_pezzi.txt") { $n = [int](Get-Content "$M\web_pezzi.txt") }
@@ -326,6 +326,39 @@ $n0 = @(Get-Content $logf).Count
 ComeSystem 'file7' $fu 5
 Write-Host ('   pezzi chiesti (0): ' + (Pezzi) + ', sul desktop: ' + (Test-Path (Join-Path $desk 'senzamd5.bin'))); NuoveRighe $n0
 Remove-Item "$M\finto_drive\senzamd5.bin" -Force
+
+Titolo 'FILE DALL UFFICIO IN UNA CARTELLA PRECISA (Descrizione su Drive): sostituisce il vecchio e lo salva'
+New-Item -ItemType Directory -Force 'C:\FintoTS\Config' | Out-Null
+Set-Content 'C:\FintoTS\Config\impostazioni.xml' -Value '<vecchio/>'
+Set-Content "$M\finto_drive\impostazioni.xml" -Value '<nuovo versione="2"/>'
+Set-Content "$M\finto_drive\impostazioni.xml.dest" -Value 'C:\FintoTS\Config\'
+Set-Content "$M\finto_drive\pericoloso.dll" -Value 'x'
+Set-Content "$M\finto_drive\pericoloso.dll.dest" -Value 'C:\Windows\System32'
+Set-Content "$M\finto_drive\sbagliato.txt" -Value 'x'
+Set-Content "$M\finto_drive\sbagliato.txt.dest" -Value 'C:\NonEsiste\Cartella'
+Set-Content "$M\finto_drive\nuovonome.txt" -Value 'rinominato ok'
+Set-Content "$M\finto_drive\nuovonome.txt.dest" -Value 'C:\FintoTS\Config\rinominato.ini'
+function StatoDest {
+    Write-Host ('   impostazioni.xml = ' + (Get-Content 'C:\FintoTS\Config\impostazioni.xml' -Raw).Trim() + ' | rinominato.ini = ' + $(if (Test-Path 'C:\FintoTS\Config\rinominato.ini') { (Get-Content 'C:\FintoTS\Config\rinominato.ini' -Raw).Trim() } else { '(assente)' }) + ' | in System32: ' + (Test-Path 'C:\Windows\System32\pericoloso.dll') + ' | C:\NonEsiste: ' + (Test-Path 'C:\NonEsiste'))
+    Write-Host ('   copie dei vecchi: ' + (@(Get-ChildItem "$M\file_ufficio\sostituiti" -Recurse -File -Filter *.xml -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name + '\' + $_.Name + ' = ' + (Get-Content $_.FullName -Raw).Trim() }) -join ', '))
+}
+Write-Host '--- notte 8: il vecchio impostazioni.xml e APERTO da un programma -> non lo tocca'
+$n0 = @(Get-Content $logf).Count
+$blocco = [IO.File]::Open('C:\FintoTS\Config\impostazioni.xml', 'Open', 'Read', 'None')
+ComeSystem 'file8' $fu 5
+$blocco.Close()
+NuoveRighe $n0; StatoDest
+Write-Host '--- notte 9: file libero -> sostituito, vecchio salvato; System32 e cartella inesistente rifiutati'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file9' $fu 5
+NuoveRighe $n0; StatoDest
+Write-Host ('   elenco sostituiti: ' + ((Get-Content "$M\file_ufficio\sostituiti\elenco.txt" -ErrorAction SilentlyContinue) -join ' / '))
+Write-Host '--- notte 10: niente di nuovo -> non risostituisce'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file10' $fu 5
+Write-Host ('   pezzi chiesti (solo rifiutati, 0): ' + (Pezzi)); NuoveRighe $n0
+Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' -and $_ -match 'impostazioni|pericoloso|sbagliato|nuovonome' } | Select-Object -Last 6 | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
+foreach ($n in 'impostazioni.xml', 'pericoloso.dll', 'sbagliato.txt', 'nuovonome.txt') { Remove-Item "$M\finto_drive\$n", "$M\finto_drive\$n.dest" -Force }
 Write-Host '--- stati mandati a Google:'
 Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' } | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
 
