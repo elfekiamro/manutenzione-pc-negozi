@@ -3577,7 +3577,7 @@ if ($ruolo -eq 'P') {
             }
         }
     } elseif ($rinominato) {
-        Fatto ('SQL non installato: prima RIAVVIA il PC (il nome nuovo ' + $pend + ' vale dopo il riavvio), poi rilancia l opzione 10') '!!'
+        Fatto ('SQL non installato: prima RIAVVIA il PC (il nome nuovo ' + $nomePc + ' vale dopo il riavvio), poi rilancia l opzione 10') '!!'
     } else {
         $istanza = ''
         while ($istanza -notmatch '^[A-Za-z][A-Za-z0-9_]{0,15}$') { $istanza = (ChiediTesto '       Nome dell istanza SQL' $defIst 'NUOVO_ISTANZA').ToUpper() }
@@ -3669,13 +3669,23 @@ if ($ruolo -eq 'S') {
     Fatto ('Utente e password del principale ricordati da Windows') 'OK'
     $vede = Test-Connection -ComputerName $principale -Count 2 -Quiet
     Fatto ('Il principale ' + $principale + ' risponde in rete') $(if ($vede) { 'OK' } else { 'NO' })
+    # utente e password provati davvero sul principale (come farebbe Esplora risorse)
+    $unc = '\\' + $principale + '\C'
+    $giusti = $false; $perche2 = ''
+    if ($vede) {
+        & net.exe use $unc /delete /y 2>&1 | Out-Null
+        $o = @(& net.exe use $unc ('/user:' + $principale + '\' + $utente) $pwRete 2>&1 | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $_ -notmatch 'RemoteException' })
+        if ($LASTEXITCODE -eq 0) { $giusti = $true; & net.exe use $unc /delete /y 2>&1 | Out-Null } else { $perche2 = ' (' + ($o -join ' ') + ')' }
+    }
+    Fatto ('Il principale accetta utente ' + $utente + ' e password' + $perche2) $(if ($giusti) { 'OK' } else { 'NO' })
     $share = $false; $perche = ''
     try { $null = @(Get-ChildItem -LiteralPath ('\\' + $principale + '\C\') -Force -ErrorAction Stop | Select-Object -First 1); $share = $true } catch { $perche = ' (' + $_.Exception.Message.Trim() + ')' }
     Fatto ('Apre \\' + $principale + '\C' + $perche) $(if ($share) { 'OK' } else { 'NO' })
     $sqlOk = RispondePorta $principale 1433
     Fatto ('SQL del principale raggiungibile (porta 1433)') $(if ($sqlOk) { 'OK' } else { 'NO' })
     if (-not $vede) { Write-Host '       -> Il principale non risponde: e acceso? stesso cavo/rete? nome giusto? (prova con l IP)' }
-    elseif (-not $share) { Write-Host '       -> Lo vedo ma non apro C: sul principale lancia l opzione 10 con lo STESSO utente e password' }
+    elseif (-not $giusti) { Write-Host '       -> Lo vedo ma non accetta utente/password: sul principale lancia l opzione 10 con lo STESSO utente e password' }
+    elseif (-not $share) { Write-Host '       -> Utente e password giusti ma C non si apre da solo: riavvia questo PC e riprova (o apri \\principale\C una volta da Esplora risorse)' }
     if ($vede -and -not $sqlOk) { Write-Host '       -> SQL non risponde: sul principale SQL e acceso? opzione 10 fatta (apre la porta 1433)?' }
 }
 
