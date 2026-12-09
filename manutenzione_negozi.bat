@@ -3473,7 +3473,7 @@ Write-Host ('   --- 3) Utente ' + $utente + ' ---')
 try {
     $sec = ConvertTo-SecureString $pwRete -AsPlainText -Force
     if (Get-LocalUser -Name $utente -ErrorAction SilentlyContinue) { Set-LocalUser -Name $utente -Password $sec -PasswordNeverExpires $true -ErrorAction Stop; Enable-LocalUser -Name $utente }
-    else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Utente per la rete del negozio (manutenzione_negozi)' -ErrorAction Stop | Out-Null }
+    else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Rete del negozio (manutenzione_negozi)' -ErrorAction Stop | Out-Null }
     $adm = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
     if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop }
     Fatto ('Utente ' + $utente + ' nel gruppo ' + $adm + ', password che non scade') 'OK'
@@ -3687,7 +3687,8 @@ $righe = @(('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:
     ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
     ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
     ('IP:           ' + $ip), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
-if ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
+if ($ruolo -eq 'P' -and -not $istanza) { $righe += 'SQL Server:   non ancora installato (riavvia e rilancia l opzione 10)' }
+elseif ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
 $righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),
     $(if ($ruolo -eq 'P') { '  2) se SQL non e installato (prima del riavvio non lo installa), rilancia l opzione 10' } else { '  2) se qualcosa e NO, sistemalo e rilancia l opzione 10' }),
     '  3) installa TS Retail, stampante Epson, Paypod', '  4) poi FAI TUTTO (opzione 1) come in tutti i negozi')

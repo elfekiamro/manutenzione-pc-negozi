@@ -63,7 +63,7 @@ try {
     $cn.Open(); $c = $cn.CreateCommand()
     $c.CommandText = "SELECT CONVERT(varchar(100), @@SERVERNAME) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(50), SERVERPROPERTY('Edition')) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(30), SERVERPROPERTY('ProductVersion')) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(60), SERVERPROPERTY('Collation')) COLLATE DATABASE_DEFAULT + ' | misto=' + CONVERT(varchar(5), 1 - CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')))"
     Write-Host ('   SQL con sa sulla porta 1433: OK - ' + $c.ExecuteScalar())
-    $c.CommandText = "SELECT ISNULL((SELECT name + ' ' + collation_name + ' ' + recovery_model_desc COLLATE DATABASE_DEFAULT FROM sys.databases WHERE name = 'TARTINI'), 'MANCA')"; Write-Host ('   database del negozio: ' + $c.ExecuteScalar()); $cn.Close()
+    $c.CommandText = "SELECT CASE WHEN DB_ID(N'TARTINI') IS NULL THEN 'MANCA' ELSE 'TARTINI presente, ' + CONVERT(varchar(60), DATABASEPROPERTYEX(N'TARTINI', 'Collation')) + ', ' + CONVERT(varchar(20), DATABASEPROPERTYEX(N'TARTINI', 'Recovery')) END"; Write-Host ('   database del negozio: ' + $c.ExecuteScalar()); $cn.Close()
 } catch { Write-Host ('   SQL con sa sulla porta 1433: ERRORE ' + $_.Exception.Message) }
 Write-Host ('   SQLBrowser: ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).Status + ' / ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).StartType)
 Write-Host ('   AnyDesk: ' + (Test-Path "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe"))
