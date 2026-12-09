@@ -39,6 +39,9 @@ $web = Start-Job -ScriptBlock {
 }
 Start-Sleep 3
 
+# ruolo sbagliato in modo automatico: deve fermarsi subito (non girare all infinito)
+Lancia 24 'ruolo_sbagliato' @{ NUOVO_RUOLO = 'X' }
+
 $nomeVero = $env:COMPUTERNAME
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_GOOGLE'] = 'http://localhost:8766/exec'
 Lancia 24 'nuovo_principale_prima_del_riavvio' $p

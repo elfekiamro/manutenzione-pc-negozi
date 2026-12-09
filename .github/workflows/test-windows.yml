@@ -52,3 +52,25 @@ jobs:
         with:
           name: risultati-nuovo-pc
           path: risultati
+  scenari:
+    # Windows pulito, in italiano, senza SQL: nome file strano, tasti sbagliati, due avvii insieme,
+    # versione di Windows finita, ripristino, PSScriptAnalyzer
+    runs-on: windows-2025
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scenari
+        shell: powershell
+        run: .\test\scenari.ps1
+      - name: Copia risultati
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force risultati | Out-Null
+          Copy-Item C:\Manutenzione -Destination risultati\Manutenzione -Recurse -Force -ErrorAction SilentlyContinue
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-scenari
+          path: risultati

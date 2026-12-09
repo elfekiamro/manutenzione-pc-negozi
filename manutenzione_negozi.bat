@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=09/12/2026-3"
+set "VERSIONE=09/12/2026-4"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -53,24 +53,24 @@ if /i not "%CHK:\Temp\=%"=="%CHK%" (
 )
 
 :: Se non e' avviato come amministratore, si riavvia da solo come admin
+:: (il percorso del file passa da una variabile: funziona anche con apostrofi, spazi e parentesi nel nome)
 net session >nul 2>&1
-if %errorlevel% neq 0 (
-    if "%~1"=="" (
-        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
-    ) else (
-        powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%~1' -Verb RunAs"
-    )
-    exit /b
-)
+if %errorlevel% equ 0 goto gia_admin
+if "%~1"=="" powershell -NoProfile -Command "Start-Process -FilePath $env:CHK -Verb RunAs"
+if not "%~1"=="" powershell -NoProfile -Command "Start-Process -FilePath $env:CHK -ArgumentList '%~1' -Verb RunAs"
+exit /b
+:gia_admin
 
 :: Apre il programma in una finestra sua, dove un clic del mouse non lo mette in pausa
 :: (la "Modifica rapida" di Windows e' tolta solo per le finestre con questo titolo)
-if "%~1"=="" if not defined NEGOZIO_FINESTRA (
-    reg add "HKCU\Console\Manutenzione PC negozi" /v QuickEdit /t REG_DWORD /d 0 /f >nul 2>&1
-    set "NEGOZIO_FINESTRA=1"
-    start "Manutenzione PC negozi" cmd /c ""%~f0""
-    exit /b
-)
+:: (fuori dalle parentesi e con "call": un nome tipo "manutenzione_negozi (1).bat" o con & non rompe niente)
+if not "%~1"=="" goto finestra_ok
+if defined NEGOZIO_FINESTRA goto finestra_ok
+reg add "HKCU\Console\Manutenzione PC negozi" /v QuickEdit /t REG_DWORD /d 0 /f >nul 2>&1
+set "NEGOZIO_FINESTRA=1"
+start "Manutenzione PC negozi" cmd /c call "%~f0"
+exit /b
+:finestra_ok
 
 if not exist "%LOGDIR%" md "%LOGDIR%" >nul 2>&1
 set "LOG=%LOGDIR%\log_%COMPUTERNAME%.txt"
@@ -134,6 +134,9 @@ echo    0 - Esci
 echo.
 set "SCELTA="
 set /p "SCELTA=   Scegli un numero e premi INVIO: "
+:: virgolette o spazi scritti per sbaglio non devono bloccare il programma
+if defined SCELTA set "SCELTA=%SCELTA:"=%"
+if defined SCELTA set "SCELTA=%SCELTA: =%"
 if "%SCELTA%"=="1" goto op_tutto
 if "%SCELTA%"=="2" goto op_verifica_stato
 if "%SCELTA%"=="3" goto menu_negozio
@@ -227,6 +230,9 @@ echo    0 - Torna al menu
 echo.
 set "SCELTA="
 set /p "SCELTA=   Scegli un numero e premi INVIO: "
+:: virgolette o spazi scritti per sbaglio non devono bloccare il programma
+if defined SCELTA set "SCELTA=%SCELTA:"=%"
+if defined SCELTA set "SCELTA=%SCELTA: =%"
 exit /b
 
 :: Codici per l'uso automatico (manutenzione_negozi.bat 11): numeri del vecchio menu,
@@ -728,12 +734,13 @@ exit /b
 ::   ESEGUE UN BLOCCO POWERSHELL DI QUESTO FILE
 :: ##################################################
 :esegui_ps
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-Content -LiteralPath '%SELF%'; function B($n) { $s=[array]::IndexOf($f,'#INIZIO_'+$n); $e=[array]::IndexOf($f,'#FINE_'+$n); $f[($s+1)..($e-1)] }; Invoke-Expression ((@(B 'COMUNE') + @(B '%~1')) -join [Environment]::NewLine)"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Get-Content -LiteralPath $env:SELF; function B($n) { $s=[array]::IndexOf($f,'#INIZIO_'+$n); $e=[array]::IndexOf($f,'#FINE_'+$n); $f[($s+1)..($e-1)] }; Invoke-Expression ((@(B 'COMUNE') + @(B '%~1')) -join [Environment]::NewLine)"
 exit /b
 
 :: Scrive in un file .ps1 uno o piu blocchi (es. A+B) con le funzioni comuni, per le attivita pianificate
 :scrivi_script
-powershell -NoProfile -Command "$f=Get-Content -LiteralPath '%SELF%'; function B($n) { $s=[array]::IndexOf($f,'#INIZIO_'+$n); $e=[array]::IndexOf($f,'#FINE_'+$n); $f[($s+1)..($e-1)] }; Set-Content -LiteralPath '%~2' -Value (@(B 'COMUNE') + @('%~1'.Split('+') | ForEach-Object { B $_ })) -Encoding UTF8"
+set "DEST_PS=%~2"
+powershell -NoProfile -Command "$f=Get-Content -LiteralPath $env:SELF; function B($n) { $s=[array]::IndexOf($f,'#INIZIO_'+$n); $e=[array]::IndexOf($f,'#FINE_'+$n); $f[($s+1)..($e-1)] }; Set-Content -LiteralPath $env:DEST_PS -Value (@(B 'COMUNE') + @('%~1'.Split('+') | ForEach-Object { B $_ })) -Encoding UTF8"
 exit /b
 
 
@@ -1773,7 +1780,8 @@ function ScaricaFileUfficio([switch]$subito) {
         if (Test-Path -LiteralPath $dest) {
             # il file vecchio e aperto da un programma (es. TS Retail)? Non lo tocco: riprovo la notte dopo
             $usabile = $true
-            try { $st = [IO.File]::Open($dest, 'Open', 'ReadWrite', 'None'); $st.Close() } catch { $usabile = $false }
+            # (file in sola lettura = non e aperto da nessuno: lo tratto come libero)
+            try { $st = [IO.File]::Open($dest, 'Open', 'ReadWrite', 'None'); $st.Close() } catch { if (-not ($_.Exception -is [UnauthorizedAccessException] -or $_.Exception.InnerException -is [UnauthorizedAccessException])) { $usabile = $false } }
             if (-not $usabile -and $dove.Desktop) {
                 Log ('File dall ufficio: ' + $dest + ' e aperto, lo sostituisco la prossima notte')
                 StatoFileGoogle $f ('scaricato, ma ' + $nome + ' e aperto: riprova la notte dopo')
@@ -1805,6 +1813,7 @@ function ScaricaFileUfficio([switch]$subito) {
                     continue
                 }
                 Remove-Item -LiteralPath $part -Force
+                New-Item -ItemType Directory -Path (Join-Path $cart 'sostituiti') -Force | Out-Null
                 Add-Content -LiteralPath (Join-Path $cart 'in_attesa.txt') -Value (@($chiave, $dest, ([string]$f.md5).ToLower(), $bk, $f.id, $f.nome) -join "`t")
                 Add-Content -LiteralPath (Join-Path $cart 'sostituiti\elenco.txt') -Value ((Get-Date -Format 'dd/MM/yyyy HH:mm') + ' | ' + $dest + ' | alla prossima accensione, vecchio in ' + $bk)
                 Add-Content -LiteralPath $fr -Value $chiave
@@ -1814,15 +1823,24 @@ function ScaricaFileUfficio([switch]$subito) {
                 continue
             }
             if (-not $dove.Desktop) {
-                # copia del vecchio, per poterlo rimettere
+                # copia del vecchio, per poterlo rimettere (se la copia non riesce non tocco niente)
                 $bk = Join-Path $cart ('sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'))
                 New-Item -ItemType Directory -Path $bk -Force | Out-Null
-                Copy-Item -LiteralPath $dest -Destination (Join-Path $bk $nome) -Force
+                $vecchio = Join-Path $bk $nome
+                try {
+                    Copy-Item -LiteralPath $dest -Destination $vecchio -Force -ErrorAction Stop
+                    if ((Get-Item -LiteralPath $vecchio).Length -ne (Get-Item -LiteralPath $dest).Length) { throw 'copia del vecchio incompleta' }
+                } catch {
+                    Log ('File dall ufficio: ' + $nome + ' non messo, non riesco a salvare il vecchio: ' + $_.Exception.Message)
+                    StatoFileGoogle $f ('non messo: non riesco a salvare il vecchio (' + $_.Exception.Message + ')')
+                    continue
+                }
                 Add-Content -LiteralPath (Join-Path $cart 'sostituiti\elenco.txt') -Value ((Get-Date -Format 'dd/MM/yyyy HH:mm') + ' | ' + $dest + ' | vecchio in ' + (Join-Path $bk $nome))
                 $salvato = ', il vecchio e in ' + (Join-Path $bk $nome)
             }
         }
         $tmp = $dest + '.nuovo'
+        if (-not $salvato) { $vecchio = '' }
         try {
             # prima lo copio accanto con un altro nome, controllo che sia intero, poi lo scambio col vecchio
             Copy-Item -LiteralPath $part -Destination $tmp -Force -ErrorAction Stop
@@ -1832,6 +1850,8 @@ function ScaricaFileUfficio([switch]$subito) {
             Remove-Item -LiteralPath $part -Force
         } catch {
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            # se il vecchio era gia stato tolto lo rimetto
+            if ($vecchio -and -not (Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $vecchio)) { Copy-Item -LiteralPath $vecchio -Destination $dest -Force }
             Log ('File dall ufficio: ' + $nome + ' scaricato ma non riesco a metterlo in ' + $dest + ': ' + $_.Exception.Message)
             StatoFileGoogle $f ('scaricato, ma non riesco a metterlo al suo posto: ' + $_.Exception.Message)
             continue
@@ -1931,7 +1951,8 @@ function Verifica {
     if ($wp.TargetReleaseVersion -eq 1 -and $wp.TargetReleaseVersionInfo) {
         $st = 'OK'; if ($drv -match 'ANCORA') { $st = 'NO' }
         V $st 'Versione di Windows' ('bloccata su ' + $wp.TargetReleaseVersionInfo + ' (adesso ' + $ora + ')' + $drv)
-    } else { V 'NO' 'Versione di Windows' ('non bloccata: Windows puo passare da solo a una versione nuova' + $drv + '. Lancia FAI TUTTO') }
+    } elseif (VersioneFinita) { V '--' 'Versione di Windows' ($ora + ' non riceve piu aggiornamenti di sicurezza: lasciata libera apposta, Windows Update la porta alla versione nuova' + $drv) }
+    else { V 'NO' 'Versione di Windows' ('non bloccata: Windows puo passare da solo a una versione nuova' + $drv + '. Lancia FAI TUTTO') }
     $mp = Get-MpComputerStatus
     if (-not $mp) { V '--' 'Antivirus Defender' 'non disponibile (forse c e un altro antivirus)' }
     elseif (-not $mp.RealTimeProtectionEnabled) { V 'NO' 'Antivirus Defender' 'protezione in tempo reale SPENTA' }
@@ -2298,13 +2319,9 @@ function InfoPC {
     $dv = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
     $note = @()
     # fine aggiornamenti di sicurezza per Windows Home e Pro (date Microsoft)
-    $fine = $null; $nomeV = 'Windows 11 ' + $dv
-    if ([int]$os.BuildNumber -lt 22000) { $nomeV = 'Windows 10 ' + $dv; $fine = [datetime]'2025-10-14' }
-    else {
-        $date11 = @{ '21H2' = '2023-10-10'; '22H2' = '2024-10-08'; '23H2' = '2025-11-11'; '24H2' = '2026-10-13'; '25H2' = '2027-10-12'; '26H1' = '2028-03-14' }
-        if ($date11.ContainsKey($dv)) { $fine = [datetime]$date11[$dv] }
-    }
-    if ($os.Caption -notmatch 'Home|Pro') { $fine = $null }
+    $nomeV = 'Windows 11 ' + $dv
+    if ([int]$os.BuildNumber -lt 22000) { $nomeV = 'Windows 10 ' + $dv }
+    $fine = FineSupportoWindows
     $sup = ''
     if ($fine) { $sup = ' - aggiornamenti di sicurezza fino al ' + $fine.ToString('dd/MM/yyyy'); if ($fine -lt (Get-Date)) { $sup = ' - aggiornamenti di sicurezza FINITI il ' + $fine.ToString('dd/MM/yyyy') } }
     $r += ('Windows: ' + $os.Caption + ' ' + $dv + ' (build ' + $os.BuildNumber + ')' + $sup)
@@ -2458,13 +2475,30 @@ function E22($s) { ($s.channelId -like '*.22.*') -or ([string]$s.catalog.product
 # Ottimizzazioni prese da AtlasOS e Chris Titus (solo quelle sicure per cassa, SQL e cartelle condivise): percorso, nome, valore, tipo (se manca: DWord)
 # Windows resta sulla versione che ha adesso (niente salti tipo 24H2 -> 26H2) e Windows Update non cambia i driver.
 # Gli aggiornamenti di sicurezza del mese e le definizioni dell antivirus continuano ad arrivare.
-function VociBloccoWU {
+# Fine degli aggiornamenti di sicurezza della versione di Windows (Home e Pro, date Microsoft). $null = non lo so o non e Home/Pro
+function FineSupportoWindows {
+    $os = Get-CimInstance Win32_OperatingSystem
+    if (-not $os -or [string]$os.Caption -notmatch 'Home|Pro') { return $null }
+    if ([int]$os.BuildNumber -lt 22000) { return [datetime]'2025-10-14' }
+    $dv = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+    $date11 = @{ '21H2' = '2023-10-10'; '22H2' = '2024-10-08'; '23H2' = '2025-11-11'; '24H2' = '2026-10-13'; '25H2' = '2027-10-12'; '26H1' = '2028-03-14' }
+    if ($date11.ContainsKey($dv)) { return [datetime]$date11[$dv] }
+    $null
+}
+# Windows 11 su una versione che non riceve piu aggiornamenti di sicurezza: NON la blocco (resterebbe senza protezione),
+# Windows Update la porta alla versione nuova. Windows 10 resta bloccato (cosi non passa da solo a Windows 11).
+function VersioneFinita {
+    if ($env:FINE_SUPPORTO_FINTA -eq '1') { return $true }
+    $f = FineSupportoWindows
+    ($f -and $f -lt (Get-Date) -and [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild -ge 22000)
+}
+function VociBloccoWU([switch]$tutte) {
     $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
     $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $ver = [string]$cv.DisplayVersion
     if (-not $ver) { $ver = [string]$cv.ReleaseId }
     $l = @()
-    if ($ver -match '^\d\d[Hh]\d$|^\d{4}$') {
+    if ($ver -match '^\d\d[Hh]\d$|^\d{4}$' -and ($tutte -or -not (VersioneFinita))) {
         $prod = 'Windows 10'
         if ([int]$cv.CurrentBuild -ge 22000) { $prod = 'Windows 11' }
         $l += ,@($wu, 'TargetReleaseVersion', 1)
@@ -2947,7 +2981,7 @@ foreach ($x in @(VociAvvio)) { $voci += ,@($x.Chiave, $x.Nome) }
 $voci += ,@('HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\MSTeams_8wekyb3d8bbwe\TeamsTfwStartupTask', 'State')
 foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}')) { if ($k.PSChildName -match '^\d{4}$') { $voci += ,@($k.PSPath, 'PnPCapabilities') } }
 foreach ($v in @(VociVeloci)) { $voci += ,@($v[0], $v[1]) }
-foreach ($v in @(VociBloccoWU)) { $voci += ,@($v[0], $v[1]) }
+foreach ($v in @(VociBloccoWU -tutte)) { $voci += ,@($v[0], $v[1]) }
 $reg = @(FotoRegistro $voci)
 $reg | Export-Clixml -LiteralPath (Join-Path $b 'registro.xml')
 @(FotoAttivita) | Export-Clixml -LiteralPath (Join-Path $b 'attivita_extra.xml')
@@ -3408,7 +3442,10 @@ Write-Host '   PC NUOVO PER UN NEGOZIO'
 Write-Host '   Principale = ha il database SQL.  Secondario = cassa che usa il database del principale.'
 Write-Host ''
 $ruolo = ''
-while ($ruolo -ne 'P' -and $ruolo -ne 'S') { $ruolo = (ChiediTesto '   Questo PC e il PRINCIPALE (P) o un SECONDARIO (S)?' '' 'NUOVO_RUOLO').ToUpper() }
+while ($ruolo -ne 'P' -and $ruolo -ne 'S') {
+    $ruolo = (ChiediTesto '   Questo PC e il PRINCIPALE (P) o un SECONDARIO (S)?' '' 'NUOVO_RUOLO').ToUpper()
+    if ($ruolo -ne 'P' -and $ruolo -ne 'S' -and $env:NUOVO_RUOLO) { Write-Host '   NUOVO_RUOLO deve essere P o S: mi fermo'; return }
+}
 $negozio = ChiediTesto '   Nome del negozio (es. Tartini)' '' 'NUOVO_NEGOZIO'
 $base = ($negozio -replace '[^A-Za-z0-9]', '').ToUpper()
 if ($base.Length -gt 9) { $base = $base.Substring(0, 9) }
@@ -3424,6 +3461,7 @@ $pwRete = ''
 while (-not $pwRete) {
     $pwRete = ChiediPassword '   Password di questo utente (UGUALE su tutti i PC del negozio)' 'NUOVO_PASSWORD'
     if ($pwRete.IndexOf($utente, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and -not $env:NUOVO_PASSWORD) { Write-Host '       Windows non accetta una password che contiene il nome utente: scegline un altra'; $pwRete = '' }
+    elseif ($pwRete.Contains('"') -and -not $env:NUOVO_PASSWORD) { Write-Host '       Le virgolette (") nella password danno problemi: scegline un altra'; $pwRete = '' }
 }
 $principale = ''
 if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome o IP del PC PRINCIPALE' '' 'NUOVO_PRINCIPALE' } }
@@ -3481,7 +3519,10 @@ try {
     if (Get-LocalUser -Name $utente -ErrorAction SilentlyContinue) { Set-LocalUser -Name $utente -Password $sec -PasswordNeverExpires $true -ErrorAction Stop; Enable-LocalUser -Name $utente }
     else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Rete del negozio (manutenzione_negozi)' -ErrorAction Stop | Out-Null }
     $adm = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
-    if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop }
+    if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) {
+        # (Get-LocalGroupMember a volte non legge il gruppo: se l utente c era gia va bene lo stesso)
+        try { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop } catch { if ([string]$_.FullyQualifiedErrorId -notmatch 'MemberExists') { throw } }
+    }
     Fatto ('Utente ' + $utente + ' nel gruppo ' + $adm + ', password che non scade') 'OK'
 } catch {
     $m = $_.Exception.Message
@@ -3589,7 +3630,11 @@ if ($ruolo -eq 'P') {
         while ($istanza -notmatch '^[A-Za-z][A-Za-z0-9_]{0,15}$') { $istanza = (ChiediTesto '       Nome dell istanza SQL' $defIst 'NUOVO_ISTANZA').ToUpper() }
         $collation = ChiediTesto '       Collation (ordinamento) di SQL' $defColl 'NUOVO_COLLATION'
         $saPw = ''
-        while ($saPw.Length -lt 8) { $saPw = ChiediPassword '       Password per l utente sa di SQL (almeno 8 caratteri, con maiuscole, numeri e simboli)' 'NUOVO_SAPW'; if ($saPw.Length -lt 8) { Write-Host '       Troppo corta' } }
+        while ($saPw.Length -lt 8 -or $saPw.Contains('"')) {
+            $saPw = ChiediPassword '       Password per l utente sa di SQL (almeno 8 caratteri, con maiuscole, numeri e simboli, senza virgolette)' 'NUOVO_SAPW'
+            if ($saPw.Length -lt 8) { Write-Host '       Troppo corta' } elseif ($saPw.Contains('"')) { Write-Host '       Senza virgolette (")' }
+            if (($saPw.Length -lt 8 -or $saPw.Contains('"')) -and $env:NUOVO_SAPW) { Write-Host '       NUOVO_SAPW non va bene: mi fermo'; return }
+        }
         $libero = LiberoC
         if ($libero -lt 8) { Fatto ('SQL non installato: servono 8 GB liberi su C, ce ne sono ' + $libero) 'NO' }
         else {
@@ -3693,7 +3738,7 @@ if ($ruolo -eq 'P') {
             $rete = [math]::Floor((IpNum $gw) / $blocco)
             $pre = (($gw -split '\.')[0..2]) -join '.'
             $sugg = ''
-            Write-Host ('       Adesso l IP e automatico (' + $ipNow + '). Cerco un indirizzo libero fuori da quelli che da il router...')
+            Write-Host ('       Adesso l IP e automatico (' + $ipNow + '). Cerco un indirizzo libero (controlla che sia fuori dagli indirizzi automatici del router)...')
             foreach ($n in 10..40) { $c = $pre + '.' + $n; if ($c -eq $gw -or $c -eq $ipNow) { continue }; if ([math]::Floor((IpNum $c) / $blocco) -ne $rete) { continue }; if (-not (IpUsato $c)) { $sugg = $c; break } }
             $scelta = ''
             for ($prova = 0; $prova -lt 5; $prova++) {
@@ -3711,6 +3756,8 @@ if ($ruolo -eq 'P') {
             elseif ($scelta -eq 'ERR') { Fatto 'IP fisso non messo: indirizzo non valido' 'NO' }
             else {
                 Write-Host '       Cambio IP: se sei collegato con AnyDesk la connessione puo cadere per qualche secondo...'
+                # se Internet c era (o no) prima, lo stesso dopo; senza Internet basta che risponda il router
+                $netPrima = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443)
                 try {
                     Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
                     Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
@@ -3718,8 +3765,11 @@ if ($ruolo -eq 'P') {
                     New-NetIPAddress -InterfaceIndex $idx -IPAddress $scelta -PrefixLength $pref -DefaultGateway $gw -ErrorAction Stop | Out-Null
                     Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $dns -ErrorAction Stop
                     $net = $false
-                    for ($t = 0; $t -lt 6 -and -not $net; $t++) { Start-Sleep -Seconds 5; $net = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) }
-                    if (-not $net) { throw 'dopo il cambio Internet non risponde' }
+                    for ($t = 0; $t -lt 6 -and -not $net; $t++) {
+                        Start-Sleep -Seconds 5
+                        if ($netPrima) { $net = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) } else { $net = RispondePing $gw }
+                    }
+                    if (-not $net) { if ($netPrima) { throw 'dopo il cambio Internet non risponde' } else { throw 'dopo il cambio il router non risponde' } }
                     $ipFisso = $scelta
                     Fatto ('IP fisso ' + $scelta + '/' + $pref + ', router ' + $gw + ', DNS ' + ($dns -join ' ')) 'OK'
                     Log ('PC nuovo: IP fisso ' + $scelta + ' (prima automatico ' + $ipNow + ')')
@@ -4525,7 +4575,7 @@ $vb = @(VociBloccoWU)
 # backup di una versione vecchia del file: aggiungo questi valori (ancora originali) prima di cambiarli
 if (Test-Path -LiteralPath $fr) {
     $reg = @(Import-Clixml -LiteralPath $fr)
-    $mancano = @($vb | Where-Object { $v = $_; -not ($reg | Where-Object { $_.Path -eq $v[0] -and $_.Name -eq $v[1] }) })
+    $mancano = @(@(VociBloccoWU -tutte) | Where-Object { $v = $_; -not ($reg | Where-Object { $_.Path -eq $v[0] -and $_.Name -eq $v[1] }) })
     if ($mancano.Count -gt 0) { $reg += @(FotoRegistro $mancano); $reg | Export-Clixml -LiteralPath $fr }
 }
 foreach ($v in $vb) {
@@ -4534,6 +4584,14 @@ foreach ($v in $vb) {
     New-ItemProperty -LiteralPath $v[0] -Name $v[1] -Value $v[2] -PropertyType $tipo -Force | Out-Null
 }
 $fisso = @($vb | Where-Object { $_[1] -eq 'TargetReleaseVersionInfo' })
+if (VersioneFinita) {
+    # versione senza piu aggiornamenti di sicurezza: tolgo il blocco messo prima (l originale resta nella copia per l opzione 9, poi 4)
+    $wu = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    foreach ($n in 'TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo') { Remove-ItemProperty -LiteralPath $wu -Name $n -Force -ErrorAction SilentlyContinue }
+    $dvf = [string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+    Write-Host ('      ATTENZIONE - Windows 11 ' + $dvf + ' non riceve piu aggiornamenti di sicurezza: NON la blocco, Windows Update la porta alla versione nuova (di notte)')
+    Log ('Windows Update: versione ' + $dvf + ' finita, non bloccata (passa alla versione nuova)')
+}
 if ($fisso.Count -gt 0) { Write-Host ('      OK - Windows resta su ' + (@($vb | Where-Object { $_[1] -eq 'ProductVersion' })[0][2]) + ' ' + $fisso[0][2] + ': niente nuove versioni da sole') }
 Write-Host '      OK - i driver non li cambia piu Windows Update (solo aggiornamenti di sicurezza)'
 Log ('Windows Update: versione bloccata su ' + $(if ($fisso.Count -gt 0) { $fisso[0][2] } else { '-' }) + ', driver esclusi')

@@ -397,6 +397,16 @@ $n0 = @(Get-Content $logf).Count
 ComeSystem 'file10' $fu 5
 Write-Host ('   pezzi chiesti (solo rifiutati, 0): ' + (Pezzi)); NuoveRighe $n0
 Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' -and $_ -match 'impostazioni|pericoloso|sbagliato|nuovonome' } | Select-Object -Last 6 | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
+Write-Host '--- notte 11: file di destinazione in SOLA LETTURA (non aperto da nessuno) -> sostituito subito, NON all accensione'
+Set-Content 'C:\FintoTS\Config\solalettura.ini' -Value 'sola lettura vecchio'
+Set-ItemProperty 'C:\FintoTS\Config\solalettura.ini' -Name IsReadOnly -Value $true
+Set-Content "$M\finto_drive\solalettura.ini" -Value 'sola lettura nuovo'
+Set-Content "$M\finto_drive\solalettura.ini.dest" -Value 'C:\FintoTS\Config'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file11' $fu 5
+NuoveRighe $n0
+Write-Host ('   solalettura.ini = ' + (Get-Content 'C:\FintoTS\Config\solalettura.ini' -Raw).Trim() + ' (deve essere il nuovo), .nuovo rimasto: ' + (Test-Path 'C:\FintoTS\Config\solalettura.ini.nuovo') + ', spostamenti in attesa: ' + @(@((Get-ItemProperty $smk).PendingFileRenameOperations) -match 'solalettura').Count + ' (0)')
+Remove-Item "$M\finto_drive\solalettura.ini", "$M\finto_drive\solalettura.ini.dest" -Force
 foreach ($n in 'impostazioni.xml', 'pericoloso.dll', 'sbagliato.txt', 'nuovonome.txt') { Remove-Item "$M\finto_drive\$n", "$M\finto_drive\$n.dest" -Force }
 
 Titolo 'FILE SUBITO (cartella SUBITO, ogni 15 minuti, max 50 MB)'
