@@ -44,11 +44,10 @@ $nomeVero = $env:COMPUTERNAME
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_prima_del_riavvio' $p
 Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
-Rename-Computer -NewName $nomeVero -Force -WarningAction SilentlyContinue
-Write-Host ('   nome rimesso: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale' $p
+Write-Host ('   nome dopo il riavvio (deve essere quello di adesso, cambio annullato): ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 
 Titolo 'CONTROLLI DOPO IL PRINCIPALE'
 $u = Get-LocalUser -Name 'negozio' -ErrorAction SilentlyContinue
@@ -101,5 +100,4 @@ Lancia 24 'nuovo_secondario_sbagliato' $p
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_cambio_nome' $p
 Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
-Rename-Computer -NewName $env:COMPUTERNAME -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
 Stop-Job $web; Remove-Job $web -Force

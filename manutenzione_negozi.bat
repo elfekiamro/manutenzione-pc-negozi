@@ -3437,6 +3437,13 @@ function Fatto($cosa, $esito) { $risultati.Add('   ' + $esito.PadRight(5) + $cos
 Write-Host ''
 Write-Host '   --- Nome del PC ---'
 if ($attuale -ieq $nomePc -and -not $rinominato) { Fatto ('Il PC si chiama gia ' + $nomePc) 'OK' }
+elseif ($attuale -ieq $nomePc) {
+    # prima era stato scelto un altro nome (non ancora attivo): lo annullo, il PC resta col nome di adesso
+    Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -Name ComputerName -Value $attuale
+    Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -Name 'NV Hostname' -Value $attuale
+    $rinominato = $false
+    Fatto ('Cambio nome in ' + $pend + ' annullato: il PC resta ' + $attuale) 'OK'
+}
 elseif ($pend -ieq $nomePc) { Fatto ('Nome ' + $nomePc + ' gia impostato: vale dopo il riavvio') '!!'; $rinominato = $true }
 else {
     try { Rename-Computer -NewName $nomePc -Force -ErrorAction Stop -WarningAction SilentlyContinue; Fatto ('Nome cambiato in ' + $nomePc + ': vale dopo il riavvio') '!!'; $rinominato = $true }
@@ -3466,13 +3473,13 @@ Write-Host ('   --- 3) Utente ' + $utente + ' ---')
 try {
     $sec = ConvertTo-SecureString $pwRete -AsPlainText -Force
     if (Get-LocalUser -Name $utente -ErrorAction SilentlyContinue) { Set-LocalUser -Name $utente -Password $sec -PasswordNeverExpires $true -ErrorAction Stop; Enable-LocalUser -Name $utente }
-    else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -FullName ('Rete negozio ' + $negozio) -ErrorAction Stop | Out-Null }
+    else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Utente per la rete del negozio (manutenzione_negozi)' -ErrorAction Stop | Out-Null }
     $adm = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
     if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop }
     Fatto ('Utente ' + $utente + ' nel gruppo ' + $adm + ', password che non scade') 'OK'
 } catch {
     $m = $_.Exception.Message
-    if ($_.Exception.GetType().Name -match 'InvalidPassword') { $m = 'Windows non accetta la password (troppo corta o semplice: usa almeno 8 caratteri con maiuscole, numeri e un simbolo)' }
+    if ($_.Exception.GetType().Name -match 'InvalidPassword') { $m = 'Windows non accetta la password (troppo corta o semplice, o contiene il nome utente: usa almeno 8 caratteri con maiuscole, numeri e un simbolo)' }
     Fatto ('Utente ' + $utente + ': ' + $m + '. Rilancia l opzione 10 con un altra password') 'NO'
 }
 
