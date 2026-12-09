@@ -3512,7 +3512,7 @@ else {
 }
 
 # 7) SQL Server sul principale
-$istanza = ''; $porta = '1433'; $collation = ''
+$istanza = ''; $porta = '1433'; $collation = ''; $nomeDb = ''
 if ($ruolo -eq 'P') {
     Write-Host ''
     Write-Host '   --- 7) SQL Server 2025 Express ---'
@@ -3587,6 +3587,19 @@ if ($ruolo -eq 'P') {
         Set-Service SQLBrowser -StartupType Automatic; Start-Service SQLBrowser
         Start-Sleep -Seconds 3
         Fatto ('SQL ascolta sulla porta ' + $porta + ' (fissa), SQL Browser attivo') $(if (RispondePorta '127.0.0.1' $porta) { 'OK' } else { 'NO' })
+        # database del negozio (come "Nuovo database" in SSMS: impostazioni normali, nome del negozio)
+        $defDb = ($negozio -replace '[^A-Za-z0-9_]', '').ToUpper()
+        $nomeDb = ''
+        while ($nomeDb -notmatch '^[A-Za-z][A-Za-z0-9_]{0,63}$') { $nomeDb = (ChiediTesto '       Nome del database del negozio' $defDb 'NUOVO_DATABASE').ToUpper() }
+        $cn = Connetti $i $true $false
+        if (-not $cn) { Fatto ('Database ' + $nomeDb + ': non riesco a collegarmi a SQL, crealo da SSMS') 'NO' }
+        else {
+            try {
+                if ([int](SqlValore $cn ("SELECT COUNT(*) FROM sys.databases WHERE name = N'" + $nomeDb + "'")) -gt 0) { Fatto ('Database ' + $nomeDb + ' gia presente: non toccato') 'OK' }
+                else { SqlEsegui $cn ('CREATE DATABASE [' + $nomeDb + ']') 300; Fatto ('Database ' + $nomeDb + ' creato') 'OK'; Log ('PC nuovo: database ' + $nomeDb + ' creato') }
+            } catch { Fatto ('Database ' + $nomeDb + ': ' + $_.Exception.Message) 'NO' }
+            $cn.Close()
+        }
     }
     # SSMS
     if (@(ElencoSSMS | Where-Object { E22 $_ }).Count -gt 0) { Fatto 'SSMS 22 gia installato' 'OK' }
@@ -3637,7 +3650,7 @@ $righe = @('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:m
     ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
     ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
     ('IP:           ' + $ip), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
-if ($ruolo -eq 'P') { $righe += @(('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
+if ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
 $righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),
     $(if ($ruolo -eq 'P') { '  2) se SQL non e installato (prima del riavvio non lo installa), rilancia l opzione 10' } else { '  2) se qualcosa e NO, sistemalo e rilancia l opzione 10' }),
     '  3) installa TS Retail, stampante Epson, Paypod', '  4) poi FAI TUTTO (opzione 1) come in tutti i negozi')

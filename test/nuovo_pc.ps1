@@ -41,7 +41,8 @@ try {
     $cn = New-Object System.Data.SqlClient.SqlConnection ("Server=127.0.0.1,1433;Database=master;User ID=sa;Password=$sa;Connect Timeout=15")
     $cn.Open(); $c = $cn.CreateCommand()
     $c.CommandText = "SELECT @@SERVERNAME + ' | ' + CONVERT(varchar(50), SERVERPROPERTY('Edition')) + ' | ' + CONVERT(varchar(30), SERVERPROPERTY('ProductVersion')) + ' | ' + CONVERT(varchar(60), SERVERPROPERTY('Collation')) + ' | misto=' + CONVERT(varchar(5), 1 - CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')))"
-    Write-Host ('   SQL con sa sulla porta 1433: OK - ' + $c.ExecuteScalar()); $cn.Close()
+    Write-Host ('   SQL con sa sulla porta 1433: OK - ' + $c.ExecuteScalar())
+    $c.CommandText = "SELECT ISNULL((SELECT name + ' ' + collation_name + ' ' + recovery_model_desc FROM sys.databases WHERE name = 'TARTINI'), 'MANCA')"; Write-Host ('   database del negozio: ' + $c.ExecuteScalar()); $cn.Close()
 } catch { Write-Host ('   SQL con sa sulla porta 1433: ERRORE ' + $_.Exception.Message) }
 Write-Host ('   SQLBrowser: ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).Status + ' / ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).StartType)
 Write-Host ('   AnyDesk: ' + (Test-Path "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe"))
