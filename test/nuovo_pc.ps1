@@ -15,7 +15,7 @@ function Lancia($codice, $nome, $amb) {
     Write-Host ('---- fine in ' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min')
     foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
 }
-$pw = 'Negozio.Prova.2026!'
+$pw = 'Cassa#Rete2026x'
 $sa = 'Sa.Prova.2026!x'
 $comune = @{ NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = $pw }
 
@@ -40,6 +40,13 @@ $web = Start-Job -ScriptBlock {
 Start-Sleep 3
 Set-Content 'C:\Manutenzione\google.txt' 'http://localhost:8766/exec' -Encoding ASCII
 
+$nomeVero = $env:COMPUTERNAME
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+Lancia 24 'nuovo_principale_prima_del_riavvio' $p
+Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
+Rename-Computer -NewName $nomeVero -Force -WarningAction SilentlyContinue
+Write-Host ('   nome rimesso: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
+
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale' $p
 
@@ -55,9 +62,9 @@ Write-Host ('   istanze SQL: ' + (($k.PSObject.Properties | Where-Object { $_.Na
 try {
     $cn = New-Object System.Data.SqlClient.SqlConnection ("Server=127.0.0.1,1433;Database=master;User ID=sa;Password=$sa;Connect Timeout=15")
     $cn.Open(); $c = $cn.CreateCommand()
-    $c.CommandText = "SELECT @@SERVERNAME + ' | ' + CONVERT(varchar(50), SERVERPROPERTY('Edition')) + ' | ' + CONVERT(varchar(30), SERVERPROPERTY('ProductVersion')) + ' | ' + CONVERT(varchar(60), SERVERPROPERTY('Collation')) + ' | misto=' + CONVERT(varchar(5), 1 - CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')))"
+    $c.CommandText = "SELECT CONVERT(varchar(100), @@SERVERNAME) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(50), SERVERPROPERTY('Edition')) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(30), SERVERPROPERTY('ProductVersion')) COLLATE DATABASE_DEFAULT + ' | ' + CONVERT(varchar(60), SERVERPROPERTY('Collation')) COLLATE DATABASE_DEFAULT + ' | misto=' + CONVERT(varchar(5), 1 - CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')))"
     Write-Host ('   SQL con sa sulla porta 1433: OK - ' + $c.ExecuteScalar())
-    $c.CommandText = "SELECT ISNULL((SELECT name + ' ' + collation_name + ' ' + recovery_model_desc FROM sys.databases WHERE name = 'TARTINI'), 'MANCA')"; Write-Host ('   database del negozio: ' + $c.ExecuteScalar()); $cn.Close()
+    $c.CommandText = "SELECT ISNULL((SELECT name + ' ' + collation_name + ' ' + recovery_model_desc COLLATE DATABASE_DEFAULT FROM sys.databases WHERE name = 'TARTINI'), 'MANCA')"; Write-Host ('   database del negozio: ' + $c.ExecuteScalar()); $cn.Close()
 } catch { Write-Host ('   SQL con sa sulla porta 1433: ERRORE ' + $_.Exception.Message) }
 Write-Host ('   SQLBrowser: ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).Status + ' / ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).StartType)
 Write-Host ('   AnyDesk: ' + (Test-Path "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe"))
@@ -65,8 +72,17 @@ $fr = Get-ChildItem 'C:\Users\Public\Desktop' -Filter 'PC nuovo - *.txt' | Selec
 if ($fr) { Write-Host ('   riepilogo sul desktop: ' + $fr.Name); Get-Content $fr.FullName | ForEach-Object { Write-Host ('     ' + $_) }; Write-Host ('   password nel riepilogo: ' + [bool](Select-String -Path $fr.FullName -SimpleMatch $pw) + ' / ' + [bool](Select-String -Path $fr.FullName -SimpleMatch $sa)) }
 Write-Host ('   password nel log: ' + [bool](Select-String -Path "C:\Manutenzione\log_$env:COMPUTERNAME.txt" -SimpleMatch $pw -ErrorAction SilentlyContinue))
 
+Titolo 'SQL ricorda un nome vecchio del PC (come dopo un cambio nome): lo deve sistemare'
+try {
+    $cn = New-Object System.Data.SqlClient.SqlConnection ("Server=127.0.0.1,1433;Database=master;User ID=sa;Password=$sa;Connect Timeout=15"); $cn.Open(); $c = $cn.CreateCommand()
+    $c.CommandText = 'SELECT @@SERVERNAME'; $v = [string]$c.ExecuteScalar()
+    $c.CommandText = "EXEC sp_dropserver N'$v'; EXEC sp_addserver N'VECCHIO-NOME\RETAIL', 'local'"; $null = $c.ExecuteNonQuery(); $cn.Close()
+    Restart-Service 'MSSQL$RETAIL' -Force; Start-Sleep 5
+    $cn.Open(); $c.CommandText = 'SELECT @@SERVERNAME'; Write-Host ('   @@SERVERNAME finto: ' + $c.ExecuteScalar()); $cn.Close()
+} catch { Write-Host ('   preparazione: ' + $_.Exception.Message) }
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_di_nuovo' $p
+try { $cn.Open(); $c.CommandText = "SELECT CONVERT(varchar(100), @@SERVERNAME) COLLATE DATABASE_DEFAULT + ' / ' + CONVERT(varchar(100), SERVERPROPERTY('ServerName')) COLLATE DATABASE_DEFAULT"; Write-Host ('   @@SERVERNAME dopo (i due uguali): ' + $c.ExecuteScalar()); $cn.Close() } catch { Write-Host ('   ' + $_.Exception.Message) }
 
 Remove-Item 'C:\Manutenzione\web_profilo.txt' -Force
 Lancia 25 'modello_sql' @{}

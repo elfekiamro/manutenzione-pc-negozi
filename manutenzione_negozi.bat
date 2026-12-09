@@ -3420,7 +3420,11 @@ while ($nomePc -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,14}$' -or $nomePc -match '^
 }
 $utente = ''
 while ($utente -notmatch '^[A-Za-z0-9._-]{1,20}$') { $utente = ChiediTesto '   Utente per la rete del negozio (UGUALE su tutti i PC del negozio)' 'negozio' 'NUOVO_UTENTE' }
-$pwRete = ChiediPassword '   Password di questo utente (UGUALE su tutti i PC del negozio)' 'NUOVO_PASSWORD'
+$pwRete = ''
+while (-not $pwRete) {
+    $pwRete = ChiediPassword '   Password di questo utente (UGUALE su tutti i PC del negozio)' 'NUOVO_PASSWORD'
+    if ($pwRete.IndexOf($utente, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and -not $env:NUOVO_PASSWORD) { Write-Host '       Windows non accetta una password che contiene il nome utente: scegline un altra'; $pwRete = '' }
+}
 $principale = ''
 if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome o IP del PC PRINCIPALE' '' 'NUOVO_PRINCIPALE' } }
 $attuale = $env:COMPUTERNAME
@@ -3428,6 +3432,16 @@ $pend = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Comput
 $rinominato = ($pend -ine $attuale)
 $risultati = New-Object System.Collections.Generic.List[string]
 function Fatto($cosa, $esito) { $risultati.Add('   ' + $esito.PadRight(5) + $cosa); Write-Host ('       ' + $esito + ' - ' + $cosa) }
+
+# 0) nome del PC per primo: SQL va installato quando il PC ha gia il nome giusto (vale dopo il riavvio)
+Write-Host ''
+Write-Host '   --- Nome del PC ---'
+if ($attuale -ieq $nomePc -and -not $rinominato) { Fatto ('Il PC si chiama gia ' + $nomePc) 'OK' }
+elseif ($pend -ieq $nomePc) { Fatto ('Nome ' + $nomePc + ' gia impostato: vale dopo il riavvio') '!!'; $rinominato = $true }
+else {
+    try { Rename-Computer -NewName $nomePc -Force -ErrorAction Stop -WarningAction SilentlyContinue; Fatto ('Nome cambiato in ' + $nomePc + ': vale dopo il riavvio') '!!'; $rinominato = $true }
+    catch { Fatto ('Nome non cambiato: ' + $_.Exception.Message) 'NO' }
+}
 
 # 1) ora italiana
 Write-Host ''
@@ -3456,7 +3470,11 @@ try {
     $adm = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
     if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop }
     Fatto ('Utente ' + $utente + ' nel gruppo ' + $adm + ', password che non scade') 'OK'
-} catch { Fatto ('Utente ' + $utente + ': ' + $_.Exception.Message) 'NO' }
+} catch {
+    $m = $_.Exception.Message
+    if ($_.Exception.GetType().Name -match 'InvalidPassword') { $m = 'Windows non accetta la password (troppo corta o semplice: usa almeno 8 caratteri con maiuscole, numeri e un simbolo)' }
+    Fatto ('Utente ' + $utente + ': ' + $m + '. Rilancia l opzione 10 con un altra password') 'NO'
+}
 
 # 4) principale: C condiviso per l utente del negozio + porte di SQL
 if ($ruolo -eq 'P') {
@@ -3464,6 +3482,7 @@ if ($ruolo -eq 'P') {
     Write-Host '   --- 4) Condivisione di C per gli altri PC del negozio ---'
     try {
         $acc = $attuale + '\' + $utente
+        if (-not (Get-LocalUser -Name $utente -ErrorAction SilentlyContinue)) { throw ('prima deve esistere l utente ' + $utente + ' (vedi sopra)') }
         $sh = Get-SmbShare -Name 'C' -ErrorAction SilentlyContinue
         if (-not $sh) { New-SmbShare -Name 'C' -Path 'C:\' -FullAccess $acc -ErrorAction Stop | Out-Null }
         elseif ($sh.Path -ne 'C:\') { throw ('esiste gia una condivisione C che punta a ' + $sh.Path) }
@@ -3530,6 +3549,26 @@ if ($ruolo -eq 'P') {
     if ($gia.Count -gt 0) {
         $istanza = $gia[0].Nome
         Fatto ('SQL Server gia installato: ' + $istanza + ' (' + $gia[0].Versione + ' ' + $gia[0].Edizione + ')') 'OK'
+        # SQL installato prima di cambiare il nome del PC: SQL ricorda ancora il nome vecchio, lo sistemo
+        if (-not $rinominato) {
+            $cn = Connetti $gia[0] $true $false
+            if ($cn) {
+                try {
+                    $vecchio = [string](SqlValore $cn 'SELECT @@SERVERNAME')
+                    $giusto = [string](SqlValore $cn "SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName'))")
+                    if ($vecchio -and $giusto -and $vecchio -ine $giusto) {
+                        SqlEsegui $cn ("EXEC sp_dropserver N'" + $vecchio.Replace("'", "''") + "'") 60
+                        SqlEsegui $cn ("EXEC sp_addserver N'" + $giusto.Replace("'", "''") + "', 'local'") 60
+                        $cn.Close(); $cn = $null
+                        $sv = 'MSSQL$' + $istanza; if ($istanza -eq 'MSSQLSERVER') { $sv = 'MSSQLSERVER' }
+                        Restart-Service -Name $sv -Force
+                        Fatto ('SQL ricordava il nome vecchio del PC (' + $vecchio + '): sistemato in ' + $giusto) 'OK'
+                        Log ('PC nuovo: nome in SQL da ' + $vecchio + ' a ' + $giusto)
+                    }
+                } catch { Fatto ('Nome del PC dentro SQL: ' + $_.Exception.Message) 'NO' }
+                if ($cn) { $cn.Close() }
+            }
+        }
     } elseif ($rinominato) {
         Fatto ('SQL non installato: prima RIAVVIA il PC (il nome nuovo ' + $pend + ' vale dopo il riavvio), poi rilancia l opzione 10') '!!'
     } else {
@@ -3633,20 +3672,11 @@ if ($ruolo -eq 'S') {
     if ($vede -and -not $sqlOk) { Write-Host '       -> SQL non risponde: sul principale SQL e acceso? opzione 10 fatta (apre la porta 1433)?' }
 }
 
-# 9) nome del PC (vale dal prossimo riavvio)
-Write-Host ''
-Write-Host '   --- 9) Nome del PC ---'
-if ($attuale -ieq $nomePc) { Fatto ('Il PC si chiama gia ' + $nomePc) 'OK' }
-elseif ($pend -ieq $nomePc) { Fatto ('Nome ' + $nomePc + ' gia impostato: vale dopo il riavvio') '!!' }
-else {
-    try { Rename-Computer -NewName $nomePc -Force -ErrorAction Stop -WarningAction SilentlyContinue; Fatto ('Nome cambiato in ' + $nomePc + ': vale dopo il riavvio') '!!'; $rinominato = $true }
-    catch { Fatto ('Nome non cambiato: ' + $_.Exception.Message) 'NO' }
-}
 Remove-Item -LiteralPath $dl -Recurse -Force
 
 # 10) riepilogo (anche sul desktop, senza password)
 $ip = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { $_.IPAddress }) -join ', '
-$righe = @('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '',
+$righe = @(('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')), '',
     ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
     ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
     ('IP:           ' + $ip), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
