@@ -3663,7 +3663,8 @@ if ($ruolo -eq 'P') {
 # 8) principale: IP fisso (gli altri PC, la stampante e la cassa lo trovano sempre allo stesso indirizzo)
 function IpNum($x) { $b = ([Net.IPAddress]::Parse($x)).GetAddressBytes(); [double]$b[0] * 16777216 + [double]$b[1] * 65536 + [double]$b[2] * 256 + [double]$b[3] }
 function IpUsato($x) {
-    if (Test-Connection -ComputerName $x -Count 1 -Quiet) { return $true }
+    # risposta al ping entro 0,8 secondi (cosi la ricerca di un indirizzo libero e veloce)
+    try { if ((New-Object System.Net.NetworkInformation.Ping).Send($x, 800).Status -eq 'Success') { return $true } } catch { }
     [bool](Get-NetNeighbor -IPAddress $x -ErrorAction SilentlyContinue | Where-Object { @('Reachable', 'Stale', 'Delay', 'Probe') -contains [string]$_.State })
 }
 $ipFisso = ''
