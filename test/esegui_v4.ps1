@@ -241,14 +241,15 @@ $web = Start-Job -ArgumentList $M -ScriptBlock {
         elseif ($tipo -eq 'aggiornamento') {
             if ($modo -eq 'NESSUNO') { $txt = 'NESSUNO' } elseif ($modo -eq 'SPAZZATURA') { $txt = '<html>pagina di errore di Google</html>' } else { $txt = [IO.File]::ReadAllText($modo) }
         } elseif ($tipo -eq 'file') {
-            $lst = @(foreach ($f in @(Get-ChildItem "$M\finto_drive" -File | Where-Object { $_.Extension -ne '.dest' } | Sort-Object Name)) { $ds = ''; if (Test-Path ($f.FullName + '.dest')) { $ds = (Get-Content ($f.FullName + '.dest') -Raw).Trim() }; $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); if ($f.Name -eq 'senzamd5.bin') { $h = '' }; @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $(if ($h) { $h } else { 't123' }); dest = $ds } })
+            $cartF = "$M\finto_drive"; if ($c.Request.QueryString['subito'] -eq '1') { $cartF = "$M\finto_drive_subito" }
+            $lst = @(foreach ($f in @(Get-ChildItem $cartF -File | Where-Object { $_.Extension -ne '.dest' } | Sort-Object Name)) { $ds = ''; if (Test-Path ($f.FullName + '.dest')) { $ds = (Get-Content ($f.FullName + '.dest') -Raw).Trim() }; $h = (Get-FileHash $f.FullName -Algorithm MD5).Hash.ToLower(); if ($f.Name -eq 'senzamd5.bin') { $h = '' }; @{ id = ($f.BaseName -replace '[^A-Za-z0-9]', ''); nome = $f.Name; byte = $f.Length; md5 = $h; ver = $(if ($h) { $h } else { 't123' }); dest = $ds } })
             $txt = ConvertTo-Json @{ file = $lst } -Depth 4 -Compress
         } elseif ($tipo -eq 'pezzo') {
             $n = 0; if (Test-Path "$M\web_pezzi.txt") { $n = [int](Get-Content "$M\web_pezzi.txt") }
             $max = -1; if (Test-Path "$M\web_pezzi_max.txt") { $max = [int](Get-Content "$M\web_pezzi_max.txt") }
             if ($max -ge 0 -and $n -ge $max) { $txt = 'ERRORE: Drive ha risposto 500 (finto)' }
             else {
-                $f = Get-ChildItem "$M\finto_drive" -File | Where-Object { ($_.BaseName -replace '[^A-Za-z0-9]', '') -eq $c.Request.QueryString['id'] } | Select-Object -First 1
+                $f = Get-ChildItem "$M\finto_drive", "$M\finto_drive_subito" -File -ErrorAction SilentlyContinue | Where-Object { ($_.BaseName -replace '[^A-Za-z0-9]', '') -eq $c.Request.QueryString['id'] } | Select-Object -First 1
                 $da = [int64]$c.Request.QueryString['da']; $a = [math]::Min([int64]$c.Request.QueryString['a'], $f.Length - 1)
                 $buf = New-Object byte[] ([int]($a - $da + 1))
                 $s = [IO.File]::OpenRead($f.FullName); $s.Position = $da; $letti = 0; while ($letti -lt $buf.Length) { $letti += $s.Read($buf, $letti, $buf.Length - $letti) }; $s.Close()
@@ -397,6 +398,45 @@ ComeSystem 'file10' $fu 5
 Write-Host ('   pezzi chiesti (solo rifiutati, 0): ' + (Pezzi)); NuoveRighe $n0
 Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' -and $_ -match 'impostazioni|pericoloso|sbagliato|nuovonome' } | Select-Object -Last 6 | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
 foreach ($n in 'impostazioni.xml', 'pericoloso.dll', 'sbagliato.txt', 'nuovonome.txt') { Remove-Item "$M\finto_drive\$n", "$M\finto_drive\$n.dest" -Force }
+
+Titolo 'FILE SUBITO (cartella SUBITO, ogni 15 minuti, max 50 MB)'
+Attivita 'File dall ufficio subito' | Write-Host
+$tsu = Get-ScheduledTask -TaskName 'File dall ufficio subito' -ErrorAction SilentlyContinue
+Write-Host ('   ripetizione: ' + $tsu.Triggers[0].Repetition.Interval + ', argomenti: ' + $tsu.Actions[0].Arguments)
+New-Item -ItemType Directory -Force "$M\finto_drive_subito" | Out-Null
+Set-Content "$M\finto_drive_subito\urgente.ini" -Value 'urgente versione 1'
+Set-Content "$M\finto_drive_subito\urgente.ini.dest" -Value 'C:\FintoTS\Config'
+$big = New-Object byte[] (60MB); [IO.File]::WriteAllBytes("$M\finto_drive_subito\troppogrande.bin", $big)
+Set-Content "$M\finto_drive_subito\vietato.dll" -Value 'x'
+Set-Content "$M\finto_drive_subito\vietato.dll.dest" -Value 'C:\Windows'
+$fs = @("`$env:FILE_SUBITO = '1'", "`$env:FILE_ATTESA = '1'", "& 'C:\Manutenzione\file_ufficio.ps1' subito")
+Write-Host '--- giro 1: urgente.ini messo subito, troppogrande e vietato rifiutati'
+$n0 = @(Get-Content $logf).Count; $null = Pezzi
+ComeSystem 'subito1' $fs 5
+Write-Host ('   pezzi chiesti (1): ' + (Pezzi)); NuoveRighe $n0
+Write-Host ('   urgente.ini = ' + (Get-Content 'C:\FintoTS\Config\urgente.ini' -Raw).Trim())
+Write-Host '--- giro 2 (15 minuti dopo): niente di nuovo, NESSUNA riga nel log (i rifiutati non si ripetono)'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'subito2' $fs 5
+Write-Host ('   pezzi chiesti (0): ' + (Pezzi) + ', righe nuove nel log (0): ' + (@(Get-Content $logf).Count - $n0))
+Write-Host '--- giro 3: urgente.ini cambiato su Drive -> sostituito, vecchio salvato'
+Set-Content "$M\finto_drive_subito\urgente.ini" -Value 'urgente versione 2'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'subito3' $fs 5
+NuoveRighe $n0
+Write-Host ('   urgente.ini = ' + (Get-Content 'C:\FintoTS\Config\urgente.ini' -Raw).Trim())
+Write-Host '--- notte: la cartella SUBITO NON viene riletta dall attivita della notte'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'subito_notte' $fu 5
+Write-Host ('   pezzi chiesti (0): ' + (Pezzi)); NuoveRighe $n0
+Write-Host '--- Google spento durante il giorno: nessuna riga nel log'
+Copy-Item "$M\google.txt" "$M\google_salvato.txt" -Force
+Set-Content "$M\google.txt" -Value 'http://127.0.0.1:9/exec'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'subito_google_spento' $fs 3
+Write-Host ('   righe nuove nel log (0): ' + (@(Get-Content $logf).Count - $n0))
+Copy-Item "$M\google_salvato.txt" "$M\google.txt" -Force
+Remove-Item "$M\finto_drive_subito" -Recurse -Force
 Write-Host '--- stati mandati a Google:'
 Get-Content "$M\web_richieste.txt" | Where-Object { $_ -match 'statofile' } | ForEach-Object { '   ' + [uri]::UnescapeDataString($_) -replace '&(pc|anydesk|ver)=[^&]*', '' } | Write-Host
 

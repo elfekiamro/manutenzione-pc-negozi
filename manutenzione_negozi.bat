@@ -1,8 +1,9 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=08/12/2026-3"
+set "VERSIONE=09/12/2026-1"
 title Manutenzione PC negozi
+set "CARTELLA_BAT=%~dp0"
 
 :: ==================================================
 ::   USO:  doppio clic = menu
@@ -127,6 +128,8 @@ echo    7 - Programmi che partono con Windows: scegli tu
 echo    8 - Singoli passaggi di FAI TUTTO
 echo    9 - Emergenza e RIPRISTINA TUTTO COME PRIMA
 echo.
+echo   10 - NUOVO PC per un negozio  (PC appena installato, PRIMA di TeamSystem)
+echo.
 echo    0 - Esci
 echo.
 set "SCELTA="
@@ -140,6 +143,7 @@ if "%SCELTA%"=="6" goto menu_sql
 if "%SCELTA%"=="7" goto op_avvio
 if "%SCELTA%"=="8" goto menu_passaggi
 if "%SCELTA%"=="9" goto menu_emergenza
+if "%SCELTA%"=="10" goto op_nuovopc
 if "%SCELTA%"=="0" goto esci
 goto menu
 
@@ -168,10 +172,12 @@ call :titolo_sottomenu "SQL SERVER"
 echo    1 - Impostazioni veloci + manutenzione settimanale  (fa parte di FAI TUTTO)
 echo    2 - Aggiorna SQL Server e SSMS all'ultima versione  (30-60 minuti)
 echo    3 - Installa gli ultimi aggiornamenti di SQL Server  (ogni qualche mese: prima in un negozio di prova)
+echo    4 - Usa le impostazioni SQL di questo negozio come modello per i PC nuovi  (non cambia niente)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_sql
 if "%SCELTA%"=="2" goto op_sqlupdate
 if "%SCELTA%"=="3" goto op_sqlcu
+if "%SCELTA%"=="4" goto op_profilosql
 goto menu
 
 :menu_passaggi
@@ -226,6 +232,8 @@ exit /b
 :: Codici per l'uso automatico (manutenzione_negozi.bat 11): numeri del vecchio menu,
 :: li usano l'aggiornamento automatico (11 = FAI TUTTO) e i test. Non c'entrano con il menu sopra.
 :scelta_auto
+if "%SCELTA%"=="24" goto op_nuovopc
+if "%SCELTA%"=="25" goto op_profilosql
 if "%SCELTA%"=="1" goto op_pulizia
 if "%SCELTA%"=="2" goto op_sqlupdate
 if "%SCELTA%"=="3" goto op_spegnimento
@@ -435,6 +443,16 @@ goto fine_op
 
 :op_ripristina
 call :ripristina
+goto fine_op
+
+:op_profilosql
+call :esegui_ps PROFILOSQL
+goto fine_op
+
+:op_nuovopc
+call :scrivi_script AVVIOJOB "%LOGDIR%\avvio.ps1"
+call :scrivi_script FILEJOB "%LOGDIR%\file_ufficio.ps1"
+call :esegui_ps NUOVOPC
 goto fine_op
 
 :op_sqlcu
@@ -991,6 +1009,65 @@ function Chiedi($domanda, $predefinito) {
     return ($r -match '^[sSyY]')
 }
 function LiberoC { [math]::Round((Get-PSDrive C).Free / 1GB, 2) }
+# Scarica un programma e controlla che sia firmato da chi deve (Microsoft, AnyDesk...)
+function Scarica($url, $file, $firma) {
+    if (-not $firma) { $firma = 'Microsoft' }
+    $ProgressPreference = 'SilentlyContinue'
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    Write-Host ('       Scarico ' + (Split-Path $file -Leaf) + ' ...')
+    Remove-Item -LiteralPath $file -Force
+    try { Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -ErrorAction Stop } catch { Write-Host ('       ERRORE download (manca Internet?): ' + $_.Exception.Message); return $false }
+    $sig = Get-AuthenticodeSignature -FilePath $file
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch $firma) {
+        Write-Host ('       ERRORE: il file scaricato non e firmato da ' + $firma + ', lo elimino')
+        Remove-Item -LiteralPath $file -Force
+        return $false
+    }
+    return $true
+}
+function Avvia($exe, $argomenti, $cartella) {
+    if (-not $cartella) { $cartella = $dl }
+    $p = Start-Process -FilePath $exe -ArgumentList $argomenti -WorkingDirectory $cartella -Wait -PassThru -WindowStyle Hidden
+    return $p.ExitCode
+}
+# Domande del PC nuovo (NUOVO_xxx nell ambiente = risposta gia data, per i test)
+function ChiediTesto($domanda, $predefinito, $var) {
+    $v = [Environment]::GetEnvironmentVariable($var)
+    if ($v) { return $v.Trim() }
+    $t = $domanda
+    if ($predefinito) { $t += ' [INVIO = ' + $predefinito + ']' }
+    $r = ([string](Read-Host $t)).Trim()
+    if (-not $r) { $r = [string]$predefinito }
+    $r
+}
+function ChiediPassword($domanda, $var) {
+    $v = [Environment]::GetEnvironmentVariable($var)
+    if ($v) { return $v }
+    while ($true) {
+        $a = Read-Host $domanda -AsSecureString
+        $b = Read-Host '       Scrivila di nuovo' -AsSecureString
+        $pa = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($a))
+        $pb = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($b))
+        if (-not $pa) { Write-Host '       La password non puo essere vuota'; continue }
+        if ($pa -ne $pb) { Write-Host '       Le due password sono diverse, riprova'; continue }
+        return $pa
+    }
+}
+# Impostazioni SQL di un negozio che funziona: modello per i PC nuovi (niente password)
+function LeggiProfiloSql {
+    $i = @(Istanze) | Select-Object -First 1
+    if (-not $i) { return $null }
+    $p = [ordered]@{ Istanza = $i.Nome; Versione = $i.Versione; Lingua = 'it-IT'; Collation = ''; Misto = $true; Porta = ''; Negozio = (NomeNegozio); PC = $env:COMPUTERNAME; Data = (Get-Date -Format 'dd/MM/yyyy HH:mm') }
+    try { $p.Lingua = [Globalization.CultureInfo]::GetCultureInfo($i.Lingua).Name } catch { }
+    $cn = Connetti $i $true $true
+    if ($cn) {
+        try { $p.Collation = [string](SqlValore $cn "SELECT CONVERT(nvarchar(128), SERVERPROPERTY('Collation'))"); $p.Misto = ([int](SqlValore $cn "SELECT CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly'))") -eq 0) } catch { }
+        $cn.Close()
+    }
+    $tcp = Get-ItemProperty ($i.Chiave + '\MSSQLServer\SuperSocketNetLib\Tcp\IPAll')
+    if ($tcp) { $p.Porta = ([string]$tcp.TcpPort).Trim(); if (-not $p.Porta) { $p.Porta = 'dinamica ' + ([string]$tcp.TcpDynamicPorts).Trim() } }
+    $p
+}
 # Windows sta installando aggiornamenti, o aspetta un riavvio per finirli: in quel caso non si tocca niente
 function AggiornamentiOccupati {
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { return $true }
@@ -1489,15 +1566,23 @@ function AttivitaAvvio {
 $PEZZO_FILE = 8MB
 function AttivitaFileUfficio($google) {
     if (-not $google) {
-        if (Get-ScheduledTask -TaskName 'File dall ufficio') { Unregister-ScheduledTask -TaskName 'File dall ufficio' -Confirm:$false }
+        foreach ($n in 'File dall ufficio', 'File dall ufficio subito') { if (Get-ScheduledTask -TaskName $n) { Unregister-ScheduledTask -TaskName $n -Confirm:$false } }
         return ''
     }
     $az = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path (CartellaManutenzione) 'file_ufficio.ps1') + '"')
     $tr = New-ScheduledTaskTrigger -Daily -At '01:30'
     $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
     $im = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
-    try { Register-ScheduledTask -TaskName 'File dall ufficio' -Action $az -Trigger $tr -Principal $pr -Settings $im -Force -ErrorAction Stop | Out-Null; ' | file dall ufficio: ogni notte alle 01:30 sul desktop' }
-    catch { ' | ERRORE attivita file dall ufficio: ' + $_.Exception.Message }
+    $esito = ''
+    try { Register-ScheduledTask -TaskName 'File dall ufficio' -Action $az -Trigger $tr -Principal $pr -Settings $im -Force -ErrorAction Stop | Out-Null; $esito = ' | file dall ufficio: ogni notte alle 01:30' }
+    catch { $esito = ' | ERRORE attivita file dall ufficio: ' + $_.Exception.Message }
+    # cartella SUBITO: file piccoli (max 50 MB) controllati ogni 15 minuti, anche di giorno
+    $az2 = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path (CartellaManutenzione) 'file_ufficio.ps1') + '" subito')
+    $tr2 = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddMinutes(7)) -RepetitionInterval (New-TimeSpan -Minutes 15)
+    $im2 = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+    try { Register-ScheduledTask -TaskName 'File dall ufficio subito' -Action $az2 -Trigger $tr2 -Principal $pr -Settings $im2 -Force -ErrorAction Stop | Out-Null; $esito += ' + SUBITO ogni 15 minuti' }
+    catch { $esito += ' | ERRORE attivita file subito: ' + $_.Exception.Message }
+    $esito
 }
 function CartellaFileUfficio {
     $d = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'File ufficio'
@@ -1576,18 +1661,24 @@ function StatoFileGoogle($f, $stato) {
     $p['tipo'] = 'statofile'; $p['id'] = $f.id; $p['nome'] = $f.nome; $p['stato'] = $stato
     $null = ChiamaGoogle $p 30
 }
-function ScaricaFileUfficio {
+# $subito: cartella SUBITO (ogni 15 minuti, file fino a 50 MB). Altrimenti: la notte, cartelle TUTTI e del negozio.
+$MAX_SUBITO = 50MB
+function ScaricaFileUfficio([switch]$subito) {
     $ProgressPreference = 'SilentlyContinue'
     if (-not (LeggiGoogle)) { return }
     # alle 03:50 smetto (alle 4 il PC si spegne): quello che manca lo scarica la notte dopo
     $fine = (Get-Date).Date.AddHours(3).AddMinutes(50)
     if ((Get-Date) -ge $fine) { $fine = (Get-Date).AddHours(2) }
+    if ($subito) { $fine = (Get-Date).AddMinutes(12) }
     if ($env:FILE_MINUTI) { $fine = (Get-Date).AddMinutes([int]$env:FILE_MINUTI) }
     $d = DatiPC
-    $r = ChiamaGoogle (@{ tipo = 'file'; pc = $d.pc; negozio = $d.negozio }) 120
-    if (-not $r) { Log ('File dall ufficio: Google non risponde (' + $script:ErroreGoogle + ')'); return }
+    $q = @{ tipo = 'file'; pc = $d.pc; negozio = $d.negozio }
+    if ($subito) { $q['subito'] = '1' }
+    $r = ChiamaGoogle $q 120
+    # ogni 15 minuti: se Google non risponde non riempio il log, ci riprova dopo
+    if (-not $r) { if (-not $subito) { Log ('File dall ufficio: Google non risponde (' + $script:ErroreGoogle + ')') }; return }
     $r = $r.Trim()
-    if (-not $r.StartsWith('{')) { Log ('File dall ufficio: risposta strana da Google (' + $r.Substring(0, [math]::Min(80, $r.Length)) + '). Hai aggiornato lo script Google?'); return }
+    if (-not $r.StartsWith('{')) { if (-not $subito) { Log ('File dall ufficio: risposta strana da Google (' + $r.Substring(0, [math]::Min(80, $r.Length)) + '). Hai aggiornato lo script Google?') }; return }
     $elenco = @(($r | ConvertFrom-Json).file | Where-Object { $_ -and $_.id -match '^[A-Za-z0-9_-]+$' -and $_.ver -match '^[A-Za-z0-9]+$' })
     $cart = Join-Path (CartellaManutenzione) 'file_ufficio'
     New-Item -ItemType Directory -Path $cart -Force | Out-Null
@@ -1597,14 +1688,29 @@ function ScaricaFileUfficio {
     if (Test-Path -LiteralPath $fr) { $ricevuti = @(Get-Content -LiteralPath $fr) }
     # pezzi di file tolti da Drive o cambiati nel frattempo: non servono piu
     $validi = @($elenco | ForEach-Object { $_.id + '_' + $_.ver + '.part' })
-    Get-ChildItem -LiteralPath $cart -Filter '*.part' | Where-Object { $validi -notcontains $_.Name } | Remove-Item -Force
+    if (-not $subito) { Get-ChildItem -LiteralPath $cart -Filter '*.part' | Where-Object { $validi -notcontains $_.Name } | Remove-Item -Force }
+    # in modo SUBITO i file rifiutati li segnalo una volta sola, non ogni 15 minuti
+    $fs = Join-Path $cart 'subito_scartati.txt'
+    $scartati = @()
+    if ($subito -and (Test-Path -LiteralPath $fs)) { $scartati = @(Get-Content -LiteralPath $fs) }
     foreach ($f in $elenco) {
         $chiave = $f.id + '|' + $f.ver
         if (([string]$f.dest).Trim()) { $chiave += '|' + ([string]$f.dest).Trim().ToLower() }
         if ($ricevuti -contains $chiave) { continue }
-        if ((Get-Date) -ge $fine) { Log 'File dall ufficio: tempo finito, continuo la prossima notte'; break }
+        if ($subito -and $scartati -contains $chiave) { continue }
+        if ((Get-Date) -ge $fine) { if (-not $subito) { Log 'File dall ufficio: tempo finito, continuo la prossima notte' }; break }
+        if ($subito -and [int64]$f.byte -gt $MAX_SUBITO) {
+            Log ('File dall ufficio: ' + $f.nome + ' (' + [math]::Round([int64]$f.byte / 1MB) + ' MB) troppo grande per SUBITO (massimo 50 MB): mettilo in TUTTI, arriva di notte')
+            StatoFileGoogle $f 'troppo grande per SUBITO (max 50 MB): mettilo in TUTTI'
+            Add-Content -LiteralPath $fs -Value $chiave; $scartati += $chiave
+            continue
+        }
         $dove = DestinazioneFileUfficio $f
-        if (-not $dove.Ok) { Log ('File dall ufficio: ' + $f.nome + ' NON scaricato: ' + $dove.Motivo); StatoFileGoogle $f ('NON messo: ' + $dove.Motivo); continue }
+        if (-not $dove.Ok) {
+            Log ('File dall ufficio: ' + $f.nome + ' NON scaricato: ' + $dove.Motivo); StatoFileGoogle $f ('NON messo: ' + $dove.Motivo)
+            if ($subito) { Add-Content -LiteralPath $fs -Value $chiave; $scartati += $chiave }
+            continue
+        }
         # senza l impronta MD5 di Google non posso garantire che arrivi intero: non lo scarico
         if ([string]$f.md5 -notmatch '^[0-9a-fA-F]{32}$') { Log ('File dall ufficio: ' + $f.nome + ' saltato, Google non da il controllo MD5 (e un documento Google o una scorciatoia?)'); StatoFileGoogle $f 'saltato: senza controllo MD5'; continue }
         $part = Join-Path $cart ($f.id + '_' + $f.ver + '.part')
@@ -1796,7 +1902,7 @@ function Verifica {
         @{ N = 'Pulizia settimanale'; F = 'pulizia_settimanale.ps1'; G = 9; C = 'Pulizia e report del martedi' })
     if ($sql.Count -gt 0) { $lista += @{ N = 'Manutenzione SQL'; F = 'manutenzione_sql.ps1'; G = 9; C = 'Manutenzione SQL del lunedi' } }
     if ((LeggiGoogle) -or (Test-Path -LiteralPath (Join-Path $cart 'dispositivi.txt'))) { $lista += @{ N = 'Avvio PC'; F = 'avvio.ps1'; G = 3; C = 'Controllo del mattino' } }
-    if (LeggiGoogle) { $lista += @{ N = 'File dall ufficio'; F = 'file_ufficio.ps1'; G = 3; C = 'File dall ufficio (notte)' } }
+    if (LeggiGoogle) { $lista += @{ N = 'File dall ufficio'; F = 'file_ufficio.ps1'; G = 3; C = 'File dall ufficio (notte)' }; $lista += @{ N = 'File dall ufficio subito'; F = 'file_ufficio.ps1'; G = 1; C = 'File dall ufficio SUBITO (ogni 15 min)' } }
     foreach ($a in $lista) {
         $t = Get-ScheduledTask -TaskName $a.N
         if (-not $t) { V 'NO' $a.C ('attivita "' + $a.N + '" mancante: lancia FAI TUTTO (opzione 1)'); continue }
@@ -2908,6 +3014,7 @@ if ($a) {
     Stop-ScheduledTask -TaskName 'Segnale accensione'; Unregister-ScheduledTask -TaskName 'Segnale accensione' -Confirm:$false
     Stop-ScheduledTask -TaskName 'Avvio PC'; Unregister-ScheduledTask -TaskName 'Avvio PC' -Confirm:$false
     Stop-ScheduledTask -TaskName 'File dall ufficio'; Unregister-ScheduledTask -TaskName 'File dall ufficio' -Confirm:$false
+    Stop-ScheduledTask -TaskName 'File dall ufficio subito'; Unregister-ScheduledTask -TaskName 'File dall ufficio subito' -Confirm:$false
     Get-ChildItem -LiteralPath (Join-Path $env:LOGDIR 'file_ufficio') -Filter '*.part' | Remove-Item -Force
     Unregister-ScheduledTask -TaskName 'Aggiornamento manutenzione' -Confirm:$false
     Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'diagnosi_in_corso.txt') -Force
@@ -3150,23 +3257,6 @@ New-Item -ItemType Directory -Force -Path $dl | Out-Null
 $URL_SQL = 'https://download.microsoft.com/download/7ab8f535-7eb8-4b16-82eb-eca0fa2d38f3/SQL2025-SSEI-Expr.exe'
 $URL_SSMS = 'https://aka.ms/ssms/22/release/vs_SSMS.exe'
 $riavvio = $false
-function Scarica($url, $file) {
-    Write-Host ('       Scarico ' + (Split-Path $file -Leaf) + ' ...')
-    Remove-Item -LiteralPath $file -Force
-    try { Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -ErrorAction Stop } catch { Write-Host ('       ERRORE download (manca Internet?): ' + $_.Exception.Message); return $false }
-    $sig = Get-AuthenticodeSignature -FilePath $file
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
-        Write-Host '       ERRORE: il file scaricato non e firmato da Microsoft, lo elimino'
-        Remove-Item -LiteralPath $file -Force
-        return $false
-    }
-    return $true
-}
-function Avvia($exe, $argomenti, $cartella) {
-    if (-not $cartella) { $cartella = $dl }
-    $p = Start-Process -FilePath $exe -ArgumentList $argomenti -WorkingDirectory $cartella -Wait -PassThru -WindowStyle Hidden
-    return $p.ExitCode
-}
 
 $libero = LiberoC
 Write-Host ('       Spazio libero su C: ' + $libero + ' GB')
@@ -3291,6 +3381,276 @@ Write-Host '   I backup dei database fatti prima di aggiornare restano nella car
 Write-Host '   se tra qualche giorno tutto funziona, puoi cancellarli.'
 if ($riavvio) { Write-Host '   FATTO - serve un RIAVVIO per completare' } else { Write-Host '   FATTO' }
 #FINE_SQLUPDATE
+
+#INIZIO_PROFILOSQL
+# Opzione 6 > 4: salvo le impostazioni SQL di questo negozio come modello per i PC nuovi (su Google e in un file)
+Write-Host ''
+$p = LeggiProfiloSql
+if (-not $p) { Write-Host '   Su questo PC non c e SQL Server: lancialo sul PC principale di un negozio che funziona.'; return }
+if (-not $p.Collation) { Write-Host '   Non riesco a leggere SQL (serve la password di sa?). Riprova.'; return }
+Write-Host '   Impostazioni SQL di questo negozio:'
+foreach ($k in $p.Keys) { Write-Host ('     ' + $k.PadRight(10) + ': ' + $p[$k]) }
+$j = $p | ConvertTo-Json -Compress
+Set-Content -LiteralPath (Join-Path $env:LOGDIR 'profilo_sql.txt') -Value $j -Encoding ASCII
+if (LeggiGoogle) {
+    $r = ChiamaGoogle (@{ tipo = 'profilo'; dati = $j; pc = $env:COMPUTERNAME }) 60
+    if ($r -and $r.Trim().StartsWith('OK')) { Write-Host '   OK - salvato su Google: i PC nuovi lo prendono da li (opzione 10)' }
+    else { Write-Host ('   Google non risponde (' + $script:ErroreGoogle + '). Il modello e salvato in ' + (Join-Path $env:LOGDIR 'profilo_sql.txt') + ': copialo sul PC nuovo accanto a questo file.') }
+} else { Write-Host ('   Google non e collegato. Il modello e salvato in ' + (Join-Path $env:LOGDIR 'profilo_sql.txt') + ': copialo sul PC nuovo accanto a questo file.') }
+Log ('Modello SQL salvato: ' + $j)
+#FINE_PROFILOSQL
+
+#INIZIO_NUOVOPC
+# Opzione 10: PC nuovo (Windows appena installato), PRIMA di TeamSystem.
+# Si puo lanciare piu volte: quello che e gia fatto lo salta. Il ripristino (9 > 4) NON annulla questi passaggi.
+Write-Host ''
+Write-Host '   PC NUOVO PER UN NEGOZIO'
+Write-Host '   Principale = ha il database SQL.  Secondario = cassa che usa il database del principale.'
+Write-Host ''
+$ruolo = ''
+while ($ruolo -ne 'P' -and $ruolo -ne 'S') { $ruolo = (ChiediTesto '   Questo PC e il PRINCIPALE (P) o un SECONDARIO (S)?' '' 'NUOVO_RUOLO').ToUpper() }
+$negozio = ChiediTesto '   Nome del negozio (es. Tartini)' '' 'NUOVO_NEGOZIO'
+$base = ($negozio -replace '[^A-Za-z0-9]', '').ToUpper()
+if ($base.Length -gt 9) { $base = $base.Substring(0, 9) }
+$sugg = 'CASSA-' + $base
+if ($ruolo -eq 'S') { $sugg += '-2' }
+$nomePc = ''
+while ($nomePc -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,14}$' -or $nomePc -match '^\d+$') {
+    $nomePc = (ChiediTesto '   Nome di questo PC (max 15 lettere/numeri/trattini)' $sugg 'NUOVO_NOMEPC').ToUpper()
+}
+$utente = ''
+while ($utente -notmatch '^[A-Za-z0-9._-]{1,20}$') { $utente = ChiediTesto '   Utente per la rete del negozio (UGUALE su tutti i PC del negozio)' 'negozio' 'NUOVO_UTENTE' }
+$pwRete = ChiediPassword '   Password di questo utente (UGUALE su tutti i PC del negozio)' 'NUOVO_PASSWORD'
+$principale = ''
+if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome o IP del PC PRINCIPALE' '' 'NUOVO_PRINCIPALE' } }
+$attuale = $env:COMPUTERNAME
+$pend = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
+$rinominato = ($pend -ine $attuale)
+$risultati = New-Object System.Collections.Generic.List[string]
+function Fatto($cosa, $esito) { $risultati.Add('   ' + $esito.PadRight(5) + $cosa); Write-Host ('       ' + $esito + ' - ' + $cosa) }
+
+# 1) ora italiana
+Write-Host ''
+Write-Host '   --- 1) Ora italiana ---'
+try { Set-TimeZone -Id 'W. Europe Standard Time' -ErrorAction Stop; Set-Service w32time -StartupType Automatic; Start-Service w32time; & w32tm /config /manualpeerlist:"it.pool.ntp.org time.windows.com" /syncfromflags:manual /update | Out-Null; & w32tm /resync /nowait | Out-Null; Fatto 'Fuso orario Italia e sincronizzazione ora' 'OK' } catch { Fatto ('Ora: ' + $_.Exception.Message) 'NO' }
+
+# 2) rete del negozio: privata, i PC si vedono, condivisione file
+Write-Host ''
+Write-Host '   --- 2) Rete del negozio ---'
+foreach ($c in @(Get-NetConnectionProfile)) { if ($c.NetworkCategory -ne 'DomainAuthenticated') { Set-NetConnectionProfile -InterfaceIndex $c.InterfaceIndex -NetworkCategory Private } }
+foreach ($sv in 'LanmanServer', 'LanmanWorkstation', 'FDResPub', 'fdPHost', 'SSDPSRV', 'upnphost') { Set-Service -Name $sv -StartupType Automatic; Start-Service -Name $sv }
+Enable-NetFirewallRule -Group '@FirewallAPI.dll,-32752'
+Enable-NetFirewallRule -Group '@FirewallAPI.dll,-28502'
+Get-NetFirewallRule -DisplayName 'Negozio - Ping' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Negozio - Ping' -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Any | Out-Null
+$priv = @(Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Private' }).Count
+Fatto ('Rete privata (' + $priv + ' schede), PC visibili, condivisione file e ping aperti') $(if ($priv -gt 0) { 'OK' } else { 'NO' })
+
+# 3) utente della rete del negozio, negli Amministratori
+Write-Host ''
+Write-Host ('   --- 3) Utente ' + $utente + ' ---')
+try {
+    $sec = ConvertTo-SecureString $pwRete -AsPlainText -Force
+    if (Get-LocalUser -Name $utente -ErrorAction SilentlyContinue) { Set-LocalUser -Name $utente -Password $sec -PasswordNeverExpires $true -ErrorAction Stop; Enable-LocalUser -Name $utente }
+    else { New-LocalUser -Name $utente -Password $sec -PasswordNeverExpires -AccountNeverExpires -FullName ('Rete negozio ' + $negozio) -ErrorAction Stop | Out-Null }
+    $adm = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value.Split('\')[-1]
+    if (-not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like ('*\' + $utente) })) { Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $utente -ErrorAction Stop }
+    Fatto ('Utente ' + $utente + ' nel gruppo ' + $adm + ', password che non scade') 'OK'
+} catch { Fatto ('Utente ' + $utente + ': ' + $_.Exception.Message) 'NO' }
+
+# 4) principale: C condiviso per l utente del negozio + porte di SQL
+if ($ruolo -eq 'P') {
+    Write-Host ''
+    Write-Host '   --- 4) Condivisione di C per gli altri PC del negozio ---'
+    try {
+        $acc = $attuale + '\' + $utente
+        $sh = Get-SmbShare -Name 'C' -ErrorAction SilentlyContinue
+        if (-not $sh) { New-SmbShare -Name 'C' -Path 'C:\' -FullAccess $acc -ErrorAction Stop | Out-Null }
+        elseif ($sh.Path -ne 'C:\') { throw ('esiste gia una condivisione C che punta a ' + $sh.Path) }
+        else { Grant-SmbShareAccess -Name 'C' -AccountName $acc -AccessRight Full -Force -ErrorAction Stop | Out-Null }
+        Fatto ('\\' + $nomePc + '\C condiviso per ' + $utente) 'OK'
+    } catch { Fatto ('Condivisione C: ' + $_.Exception.Message) 'NO' }
+    foreach ($r in @('Negozio - SQL TCP 1433', 'Negozio - SQL Browser UDP 1434')) { Get-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue | Remove-NetFirewallRule }
+    New-NetFirewallRule -DisplayName 'Negozio - SQL TCP 1433' -Direction Inbound -Protocol TCP -LocalPort 1433 -Action Allow -Profile Any | Out-Null
+    New-NetFirewallRule -DisplayName 'Negozio - SQL Browser UDP 1434' -Direction Inbound -Protocol UDP -LocalPort 1434 -Action Allow -Profile Any | Out-Null
+    Fatto 'Firewall: SQL porta 1433 e SQL Browser 1434 aperti' 'OK'
+}
+
+# 5) AnyDesk
+Write-Host ''
+Write-Host '   --- 5) AnyDesk ---'
+$dl = Join-Path $env:LOGDIR 'download'
+New-Item -ItemType Directory -Force -Path $dl | Out-Null
+$adExe = @((Join-Path ${env:ProgramFiles(x86)} 'AnyDesk\AnyDesk.exe'), (Join-Path $env:ProgramFiles 'AnyDesk\AnyDesk.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($adExe) { Fatto 'AnyDesk gia installato' 'OK' }
+elseif ($env:NUOVO_SALTA_ANYDESK) { Fatto 'AnyDesk saltato (test)' '--' }
+else {
+    $ad = Join-Path $dl 'AnyDesk.exe'
+    if (Scarica 'https://download.anydesk.com/AnyDesk.exe' $ad 'AnyDesk') {
+        $dest = Join-Path ${env:ProgramFiles(x86)} 'AnyDesk'
+        $rc = Avvia $ad @('--install', ('"' + $dest + '"'), '--start-with-win', '--create-desktop-icon', '--silent')
+        Start-Sleep -Seconds 10
+        $adExe = Join-Path $dest 'AnyDesk.exe'
+        if (Test-Path -LiteralPath $adExe) { Fatto 'AnyDesk installato, parte con Windows' 'OK' } else { Fatto ('AnyDesk non installato (codice ' + $rc + ')') 'NO' }
+    } else { Fatto 'AnyDesk: download non riuscito' 'NO' }
+}
+$idAd = IdAnyDesk
+if (-not $idAd -and $adExe) { try { $idAd = ([string](& $adExe --get-id | Out-String)).Trim() } catch { } }
+if ($idAd) { Write-Host ('       ID AnyDesk: ' + $idAd) }
+
+# 6) .NET Framework 3.5 (lo chiedono molti programmi di cassa)
+Write-Host ''
+Write-Host '   --- 6) .NET Framework 3.5 ---'
+$nf = Get-WindowsOptionalFeature -Online -FeatureName NetFx3
+if (-not $nf) { $nf = Get-WindowsFeature -Name NET-Framework-Core }
+if ($nf -and ([string]$nf.State -eq 'Enabled' -or $nf.Installed)) { Fatto '.NET 3.5 gia attivo' 'OK' }
+elseif ($env:NUOVO_SALTA_NET35) { Fatto '.NET 3.5 saltato (test)' '--' }
+else {
+    Write-Host '       Lo attivo (scarica da Windows Update, qualche minuto)...'
+    try { Enable-WindowsOptionalFeature -Online -FeatureName NetFx3 -All -NoRestart -ErrorAction Stop | Out-Null; Fatto '.NET 3.5 attivato' 'OK' }
+    catch { Fatto ('.NET 3.5 non attivato: ' + $_.Exception.Message + ' (riprova dopo, serve Internet)') 'NO' }
+}
+
+# 7) SQL Server sul principale
+$istanza = ''; $porta = '1433'; $collation = ''
+if ($ruolo -eq 'P') {
+    Write-Host ''
+    Write-Host '   --- 7) SQL Server 2025 Express ---'
+    # modello: Google, oppure profilo_sql.txt accanto a questo file
+    $mod = $null
+    if (LeggiGoogle) { $r = ChiamaGoogle (@{ tipo = 'leggiprofilo' }) 60; if ($r -and $r.Trim().StartsWith('{')) { try { $mod = $r | ConvertFrom-Json } catch { } } }
+    $fm = Join-Path $env:LOGDIR 'profilo_sql.txt'
+    if (-not $mod -and $env:CARTELLA_BAT) { $x = Join-Path $env:CARTELLA_BAT 'profilo_sql.txt'; if (Test-Path -LiteralPath $x) { $fm = $x } }
+    if (-not $mod -and (Test-Path -LiteralPath $fm)) { try { $mod = Get-Content -LiteralPath $fm -Raw | ConvertFrom-Json } catch { } }
+    if ($mod) { Write-Host ('       Modello: negozio ' + $mod.Negozio + ' (PC ' + $mod.PC + ', ' + $mod.Data + '): istanza ' + $mod.Istanza + ', ' + $mod.Collation + ', porta ' + $mod.Porta) }
+    else { Write-Host '       Nessun modello (opzione 6 > 4 su un negozio che funziona): uso le impostazioni normali' }
+    $defIst = 'RETAIL'; $defColl = 'Latin1_General_CI_AS'; $lingua = 'it-IT'
+    if ($mod) { if ($mod.Istanza) { $defIst = [string]$mod.Istanza }; if ($mod.Collation) { $defColl = [string]$mod.Collation }; if ($mod.Lingua) { $lingua = [string]$mod.Lingua }; if ([string]$mod.Porta -match '^\d+$') { $porta = [string]$mod.Porta } }
+    $gia = @(Istanze)
+    if ($gia.Count -gt 0) {
+        $istanza = $gia[0].Nome
+        Fatto ('SQL Server gia installato: ' + $istanza + ' (' + $gia[0].Versione + ' ' + $gia[0].Edizione + ')') 'OK'
+    } elseif ($rinominato) {
+        Fatto ('SQL non installato: prima RIAVVIA il PC (il nome nuovo ' + $pend + ' vale dopo il riavvio), poi rilancia l opzione 10') '!!'
+    } else {
+        $istanza = ''
+        while ($istanza -notmatch '^[A-Za-z][A-Za-z0-9_]{0,15}$') { $istanza = (ChiediTesto '       Nome dell istanza SQL' $defIst 'NUOVO_ISTANZA').ToUpper() }
+        $collation = ChiediTesto '       Collation (ordinamento) di SQL' $defColl 'NUOVO_COLLATION'
+        $saPw = ''
+        while ($saPw.Length -lt 8) { $saPw = ChiediPassword '       Password per l utente sa di SQL (almeno 8 caratteri, con maiuscole, numeri e simboli)' 'NUOVO_SAPW'; if ($saPw.Length -lt 8) { Write-Host '       Troppo corta' } }
+        $libero = LiberoC
+        if ($libero -lt 8) { Fatto ('SQL non installato: servono 8 GB liberi su C, ce ne sono ' + $libero) 'NO' }
+        else {
+            $ssei = Join-Path $dl 'SQL2025-SSEI-Expr.exe'
+            $setup = $null
+            if ($env:NUOVO_SETUP_SQL) { $setup = $env:NUOVO_SETUP_SQL }
+            elseif (Scarica 'https://download.microsoft.com/download/7ab8f535-7eb8-4b16-82eb-eca0fa2d38f3/SQL2025-SSEI-Expr.exe' $ssei) {
+                $media = Join-Path $dl ('sql2025_' + $lingua)
+                New-Item -ItemType Directory -Force -Path $media | Out-Null
+                Write-Host ('       Scarico SQL Server 2025 Express (' + $lingua + ', circa 300 MB)...')
+                $rc = Avvia $ssei @('/ACTION=Download', ('/MEDIAPATH=' + $media), '/MEDIATYPE=Core', ('/LANGUAGE=' + $lingua), '/QUIET')
+                $pkg = Get-ChildItem -LiteralPath $media -Recurse -File | Where-Object { $_.Name -like 'SQLEXPR*.exe' } | Select-Object -First 1
+                if ($pkg) {
+                    $estr = Join-Path $media 'estratto'
+                    Write-Host '       Estraggo i file di installazione...'
+                    $null = Avvia $pkg.FullName @('/q', ('/x:' + $estr))
+                    if (Test-Path -LiteralPath (Join-Path $estr 'setup.exe')) { $setup = Join-Path $estr 'setup.exe' }
+                }
+            }
+            if (-not $setup) { Fatto 'SQL: download o estrazione non riusciti (manca Internet?)' 'NO' }
+            else {
+                Write-Host ('       Installo SQL Server 2025 Express, istanza ' + $istanza + ' (10-20 minuti, NON spegnere)...')
+                $arg = @('/Q', '/ACTION=Install', '/FEATURES=SQLENGINE', ('/INSTANCENAME=' + $istanza), ('/SQLSYSADMINACCOUNTS="' + (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')).Translate([System.Security.Principal.NTAccount]).Value + '"'),
+                    '/SECURITYMODE=SQL', ('/SAPWD="' + $saPw + '"'), ('/SQLCOLLATION=' + $collation), '/TCPENABLED=1', '/NPENABLED=0',
+                    '/SQLSVCSTARTUPTYPE=Automatic', '/BROWSERSVCSTARTUPTYPE=Automatic', '/IACCEPTSQLSERVERLICENSETERMS', '/UPDATEENABLED=False')
+                $rc = Avvia $setup $arg (Split-Path $setup)
+                $saPw = $null
+                $ok = @(Istanze | Where-Object { $_.Nome -eq $istanza }).Count -gt 0
+                if ($ok -and ($rc -eq 0 -or $rc -eq 3010)) { Fatto ('SQL Server 2025 Express installato: ' + $nomePc + '\' + $istanza + ', ' + $collation + ', utente sa attivo') 'OK'; Log ('PC nuovo: SQL ' + $istanza + ' installato') }
+                else { Fatto ('SQL: installazione NON riuscita (codice ' + $rc + '). Dettagli: C:\Program Files\Microsoft SQL Server\170\Setup Bootstrap\Log\Summary.txt') 'NO' }
+            }
+        }
+    }
+    # porta fissa per gli altri PC + SQL Browser
+    $i = @(Istanze | Where-Object { -not $istanza -or $_.Nome -eq $istanza }) | Select-Object -First 1
+    if ($i) {
+        $istanza = $i.Nome
+        $kt = $i.Chiave + '\MSSQLServer\SuperSocketNetLib\Tcp'
+        $cambiato = $false
+        if ((Get-ItemProperty -LiteralPath $kt).Enabled -ne 1) { Set-ItemProperty -LiteralPath $kt -Name Enabled -Value 1; $cambiato = $true }
+        $ka = $kt + '\IPAll'
+        $ia = Get-ItemProperty -LiteralPath $ka
+        if ([string]$ia.TcpPort -ne $porta -or [string]$ia.TcpDynamicPorts) { Set-ItemProperty -LiteralPath $ka -Name TcpPort -Value $porta; Set-ItemProperty -LiteralPath $ka -Name TcpDynamicPorts -Value ''; $cambiato = $true }
+        $svc = 'MSSQL$' + $istanza
+        if ($istanza -eq 'MSSQLSERVER') { $svc = 'MSSQLSERVER' }
+        if ($cambiato) { Write-Host '       Riavvio SQL per la porta fissa...'; Restart-Service -Name $svc -Force }
+        Set-Service SQLBrowser -StartupType Automatic; Start-Service SQLBrowser
+        Start-Sleep -Seconds 3
+        Fatto ('SQL ascolta sulla porta ' + $porta + ' (fissa), SQL Browser attivo') $(if (RispondePorta '127.0.0.1' $porta) { 'OK' } else { 'NO' })
+    }
+    # SSMS
+    if (@(ElencoSSMS | Where-Object { E22 $_ }).Count -gt 0) { Fatto 'SSMS 22 gia installato' 'OK' }
+    elseif ($env:NUOVO_SALTA_SSMS) { Fatto 'SSMS saltato (test)' '--' }
+    else {
+        $bs = Join-Path $dl 'vs_SSMS.exe'
+        if (Scarica 'https://aka.ms/ssms/22/release/vs_SSMS.exe' $bs) {
+            Write-Host '       Installo SSMS 22 (10-20 minuti)...'
+            $rc = Avvia $bs @('--quiet', '--wait', '--norestart')
+            if ($rc -eq 0 -or $rc -eq 3010) { Fatto 'SSMS 22 installato' 'OK' } else { Fatto ('SSMS non installato (codice ' + $rc + ')') 'NO' }
+        } else { Fatto 'SSMS: download non riuscito' 'NO' }
+    }
+}
+
+# 8) secondario: credenziali per il principale e prove di collegamento
+if ($ruolo -eq 'S') {
+    Write-Host ''
+    Write-Host ('   --- 8) Collegamento con il PC principale ' + $principale + ' ---')
+    & cmdkey.exe /delete:$principale | Out-Null
+    & cmdkey.exe /add:$principale /user:($principale + '\' + $utente) /pass:$pwRete | Out-Null
+    Fatto ('Utente e password del principale ricordati da Windows') 'OK'
+    $vede = Test-Connection -ComputerName $principale -Count 2 -Quiet
+    Fatto ('Il principale ' + $principale + ' risponde in rete') $(if ($vede) { 'OK' } else { 'NO' })
+    $share = $false
+    try { $share = Test-Path -LiteralPath ('\\' + $principale + '\C\') -ErrorAction Stop } catch { }
+    Fatto ('Apre \\' + $principale + '\C') $(if ($share) { 'OK' } else { 'NO' })
+    $sqlOk = RispondePorta $principale 1433
+    Fatto ('SQL del principale raggiungibile (porta 1433)') $(if ($sqlOk) { 'OK' } else { 'NO' })
+    if (-not $vede) { Write-Host '       -> Il principale non risponde: e acceso? stesso cavo/rete? nome giusto? (prova con l IP)' }
+    elseif (-not $share) { Write-Host '       -> Lo vedo ma non apro C: sul principale lancia l opzione 10 con lo STESSO utente e password' }
+    if ($vede -and -not $sqlOk) { Write-Host '       -> SQL non risponde: sul principale SQL e acceso? opzione 10 fatta (apre la porta 1433)?' }
+}
+
+# 9) nome del PC (vale dal prossimo riavvio)
+Write-Host ''
+Write-Host '   --- 9) Nome del PC ---'
+if ($attuale -ieq $nomePc) { Fatto ('Il PC si chiama gia ' + $nomePc) 'OK' }
+elseif ($pend -ieq $nomePc) { Fatto ('Nome ' + $nomePc + ' gia impostato: vale dopo il riavvio') '!!' }
+else {
+    try { Rename-Computer -NewName $nomePc -Force -ErrorAction Stop -WarningAction SilentlyContinue; Fatto ('Nome cambiato in ' + $nomePc + ': vale dopo il riavvio') '!!'; $rinominato = $true }
+    catch { Fatto ('Nome non cambiato: ' + $_.Exception.Message) 'NO' }
+}
+Remove-Item -LiteralPath $dl -Recurse -Force
+
+# 10) riepilogo (anche sul desktop, senza password)
+$ip = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { $_.IPAddress }) -join ', '
+$righe = @('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '',
+    ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
+    ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
+    ('IP:           ' + $ip), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
+if ($ruolo -eq 'P') { $righe += @(('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
+$righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),
+    $(if ($ruolo -eq 'P') { '  2) se SQL non e installato (prima del riavvio non lo installa), rilancia l opzione 10' } else { '  2) se qualcosa e NO, sistemalo e rilancia l opzione 10' }),
+    '  3) installa TS Retail, stampante Epson, Paypod', '  4) poi FAI TUTTO (opzione 1) come in tutti i negozi')
+$fr = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) ('PC nuovo - ' + $nomePc + '.txt')
+$righe | Set-Content -LiteralPath $fr -Encoding UTF8
+$pwRete = $null
+Write-Host ''
+Write-Host '=================================================='
+$righe | ForEach-Object { Write-Host ('   ' + $_) }
+Write-Host '=================================================='
+Write-Host ('   Questo riepilogo e anche sul desktop: ' + $fr)
+Log ('PC nuovo (' + $(if ($ruolo -eq 'P') { 'principale' } else { 'secondario di ' + $principale }) + ') negozio ' + $negozio + ', nome ' + $nomePc + ': ' + (@($risultati | Where-Object { $_ -match '^\s+NO' }).Count) + ' passaggi NO')
+#FINE_NUOVOPC
 
 #INIZIO_AVVIOGESTIONE
 $importanti = 'TeamSystem|TSRetail|TS Retail|Epson|AnyDesk|SecurityHealth|Defender|Paypod|CPI|Realtek|igfx|Intel|SQL'
@@ -3526,7 +3886,16 @@ if ($lista.Count -gt 0) {
 #INIZIO_FILEJOB
 # Attivita "File dall ufficio" (creata da manutenzione_negozi.bat): ogni notte alle 01:30
 # scarica i file messi nella cartella Drive "File per i negozi" e li mette sul desktop (cartella "File ufficio")
+# Attivita "File dall ufficio subito" (stesso file, con la parola subito): ogni 15 minuti, cartella SUBITO, max 50 MB
 $env:LOG = Join-Path $PSScriptRoot ('log_' + $env:COMPUTERNAME + '.txt')
+if ($args -contains 'subito') {
+    # dall 01:00 alle 04:30 lavora gia quella della notte
+    $h = (Get-Date).TimeOfDay
+    if ($h -ge (New-TimeSpan -Hours 1) -and $h -lt (New-TimeSpan -Hours 4 -Minutes 30) -and -not $env:FILE_SUBITO) { return }
+    if (-not $env:FILE_SUBITO) { Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 120) }
+    ScaricaFileUfficio -subito
+    return
+}
 # i 22 PC non partono tutti nello stesso minuto
 if (-not $env:FILE_SUBITO) { Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 1200) }
 ScaricaFileUfficio

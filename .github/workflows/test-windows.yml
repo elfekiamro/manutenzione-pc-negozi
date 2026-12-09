@@ -37,3 +37,18 @@ jobs:
         with:
           name: risultati-${{ matrix.os }}
           path: risultati
+  nuovo-pc:
+    # Windows pulito (senza SQL): opzione 10, PC nuovo principale e secondario
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test PC nuovo
+        shell: powershell
+        run: .\test\nuovo_pc.ps1
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-nuovo-pc
+          path: risultati

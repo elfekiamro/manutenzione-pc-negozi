@@ -1,0 +1,69 @@
+# Test opzione 10 (PC nuovo) su un Windows pulito, senza SQL: prima PRINCIPALE, poi SECONDARIO verso se stesso
+$ErrorActionPreference = 'Continue'
+$root = (Get-Location).Path
+$bat = Join-Path $root 'manutenzione_negozi.bat'
+$ris = Join-Path $root 'risultati'
+New-Item -ItemType Directory -Force $ris | Out-Null
+function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
+function Lancia($codice, $nome, $amb) {
+    Titolo $nome
+    foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$amb[$k], 'Process') }
+    $t0 = Get-Date
+    $out = Join-Path $ris ('out_' + $nome + '.txt')
+    & cmd.exe /c "`"$bat`" $codice" *> $out
+    Get-Content $out | Where-Object { $_ -ne '' } | ForEach-Object { $_ -replace [char]12, '' } | Write-Host
+    Write-Host ('---- fine in ' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min')
+    foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
+}
+$pw = 'Negozio.Prova.2026!'
+$sa = 'Sa.Prova.2026!x'
+$comune = @{ NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = $pw }
+
+Titolo 'PRIMA: SQL presente?'
+Write-Host ('   istanze SQL: ' + ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $_.Name }))
+
+# modello SQL finto accanto al file (come se arrivasse da Sanctis con l opzione 6 > 4)
+'{"Istanza":"RETAIL","Versione":"2025","Lingua":"en-US","Collation":"Latin1_General_CI_AS","Misto":true,"Porta":"1433","Negozio":"Sanctis","PC":"CHINAMI","Data":"09/12/2026 10:00"}' | Set-Content (Join-Path $root 'profilo_sql.txt') -Encoding ASCII
+
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+Lancia 24 'nuovo_principale' $p
+
+Titolo 'CONTROLLI DOPO IL PRINCIPALE'
+$u = Get-LocalUser -Name 'negozio' -ErrorAction SilentlyContinue
+Write-Host ('   utente negozio: ' + [bool]$u + ', password non scade: ' + ($u.PasswordExpires -eq $null) + ', negli Amministratori: ' + [bool](Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\negozio' }))
+$sh = Get-SmbShare -Name 'C' -ErrorAction SilentlyContinue
+Write-Host ('   condivisione C: ' + $sh.Path + ' | ' + ((Get-SmbShareAccess -Name 'C' -ErrorAction SilentlyContinue | ForEach-Object { $_.AccountName + '=' + $_.AccessRight }) -join ', '))
+Write-Host ('   firewall: ' + ((Get-NetFirewallRule -DisplayName 'Negozio - *' | ForEach-Object { $_.DisplayName }) -join ', '))
+Write-Host ('   rete: ' + ((Get-NetConnectionProfile | ForEach-Object { $_.InterfaceAlias + '=' + $_.NetworkCategory }) -join ', '))
+$k = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue
+Write-Host ('   istanze SQL: ' + (($k.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $_.Name + '=' + $_.Value }) -join ', '))
+try {
+    $cn = New-Object System.Data.SqlClient.SqlConnection ("Server=127.0.0.1,1433;Database=master;User ID=sa;Password=$sa;Connect Timeout=15")
+    $cn.Open(); $c = $cn.CreateCommand()
+    $c.CommandText = "SELECT @@SERVERNAME + ' | ' + CONVERT(varchar(50), SERVERPROPERTY('Edition')) + ' | ' + CONVERT(varchar(30), SERVERPROPERTY('ProductVersion')) + ' | ' + CONVERT(varchar(60), SERVERPROPERTY('Collation')) + ' | misto=' + CONVERT(varchar(5), 1 - CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')))"
+    Write-Host ('   SQL con sa sulla porta 1433: OK - ' + $c.ExecuteScalar()); $cn.Close()
+} catch { Write-Host ('   SQL con sa sulla porta 1433: ERRORE ' + $_.Exception.Message) }
+Write-Host ('   SQLBrowser: ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).Status + ' / ' + (Get-Service SQLBrowser -ErrorAction SilentlyContinue).StartType)
+Write-Host ('   AnyDesk: ' + (Test-Path "${env:ProgramFiles(x86)}\AnyDesk\AnyDesk.exe"))
+$fr = Get-ChildItem 'C:\Users\Public\Desktop' -Filter 'PC nuovo - *.txt' | Select-Object -First 1
+if ($fr) { Write-Host ('   riepilogo sul desktop: ' + $fr.Name); Get-Content $fr.FullName | ForEach-Object { Write-Host ('     ' + $_) }; Write-Host ('   password nel riepilogo: ' + [bool](Select-String -Path $fr.FullName -SimpleMatch $pw) + ' / ' + [bool](Select-String -Path $fr.FullName -SimpleMatch $sa)) }
+Write-Host ('   password nel log: ' + [bool](Select-String -Path "C:\Manutenzione\log_$env:COMPUTERNAME.txt" -SimpleMatch $pw -ErrorAction SilentlyContinue))
+
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+Lancia 24 'nuovo_principale_di_nuovo' $p
+
+Lancia 25 'modello_sql' @{}
+Write-Host ('   profilo_sql.txt: ' + (Get-Content 'C:\Manutenzione\profilo_sql.txt' -Raw -ErrorAction SilentlyContinue))
+
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = $env:COMPUTERNAME
+Lancia 24 'nuovo_secondario' $p
+Write-Host ('   credenziali ricordate: ' + ((& cmdkey /list | Select-String $env:COMPUTERNAME) -join ' '))
+
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = 'PC-CHE-NON-ESISTE'
+Lancia 24 'nuovo_secondario_sbagliato' $p
+& cmdkey /delete:PC-CHE-NON-ESISTE | Out-Null
+
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+Lancia 24 'nuovo_principale_cambio_nome' $p
+Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
+Rename-Computer -NewName $env:COMPUTERNAME -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
