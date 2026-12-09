@@ -38,11 +38,11 @@ $web = Start-Job -ScriptBlock {
     }
 }
 Start-Sleep 3
-Set-Content 'C:\Manutenzione\google.txt' 'http://localhost:8766/exec' -Encoding ASCII
 
 $nomeVero = $env:COMPUTERNAME
-$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_GOOGLE'] = 'http://localhost:8766/exec'
 Lancia 24 'nuovo_principale_prima_del_riavvio' $p
+Write-Host ('   link Google salvato dal PC nuovo: ' + (Get-Content 'C:\Manutenzione\google.txt' -ErrorAction SilentlyContinue))
 Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
@@ -83,6 +83,10 @@ $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO
 Lancia 24 'nuovo_principale_di_nuovo' $p
 try { $cn.Open(); $c.CommandText = "SELECT CONVERT(varchar(100), @@SERVERNAME) COLLATE DATABASE_DEFAULT + ' / ' + CONVERT(varchar(100), SERVERPROPERTY('ServerName')) COLLATE DATABASE_DEFAULT"; Write-Host ('   @@SERVERNAME dopo (i due uguali): ' + $c.ExecuteScalar()); $cn.Close() } catch { Write-Host ('   ' + $_.Exception.Message) }
 
+Lancia 16 'ripristino_dopo_pc_nuovo' @{}
+Titolo 'DOPO IL RIPRISTINO: le porte e la condivisione per gli altri PC devono restare'
+Write-Host ('   regole: ' + ((Get-NetFirewallRule -DisplayName 'Negozio - *' -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName + '=' + $_.Enabled }) -join ', '))
+Write-Host ('   condivisione C: ' + [bool](Get-SmbShare -Name 'C' -ErrorAction SilentlyContinue) + ', SQL 1433 risponde: ' + [bool](Test-NetConnection 127.0.0.1 -Port 1433 -InformationLevel Quiet -WarningAction SilentlyContinue) + ', condivisione file nel firewall: ' + @(Get-NetFirewallRule -Group '@FirewallAPI.dll,-28502' | Where-Object { $_.Enabled -eq 'True' }).Count + ' regole attive')
 Remove-Item 'C:\Manutenzione\web_profilo.txt' -Force
 Lancia 25 'modello_sql' @{}
 Write-Host ('   modello arrivato a Google: ' + (Get-Content 'C:\Manutenzione\web_profilo.txt' -Raw -ErrorAction SilentlyContinue))

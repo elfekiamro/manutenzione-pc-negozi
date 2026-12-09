@@ -3427,6 +3427,12 @@ while (-not $pwRete) {
 }
 $principale = ''
 if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome o IP del PC PRINCIPALE' '' 'NUOVO_PRINCIPALE' } }
+# collegamento a Google subito: serve per prendere il modello SQL (e poi FAI TUTTO non lo chiede piu)
+if (-not (LeggiGoogle)) {
+    $lg = ChiediTesto '   Link della web app Google (finisce con /exec) - INVIO = salta' '' 'NUOVO_GOOGLE'
+    if ($lg -match '^https?://\S+$') { Set-Content -LiteralPath (Join-Path $env:LOGDIR 'google.txt') -Value $lg -Encoding ASCII; Log ('Collegamento con Google impostato (PC nuovo): ' + $lg) }
+    elseif ($lg) { Write-Host '       Link non valido: lo metti dopo con FAI TUTTO' }
+}
 $attuale = $env:COMPUTERNAME
 $pend = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
 $rinominato = ($pend -ine $attuale)
@@ -3774,6 +3780,12 @@ elseif ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server
 $righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),
     $(if ($ruolo -eq 'P') { '  2) se SQL non e installato (prima del riavvio non lo installa), rilancia l opzione 10' } else { '  2) se qualcosa e NO, sistemalo e rilancia l opzione 10' }),
     '  3) installa TS Retail, stampante Epson, Paypod', '  4) poi FAI TUTTO (opzione 1) come in tutti i negozi')
+# Il "come prima" del ripristino (9 > 4) per il firewall e quello del PC appena preparato, non quello di Windows
+# appena installato: cosi un ripristino non chiude mai le porte che servono agli altri PC del negozio
+if (-not (Get-ScheduledTask -TaskName 'Controllo giornaliero')) {
+    $fw = Join-Path $env:LOGDIR 'backup_originale\firewall.wfw'
+    if (Test-Path -LiteralPath (Split-Path $fw)) { Remove-Item -LiteralPath $fw -Force; & netsh.exe advfirewall export $fw | Out-Null }
+}
 $fr = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) ('PC nuovo - ' + $nomePc + '.txt')
 $righe | Set-Content -LiteralPath $fr -Encoding UTF8
 $pwRete = $null
