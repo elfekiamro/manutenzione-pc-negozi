@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=09/12/2026-2"
+set "VERSIONE=09/12/2026-3"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
