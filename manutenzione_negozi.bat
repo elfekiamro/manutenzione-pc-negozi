@@ -3518,7 +3518,7 @@ if ($ruolo -eq 'P') {
     Write-Host '   --- 7) SQL Server 2025 Express ---'
     # modello: Google, oppure profilo_sql.txt accanto a questo file
     $mod = $null
-    if (LeggiGoogle) { $r = ChiamaGoogle (@{ tipo = 'leggiprofilo' }) 60; if ($r -and $r.Trim().StartsWith('{')) { try { $mod = $r | ConvertFrom-Json } catch { } } }
+    if (LeggiGoogle) { $r = ChiamaGoogle (@{ tipo = 'leggiprofilo'; pc = $env:COMPUTERNAME }) 60; if ($r -and $r.Trim().StartsWith('{')) { try { $mod = $r | ConvertFrom-Json } catch { } } }
     $fm = Join-Path $env:LOGDIR 'profilo_sql.txt'
     if (-not $mod -and $env:CARTELLA_BAT) { $x = Join-Path $env:CARTELLA_BAT 'profilo_sql.txt'; if (Test-Path -LiteralPath $x) { $fm = $x } }
     if (-not $mod -and (Test-Path -LiteralPath $fm)) { try { $mod = Get-Content -LiteralPath $fm -Raw | ConvertFrom-Json } catch { } }

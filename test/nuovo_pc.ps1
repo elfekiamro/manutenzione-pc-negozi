@@ -22,8 +22,23 @@ $comune = @{ NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_
 Titolo 'PRIMA: SQL presente?'
 Write-Host ('   istanze SQL: ' + ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $_.Name }))
 
-# modello SQL finto accanto al file (come se arrivasse da Sanctis con l opzione 6 > 4)
-'{"Istanza":"RETAIL","Versione":"2025","Lingua":"en-US","Collation":"Latin1_General_CI_AS","Misto":true,"Porta":"1433","Negozio":"Sanctis","PC":"CHINAMI","Data":"09/12/2026 10:00"}' | Set-Content (Join-Path $root 'profilo_sql.txt') -Encoding ASCII
+# Google finto: il modello SQL arriva da li (come se Sanctis avesse fatto 6 > 4). Senza pc= risponde ERRORE come quello vero
+New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
+'{"Istanza":"RETAIL","Versione":"2025","Lingua":"en-US","Collation":"Latin1_General_CI_AS","Misto":true,"Porta":"1433","Negozio":"Sanctis","PC":"CHINAMI","Data":"09/12/2026 10:00"}' | Set-Content 'C:\Manutenzione\web_profilo.txt' -Encoding ASCII
+$web = Start-Job -ScriptBlock {
+    $l = New-Object System.Net.HttpListener; $l.Prefixes.Add('http://localhost:8766/'); $l.Start()
+    while ($true) {
+        $c = $l.GetContext(); $q = $c.Request.QueryString
+        Add-Content 'C:\Manutenzione\web_richieste.txt' ((Get-Date -Format 'HH:mm:ss') + ' ' + $c.Request.Url.Query)
+        if (-not $q['pc']) { $txt = 'ERRORE: manca il nome del PC' }
+        elseif ($q['tipo'] -eq 'leggiprofilo') { $txt = 'NESSUNO'; if (Test-Path 'C:\Manutenzione\web_profilo.txt') { $txt = (Get-Content 'C:\Manutenzione\web_profilo.txt' -Raw).Trim() } }
+        elseif ($q['tipo'] -eq 'profilo') { Set-Content 'C:\Manutenzione\web_profilo.txt' $q['dati']; $txt = 'OK' }
+        else { $txt = 'OK' }
+        $b = [Text.Encoding]::UTF8.GetBytes($txt); $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
+    }
+}
+Start-Sleep 3
+Set-Content 'C:\Manutenzione\google.txt' 'http://localhost:8766/exec' -Encoding ASCII
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale' $p
@@ -53,8 +68,11 @@ Write-Host ('   password nel log: ' + [bool](Select-String -Path "C:\Manutenzion
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_di_nuovo' $p
 
+Remove-Item 'C:\Manutenzione\web_profilo.txt' -Force
 Lancia 25 'modello_sql' @{}
+Write-Host ('   modello arrivato a Google: ' + (Get-Content 'C:\Manutenzione\web_profilo.txt' -Raw -ErrorAction SilentlyContinue))
 Write-Host ('   profilo_sql.txt: ' + (Get-Content 'C:\Manutenzione\profilo_sql.txt' -Raw -ErrorAction SilentlyContinue))
+Write-Host '   richieste a Google:'; Get-Content 'C:\Manutenzione\web_richieste.txt' | ForEach-Object { '     ' + [uri]::UnescapeDataString($_) } | Write-Host
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = $env:COMPUTERNAME
 Lancia 24 'nuovo_secondario' $p
@@ -68,3 +86,4 @@ $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA
 Lancia 24 'nuovo_principale_cambio_nome' $p
 Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 Rename-Computer -NewName $env:COMPUTERNAME -Force -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
+Stop-Job $web; Remove-Job $web -Force
