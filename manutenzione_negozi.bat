@@ -3660,7 +3660,78 @@ if ($ruolo -eq 'P') {
     }
 }
 
-# 8) secondario: credenziali per il principale e prove di collegamento
+# 8) principale: IP fisso (gli altri PC, la stampante e la cassa lo trovano sempre allo stesso indirizzo)
+function IpNum($x) { $b = ([Net.IPAddress]::Parse($x)).GetAddressBytes(); [double]$b[0] * 16777216 + [double]$b[1] * 65536 + [double]$b[2] * 256 + [double]$b[3] }
+function IpUsato($x) {
+    if (Test-Connection -ComputerName $x -Count 1 -Quiet) { return $true }
+    [bool](Get-NetNeighbor -IPAddress $x -ErrorAction SilentlyContinue | Where-Object { @('Reachable', 'Stale', 'Delay', 'Probe') -contains [string]$_.State })
+}
+$ipFisso = ''
+if ($ruolo -eq 'P') {
+    Write-Host ''
+    Write-Host '   --- IP fisso ---'
+    $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) | Select-Object -First 1
+    if (-not $cfg) { Fatto 'IP fisso: nessuna scheda di rete collegata al router' 'NO' }
+    else {
+        $idx = $cfg.InterfaceIndex
+        $ipNow = [string]@($cfg.IPv4Address)[0].IPAddress
+        $pref = [int]@($cfg.IPv4Address)[0].PrefixLength
+        $gw = [string]@($cfg.IPv4DefaultGateway)[0].NextHop
+        $dns = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
+        if ($dns.Count -eq 0) { $dns = @($gw) }
+        $dhcp = [string](Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4).Dhcp -eq 'Enabled'
+        if (-not $dhcp) { $ipFisso = $ipNow; Fatto ('IP gia fisso: ' + $ipNow + ' (router ' + $gw + ')') 'OK' }
+        else {
+            $blocco = [math]::Pow(2, 32 - $pref)
+            $rete = [math]::Floor((IpNum $gw) / $blocco)
+            $pre = (($gw -split '\.')[0..2]) -join '.'
+            $sugg = ''
+            Write-Host ('       Adesso l IP e automatico (' + $ipNow + '). Cerco un indirizzo libero fuori da quelli che da il router...')
+            foreach ($n in 10..40) { $c = $pre + '.' + $n; if ($c -eq $gw -or $c -eq $ipNow) { continue }; if ([math]::Floor((IpNum $c) / $blocco) -ne $rete) { continue }; if (-not (IpUsato $c)) { $sugg = $c; break } }
+            $scelta = ''
+            for ($prova = 0; $prova -lt 5; $prova++) {
+                $scelta = ChiediTesto '       IP fisso per questo PC (NO = lascialo automatico)' $sugg 'NUOVO_IPFISSO'
+                if (-not $scelta -or $scelta -ieq 'NO') { break }
+                $valido = $scelta -match '^\d{1,3}(\.\d{1,3}){3}$'
+                if ($valido) { try { $valido = ([math]::Floor((IpNum $scelta) / $blocco) -eq $rete) -and $scelta -ne $gw } catch { $valido = $false } }
+                if ($valido -and $scelta -ne $ipNow -and (IpUsato $scelta)) { Write-Host ('       ' + $scelta + ' e gia usato da un altro apparecchio, scegline un altro'); $valido = $false }
+                elseif (-not $valido) { Write-Host ('       ' + $scelta + ' non va bene: deve essere nella rete del router (' + $pre + '.x), diverso dal router') }
+                if ($valido) { break }
+                if ($env:NUOVO_IPFISSO) { $scelta = 'ERR'; break }
+                $scelta = 'ERR'
+            }
+            if (-not $scelta -or $scelta -ieq 'NO') { Fatto ('IP lasciato automatico (' + $ipNow + ')') '--' }
+            elseif ($scelta -eq 'ERR') { Fatto 'IP fisso non messo: indirizzo non valido' 'NO' }
+            else {
+                Write-Host '       Cambio IP: se sei collegato con AnyDesk la connessione puo cadere per qualche secondo...'
+                try {
+                    Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
+                    Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+                    Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+                    New-NetIPAddress -InterfaceIndex $idx -IPAddress $scelta -PrefixLength $pref -DefaultGateway $gw -ErrorAction Stop | Out-Null
+                    Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $dns -ErrorAction Stop
+                    $net = $false
+                    for ($t = 0; $t -lt 6 -and -not $net; $t++) { Start-Sleep -Seconds 5; $net = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) }
+                    if (-not $net) { throw 'dopo il cambio Internet non risponde' }
+                    $ipFisso = $scelta
+                    Fatto ('IP fisso ' + $scelta + '/' + $pref + ', router ' + $gw + ', DNS ' + ($dns -join ' ')) 'OK'
+                    Log ('PC nuovo: IP fisso ' + $scelta + ' (prima automatico ' + $ipNow + ')')
+                } catch {
+                    $m = $_.Exception.Message
+                    # torno come prima: IP automatico
+                    Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+                    Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+                    Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Enabled
+                    Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses
+                    & ipconfig.exe /renew | Out-Null
+                    Fatto ('IP fisso NON messo (' + $m + '): rimesso automatico') 'NO'
+                }
+            }
+        }
+    }
+}
+
+# 9) secondario: credenziali per il principale e prove di collegamento
 if ($ruolo -eq 'S') {
     Write-Host ''
     Write-Host ('   --- 8) Collegamento con il PC principale ' + $principale + ' ---')
@@ -3696,7 +3767,7 @@ $ip = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notl
 $righe = @(('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')), '',
     ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
     ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
-    ('IP:           ' + $ip), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
+    ('IP:           ' + $ip + $(if ($ipFisso) { '   (fisso: ' + $ipFisso + ')' } else { '' })), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
 if ($ruolo -eq 'P' -and -not $istanza) { $righe += 'SQL Server:   non ancora installato (riavvia e rilancia l opzione 10)' }
 elseif ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
 $righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),

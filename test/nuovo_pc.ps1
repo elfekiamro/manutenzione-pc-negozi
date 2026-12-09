@@ -17,7 +17,7 @@ function Lancia($codice, $nome, $amb) {
 }
 $pw = 'Cassa#Rete2026x'
 $sa = 'Sa.Prova.2026!x'
-$comune = @{ NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = $pw }
+$comune = @{ NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = $pw; NUOVO_IPFISSO = 'NO' }
 
 Titolo 'PRIMA: SQL presente?'
 Write-Host ('   istanze SQL: ' + ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $_.Name }))
@@ -111,4 +111,24 @@ Lancia 24 'nuovo_secondario_sbagliato' $p
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_cambio_nome' $p
 Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
+Titolo 'IP FISSO sul principale'
+$cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' })[0]
+$ipOra = [string]@($cfg.IPv4Address)[0].IPAddress
+function StatoIp { $c = @(Get-NetIPConfiguration -InterfaceIndex $cfg.InterfaceIndex)[0]; Write-Host ('   IP ' + (@($c.IPv4Address)[0].IPAddress) + '/' + (@($c.IPv4Address)[0].PrefixLength) + ', router ' + (@($c.IPv4DefaultGateway)[0].NextHop) + ', DNS ' + ((Get-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).ServerAddresses -join ' ') + ', DHCP ' + (Get-NetIPInterface -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).Dhcp + ', Internet ' + [bool](Test-NetConnection www.google.com -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue)) }
+StatoIp
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = '10.255.255.10'
+Lancia 24 'ip_sbagliato' $p
+StatoIp
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = $ipOra
+Lancia 24 'ip_fisso' $p
+StatoIp
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = $ipOra
+Lancia 24 'ip_fisso_di_nuovo' $p
+Titolo 'rimetto IP automatico (fine test)'
+Get-NetIPAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+Get-NetRoute -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+Set-NetIPInterface -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -Dhcp Enabled
+Set-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -ResetServerAddresses
+& ipconfig /renew | Out-Null; Start-Sleep 10
+StatoIp
 Stop-Job $web; Remove-Job $web -Force
