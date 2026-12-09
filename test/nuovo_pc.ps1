@@ -92,6 +92,17 @@ Write-Host '   richieste a Google:'; Get-Content 'C:\Manutenzione\web_richieste.
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = $env:COMPUTERNAME
 Lancia 24 'nuovo_secondario' $p
 Write-Host ('   credenziali ricordate: ' + ((& cmdkey /list | Select-String $env:COMPUTERNAME) -join ' '))
+Write-Host '   prova esplicita della condivisione con utente e password del negozio (come fa un secondo PC):'
+& net use \\$env:COMPUTERNAME\C /delete /y 2>&1 | Out-Null
+& net use \\$env:COMPUTERNAME\C /user:"$env:COMPUTERNAME\negozio" $pw 2>&1 | ForEach-Object { Write-Host ('     ' + $_) }
+Write-Host ('     cartelle viste: ' + ((Get-ChildItem "\\$env:COMPUTERNAME\C\" -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { $_.Name }) -join ', '))
+& net use \\$env:COMPUTERNAME\C /delete /y 2>&1 | Out-Null
+& net use \\127.0.0.1\C /user:"$env:COMPUTERNAME\negozio" $pw 2>&1 | ForEach-Object { Write-Host ('     (con IP) ' + $_) }
+Write-Host ('     cartelle viste con IP: ' + ((Get-ChildItem "\\127.0.0.1\C\" -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { $_.Name }) -join ', '))
+& net use \\127.0.0.1\C /user:"$env:COMPUTERNAME\negozio" 'PasswordSbagliata1!' 2>&1 | Out-Null
+& net use \\127.0.0.1\C /delete /y 2>&1 | Out-Null
+& net use \\127.0.0.1\C /user:"$env:COMPUTERNAME\negozio" 'PasswordSbagliata1!' 2>&1 | ForEach-Object { Write-Host ('     (password sbagliata, deve fallire) ' + $_) }
+& net use \\127.0.0.1\C /delete /y 2>&1 | Out-Null
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = 'PC-CHE-NON-ESISTE'
 Lancia 24 'nuovo_secondario_sbagliato' $p

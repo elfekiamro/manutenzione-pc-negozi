@@ -3669,9 +3669,9 @@ if ($ruolo -eq 'S') {
     Fatto ('Utente e password del principale ricordati da Windows') 'OK'
     $vede = Test-Connection -ComputerName $principale -Count 2 -Quiet
     Fatto ('Il principale ' + $principale + ' risponde in rete') $(if ($vede) { 'OK' } else { 'NO' })
-    $share = $false
-    try { $share = Test-Path -LiteralPath ('\\' + $principale + '\C\') -ErrorAction Stop } catch { }
-    Fatto ('Apre \\' + $principale + '\C') $(if ($share) { 'OK' } else { 'NO' })
+    $share = $false; $perche = ''
+    try { $null = @(Get-ChildItem -LiteralPath ('\\' + $principale + '\C\') -Force -ErrorAction Stop | Select-Object -First 1); $share = $true } catch { $perche = ' (' + $_.Exception.Message.Trim() + ')' }
+    Fatto ('Apre \\' + $principale + '\C' + $perche) $(if ($share) { 'OK' } else { 'NO' })
     $sqlOk = RispondePorta $principale 1433
     Fatto ('SQL del principale raggiungibile (porta 1433)') $(if ($sqlOk) { 'OK' } else { 'NO' })
     if (-not $vede) { Write-Host '       -> Il principale non risponde: e acceso? stesso cavo/rete? nome giusto? (prova con l IP)' }
