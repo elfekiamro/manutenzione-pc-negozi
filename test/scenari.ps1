@@ -53,7 +53,8 @@ try {
 Titolo 'WINDOWS IN ITALIANO (formato data, ora e numeri italiani)'
 Set-Culture it-IT
 if (Get-Command Copy-UserInternationalSettingsToSystem -ErrorAction SilentlyContinue) { Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true }
-$cul = (& powershell -NoProfile -Command '(Get-Culture).Name + " " + (Get-Date -Format "dd/MM/yyyy HH:mm") + " " + (1.5).ToString()')
+Set-Content "$env:TEMP\cultura.ps1" -Value "(Get-Culture).Name + ' ' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + ' ' + (1.5).ToString()"
+$cul = [string](& powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\cultura.ps1")
 Write-Host ('   nuovo processo: ' + $cul)
 Controlla 'i processi nuovi partono in italiano' ($cul -match '^it-IT')
 & cmd.exe /c 'echo    data e ora di cmd: %date% %time%'

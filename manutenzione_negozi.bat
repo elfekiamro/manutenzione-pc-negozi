@@ -920,7 +920,7 @@ echo --- Salute disco (Healthy = OK, Warning/Unhealthy = da cambiare) ---
 powershell -NoProfile -Command "Get-PhysicalDisk | ForEach-Object { '   ' + $_.FriendlyName + '  [' + $_.MediaType + ']  ' + $_.HealthStatus + '  ' + [math]::Round($_.Size/1GB) + ' GB' }"
 echo.
 echo --- Spegnimento automatico ---
-powershell -NoProfile -Command "$t=Get-ScheduledTask -TaskName '%NOME_ATTIVITA%' -ErrorAction SilentlyContinue; if ($t) { '   Attivo - prossimo spegnimento: ' + ($t | Get-ScheduledTaskInfo).NextRunTime } else { '   NON IMPOSTATO' }"
+powershell -NoProfile -Command "$t=Get-ScheduledTask -TaskName '%NOME_ATTIVITA%' -ErrorAction SilentlyContinue; if ($t) { '   Attivo - prossimo spegnimento: ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   NON IMPOSTATO' }"
 echo.
 echo --- Windows Update (ora installazione) ---
 powershell -NoProfile -Command "$v=(Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction SilentlyContinue).ScheduledInstallTime; if ($v -ne $null) { '   Alle ' + $v + ':00' } else { '   Non impostato (predefinito Windows)' }"
@@ -942,7 +942,7 @@ echo --- Email: avvisi e report ---
 call :esegui_ps STATOEMAIL
 echo.
 echo --- Pulizia automatica del disco ---
-powershell -NoProfile -Command "$t=Get-ScheduledTask -TaskName 'Pulizia settimanale' -ErrorAction SilentlyContinue; if ($t) { '   Prossima: ' + ($t | Get-ScheduledTaskInfo).NextRunTime } else { '   NON IMPOSTATA (opzione 1)' }; $f='%LOGDIR%\ultima_pulizia_componenti.txt'; if (Test-Path $f) { '   Pulizia componenti Windows: ultima il ' + (Get-Item $f).LastWriteTime.ToString('dd/MM/yyyy') + ' (si ripete ogni 30 giorni)' } else { '   Pulizia componenti Windows: mai fatta' }"
+powershell -NoProfile -Command "$t=Get-ScheduledTask -TaskName 'Pulizia settimanale' -ErrorAction SilentlyContinue; if ($t) { '   Prossima: ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   NON IMPOSTATA (opzione 1)' }; $f='%LOGDIR%\ultima_pulizia_componenti.txt'; if (Test-Path $f) { '   Pulizia componenti Windows: ultima il ' + (Get-Item $f).LastWriteTime.ToString('dd/MM/yyyy') + ' (si ripete ogni 30 giorni)' } else { '   Pulizia componenti Windows: mai fatta' }"
 echo.
 echo --- Antivirus e firewall ---
 powershell -NoProfile -Command "$s=Get-MpComputerStatus -ErrorAction SilentlyContinue; if ($s) { '   Defender attivo: ' + $s.AntivirusEnabled + '   Tempo reale: ' + $s.RealTimeProtectionEnabled } else { '   Defender non attivo (forse altro antivirus)' }; Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object { '   Firewall ' + $_.Name + ': ' + $_.Enabled }; '   Regole Negozio nel firewall: ' + @(Get-NetFirewallRule -DisplayName 'Negozio - *' -ErrorAction SilentlyContinue).Count"
@@ -4263,7 +4263,7 @@ try {
 
 #INIZIO_STATOSQL
 $t = Get-ScheduledTask -TaskName 'Manutenzione SQL'
-if ($t) { '   Prossima: ' + ($t | Get-ScheduledTaskInfo).NextRunTime } else { '   NON IMPOSTATA (opzione 1, FAI TUTTO)' }
+if ($t) { '   Prossima: ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   NON IMPOSTATA (opzione 1, FAI TUTTO)' }
 $u = UltimaSQL
 if (-not $u) { '   Ultima: non ancora eseguita' } else {
     '   Ultima: ' + $u.Data + '  ->  ' + $u.Esito
@@ -4351,7 +4351,7 @@ ImpostaEmail
 $cfg = LeggiEmail
 if ($cfg) { '   Impostata: negozio ' + $cfg.Negozio + ', account ' + $cfg.Account + ', avvisi a ' + $cfg.Avvisi } else { '   NON impostata (opzione 3 (email))' }
 $t = Get-ScheduledTask -TaskName 'Controllo giornaliero'
-if ($t) { '   Controllo giornaliero: prossimo ' + ($t | Get-ScheduledTaskInfo).NextRunTime } else { '   Controllo giornaliero: NON impostato (opzione 3 (email))' }
+if ($t) { '   Controllo giornaliero: prossimo ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   Controllo giornaliero: NON impostato (opzione 3 (email))' }
 #FINE_STATOEMAIL
 
 #INIZIO_CONTROLLOJOB
@@ -4594,7 +4594,7 @@ if (VersioneFinita) {
 }
 if ($fisso.Count -gt 0) { Write-Host ('      OK - Windows resta su ' + (@($vb | Where-Object { $_[1] -eq 'ProductVersion' })[0][2]) + ' ' + $fisso[0][2] + ': niente nuove versioni da sole') }
 Write-Host '      OK - i driver non li cambia piu Windows Update (solo aggiornamenti di sicurezza)'
-Log ('Windows Update: versione bloccata su ' + $(if ($fisso.Count -gt 0) { $fisso[0][2] } else { '-' }) + ', driver esclusi')
+if ($fisso.Count -gt 0) { Log ('Windows Update: versione bloccata su ' + $fisso[0][2] + ', driver esclusi') } else { Log 'Windows Update: driver esclusi' }
 #FINE_BLOCCOWU
 
 #INIZIO_VELOCE
