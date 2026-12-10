@@ -10,11 +10,13 @@ Write-Host '=== Installo SQL Server Express ==='
 $t0 = Get-Date
 foreach ($prova in 1..3) {
     choco install sql-server-express -y --no-progress --force | Select-Object -Last 15
-    if (Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue) { break }
+    Start-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue
+    if ((Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue).Status -eq 'Running') { break }
+    if ($prova -lt 3) { choco uninstall sql-server-express -y --no-progress | Select-Object -Last 3; Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'Summary*.txt' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -TotalCount 40 } }
     Write-Host ('Installazione SQL fallita (tentativo ' + $prova + '), riprovo tra 30 secondi')
     Start-Sleep 30
 }
-if (-not (Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) { Write-Host 'SQL Server Express non installato: test inutile, mi fermo'; exit 1 }
+if ((Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue).Status -ne 'Running') { Write-Host 'SQL Server Express non installato: test inutile, mi fermo'; exit 1 }
 Write-Host ('Installazione SQL: ' + [int]((Get-Date) - $t0).TotalMinutes + ' min')
 Get-Service *SQL* | Format-Table Name, Status, StartType -AutoSize
 Write-Host ('Versione: ' + (Sql 'SELECT @@VERSION'))
