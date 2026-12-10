@@ -2,6 +2,19 @@ name: Firewall acceso e seconda cassa (container)
 on:
   workflow_dispatch:
 jobs:
+  installa:
+    # PC pulito, firewall ACCESO: opzione 10 installa SQL 2025 e SSMS 22 veri
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installa SQL e SSMS con il firewall acceso
+        shell: powershell
+        run: .\test\firewall_installa.ps1
   firewall:
     runs-on: windows-2022
     timeout-minutes: 150

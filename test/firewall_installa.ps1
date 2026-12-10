@@ -1,0 +1,46 @@
+# Installazione VERA di SQL Server 2025 Express e SSMS 22 (opzione 10, PC nuovo principale) con il firewall ACCESO
+# Domanda: serve spegnere il firewall per installare SQL e SSMS?
+$ErrorActionPreference = 'Continue'
+$root = (Get-Location).Path
+$bat = Join-Path $root 'manutenzione_negozi.bat'
+$script:falliti = 0
+function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
+function Controlla($cosa, $ok) { if ($ok) { Write-Host ('   [OK] ' + $cosa) } else { Write-Host ('   [NO] ' + $cosa); $script:falliti++ } }
+function StatoFw { (Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled + '(in:' + $_.DefaultInboundAction + ' out:' + $_.DefaultOutboundAction + ')' }) -join '  ' }
+
+Titolo 'PRIMA'
+netsh advfirewall set allprofiles state on | Out-Null
+Write-Host ('   firewall: ' + (StatoFw))
+Write-Host ('   SQL gia presente: ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
+Write-Host ('   Defender tempo reale: ' + (Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled)
+
+Titolo 'OPZIONE 10 principale con firewall ACCESO: installa SQL 2025 Express e SSMS 22 veri'
+$amb = @{ NUOVO_RUOLO = 'P'; NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = 'Cassa#Rete2026x'; NUOVO_IPFISSO = 'NO'; NUOVO_SAPW = 'Sa.Prova.2026!x'; NUOVO_SALTA_NET35 = '1' }
+foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $amb[$k], 'Process') }
+$t0 = Get-Date
+$out = Join-Path $env:TEMP 'fw_installa.txt'
+& cmd.exe /c "`"$bat`" 24" *> $out
+$testo = Get-Content $out
+$testo | Where-Object { $_ -ne '' } | ForEach-Object { '   | ' + ($_ -replace [char]12, '') } | Write-Host
+Write-Host ('   (' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min)')
+
+Titolo 'DOPO'
+Write-Host ('   firewall: ' + (StatoFw))
+$ist = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue)
+$nomi = @($ist.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { $_.Name + '=' + $_.Value })
+Write-Host ('   istanze: ' + ($nomi -join ', '))
+$svc = @(Get-Service 'MSSQL$*' -ErrorAction SilentlyContinue)
+Write-Host ('   servizi: ' + (($svc | ForEach-Object { $_.Name + ' ' + $_.Status }) -join ', '))
+$ssms = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server Management Studio 22' -Recurse -Filter 'Ssms.exe' -ErrorAction SilentlyContinue)
+$sum = Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log\Summary.txt' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($sum) { Get-Content $sum.FullName -TotalCount 12 | ForEach-Object { '   summary| ' + $_ } | Write-Host; Select-String -Path $sum.FullName -Pattern 'Firewall' -Context 0, 2 | ForEach-Object { '   regola setup| ' + $_.Line.Trim() + ' ' + (($_.Context.PostContext | ForEach-Object { $_.Trim() }) -join ' ') } | Write-Host }
+Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'SystemConfigurationCheck_Report.htm' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $h = Get-Content $_.FullName -Raw; if ($h -match '(?s)FirewallRule.{0,600}') { '   check firewall| ' + (($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [math]::Min(400, ($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Length))) } } | Write-Host
+Controlla 'firewall rimasto ACCESO per tutta l installazione' (@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0)
+Controlla 'SQL Server installato' ($nomi.Count -gt 0)
+Controlla 'SQL Server acceso' (@($svc | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
+Controlla 'SQL e 2025 (MSSQL17)' (($nomi -join ' ') -match 'MSSQL17')
+Controlla 'SSMS 22 installato' ($ssms.Count -gt 0)
+Controlla 'nessun ERRORE nell installazione' (-not (($testo -join "`n") -match 'ERRORE|non installato|NON installato'))
+Titolo ('RISULTATO INSTALLAZIONE CON FIREWALL: ' + $script:falliti + ' controlli NO')
+if ($script:falliti -gt 0) { exit 1 }
+exit 0
