@@ -93,7 +93,7 @@ foreach ($caso in @(@('niente', '$null'), @('errore', "'ERRORE: qualcosa'"), @('
 Titolo 'NOMI DI NEGOZIO STRANI (apostrofo, accenti, &, virgolette, /): arrivano a Google uguali'
 $eco = Start-Job -ScriptBlock {
     $l = New-Object System.Net.HttpListener; $l.Prefixes.Add('http://localhost:8799/'); $l.Start()
-    for ($i = 0; $i -lt 6; $i++) { $c = $l.GetContext(); $neg = ''; foreach ($kv in ($c.Request.RawUrl -split '\?', 2)[-1].Split('&')) { if ($kv.StartsWith('negozio=')) { $neg = [uri]::UnescapeDataString($kv.Substring(8)) } }; $b = [Text.Encoding]::UTF8.GetBytes('ECO=' + $neg + '=FINE'); $c.Response.ContentType = 'text/plain; charset=utf-8'; $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close() }
+    for ($i = 0; $i -lt 30; $i++) { $c = $l.GetContext(); $neg = ''; foreach ($kv in ($c.Request.RawUrl -split '\?', 2)[-1].Split('&')) { if ($kv.StartsWith('negozio=')) { $neg = [uri]::UnescapeDataString($kv.Substring(8)) } }; $b = [Text.Encoding]::UTF8.GetBytes('ECO=' + $neg + '=FINE'); $c.Response.ContentType = 'text/plain; charset=utf-8'; $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close() }
     $l.Stop()
 }
 Start-Sleep 3
