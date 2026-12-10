@@ -3643,6 +3643,7 @@ if (-not (@($rarExe | Where-Object { Test-Path -LiteralPath $_ }).Count) -and -n
         }
     } catch { }
 }
+if ($urlRar) { Write-Host ('       WinRAR: ' + $urlRar) }
 ProgrammaBase 'WinRAR' $rarExe $urlRar 'winrar.exe' 'win\.rar' @('/S')
 
 # 6) .NET Framework 3.5 (lo chiedono molti programmi di cassa)

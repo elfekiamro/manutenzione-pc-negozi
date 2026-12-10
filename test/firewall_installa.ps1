@@ -9,6 +9,15 @@ function Controlla($cosa, $ok) { if ($ok) { Write-Host ('   [OK] ' + $cosa) } el
 function StatoFw { (Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled + '(in:' + $_.DefaultInboundAction + ' out:' + $_.DefaultOutboundAction + ')' }) -join '  ' }
 
 Titolo 'PRIMA'
+# Chrome c e gia sui PC di prova: lo tolgo, cosi l opzione 10 lo deve installare davvero
+$ch = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Google Chrome' })
+foreach ($c in $ch) {
+    Write-Host ('   tolgo Chrome: ' + $c.UninstallString)
+    if ($c.UninstallString -match 'MsiExec.*(\{[0-9A-Fa-f-]+\})') { Start-Process msiexec.exe -ArgumentList '/x', $Matches[1], '/qn', '/norestart' -Wait }
+    elseif ($c.UninstallString -match '^"?([^"]+setup\.exe)"?\s*(.*)$') { Start-Process $Matches[1] -ArgumentList ($Matches[2] + ' --force-uninstall') -Wait }
+}
+Start-Sleep 5
+Write-Host ('   Chrome ancora presente: ' + ((Test-Path 'C:\Program Files\Google\Chrome\Application\chrome.exe') -or (Test-Path 'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe')))
 netsh advfirewall set allprofiles state on | Out-Null
 Write-Host ('   firewall: ' + (StatoFw))
 Write-Host ('   SQL gia presente: ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
@@ -80,6 +89,10 @@ Controlla 'firewall acceso alla fine' (@(Get-NetFirewallProfile | Where-Object {
 Controlla 'SQL Server acceso' (@($svc | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
 Controlla 'SQL e 2025 (MSSQL17)' (($nomi -join ' ') -match 'MSSQL17')
 Controlla 'SSMS 22 installato' ($ssms.Count -gt 0)
+foreach ($x in @(@('Chrome', 'Google\Chrome\Application\chrome.exe'), @('TeamViewer', 'TeamViewer\TeamViewer.exe'), @('WinRAR', 'WinRAR\WinRAR.exe'), @('AnyDesk', 'AnyDesk\AnyDesk.exe'))) {
+    Controlla ($x[0] + ' installato') ((Test-Path (Join-Path $env:ProgramFiles $x[1])) -or (Test-Path (Join-Path ${env:ProgramFiles(x86)} $x[1])))
+}
+Write-Host ('   WinRAR lingua: ' + ((Get-ChildItem 'C:\Program Files\WinRAR' -Filter '*.lng' -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ') + ' | ' + ((Get-Item 'C:\Program Files\WinRAR\WinRAR.exe' -ErrorAction SilentlyContinue).VersionInfo.Language))
 Controlla 'nessun ERRORE nell installazione' (-not (($testo -join "`n") -match 'ERRORE|non installato|NON installato|NON riuscita'))
 Titolo ('RISULTATO INSTALLAZIONE CON FIREWALL: ' + $script:falliti + ' controlli NO')
 if ($script:falliti -gt 0) { exit 1 }
