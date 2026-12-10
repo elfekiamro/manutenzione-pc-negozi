@@ -430,6 +430,15 @@ Remove-Item "$M\finto_drive\pieno.bin", "$M\finto_drive\pieno.bin.dest" -Force
 Set-Content "$env:TEMP\vhd2.txt" -Encoding ASCII -Value @('select vdisk file="C:\pieno.vhd"', 'detach vdisk')
 & diskpart /s "$env:TEMP\vhd2.txt" | Out-Null
 
+Write-Host '--- notte 13: nome con lettere accentate (listino piu citta.txt con accenti veri) -> arriva sul desktop col nome giusto'
+$nomeAcc = 'listino pi' + [char]0xF9 + ' citt' + [char]0xE0 + '.txt'
+Set-Content -LiteralPath "$M\finto_drive\$nomeAcc" -Value 'accenti'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file13' $fu 5
+NuoveRighe $n0
+Write-Host ('   arrivato col nome giusto: ' + (Test-Path -LiteralPath (Join-Path $desk $nomeAcc)) + ' (True) | sul desktop: ' + (@(Get-ChildItem $desk -File | ForEach-Object { $_.Name }) -join ', '))
+Remove-Item -LiteralPath "$M\finto_drive\$nomeAcc" -Force
+
 foreach ($n in 'impostazioni.xml', 'pericoloso.dll', 'sbagliato.txt', 'nuovonome.txt') { Remove-Item "$M\finto_drive\$n", "$M\finto_drive\$n.dest" -Force }
 
 Titolo 'FILE SUBITO (cartella SUBITO, ogni 15 minuti, max 50 MB)'

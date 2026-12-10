@@ -1537,8 +1537,10 @@ function ChiamaGoogle($parametri, $secondi) {
     if ($u.Contains('?')) { $sep = '&' }
     try {
         $r = Invoke-WebRequest -Uri ($u + $sep + $q) -UseBasicParsing -TimeoutSec $secondi -ErrorAction Stop
-        $c = $r.Content
-        if ($c -is [byte[]]) { $c = [Text.Encoding]::UTF8.GetString($c) }
+        # Google risponde sempre in UTF-8: leggo i byte cosi (PowerShell 5 a volte sbaglia e rovina le lettere accentate: piu, citta, euro)
+        $c = $null
+        try { $c = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) } catch { }
+        if ($null -eq $c) { $c = $r.Content; if ($c -is [byte[]]) { $c = [Text.Encoding]::UTF8.GetString($c) } }
         return [string]$c
     } catch { $script:ErroreGoogle = $_.Exception.Message; return $null }
 }
