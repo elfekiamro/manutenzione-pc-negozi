@@ -118,7 +118,7 @@ $casi = @(
     @('ProvaDest', $false), @('C:ProvaDest', $false), @('\\server\condivisa', $false), @('C:\Prova*Dest', $false), @('C:\ProvaDest\..\Windows', $false),
     @('C:\', $false), @('C:\Windows', $false), @('c:\windows\system32\drivers', $false), @('C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp', $false),
     @('C:\Manutenzione', $false), @('C:\NonEsiste\x', $false), @(('C:\' + ('a' * 250)), $false), @('C:\ProvaDest\Sotto\..\..\Windows\System32', $false), @('D:\', $false))
-$codice = @('$casi = @(' + (($casi | ForEach-Object { "'" + ($_[0] -replace "'", "''") + "'" }) -join ',') + ')', '$env:LOGDIR = "C:\Manutenzione"',
+$codice = @(('$casi = @(' + (($casi | ForEach-Object { "'" + ($_[0] -replace "'", "''") + "'" }) -join ',') + ')'), '$env:LOGDIR = "C:\Manutenzione"',
     'foreach ($d in $casi) { $r = DestinazioneFileUfficio ([pscustomobject]@{ nome = "prova.ini"; dest = $d }); Write-Host ("D=" + $d + "=>" + $r.Ok + "|" + $r.File + $r.Motivo) }')
 $o = Prova 'destinazioni' @('$null = 0') $codice
 foreach ($c in $casi) { Controlla ('"' + $c[0] + '" -> ' + $(if ($c[1]) { 'accettato' } else { 'rifiutato' })) ($o.Contains('D=' + $c[0] + '=>' + $c[1] + '|')) }
