@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=10/12/2026-1"
+set "VERSIONE=10/12/2026-2"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -3709,6 +3709,15 @@ if ($ruolo -eq 'P') {
         Set-Service SQLBrowser -StartupType Automatic; Start-Service SQLBrowser
         Start-Sleep -Seconds 3
         Fatto ('SQL ascolta sulla porta ' + $porta + ' (fissa), SQL Browser attivo') $(if (RispondePorta '127.0.0.1' $porta) { 'OK' } else { 'NO' })
+        # firewall acceso: apro la porta vera (anche se non e 1433) e il programma di SQL, cosi le casse entrano senza spegnere il firewall
+        $fwOk = $true
+        try {
+            if ($porta -ne '1433') { Get-NetFirewallRule -DisplayName ('Negozio - SQL TCP ' + $porta) -ErrorAction SilentlyContinue | Remove-NetFirewallRule; New-NetFirewallRule -DisplayName ('Negozio - SQL TCP ' + $porta) -Direction Inbound -Protocol TCP -LocalPort $porta -Action Allow -Profile Any -ErrorAction Stop | Out-Null }
+            foreach ($x in @(@('SQL Server', $i.Exe), @('SQL Browser', (PercorsoServizio 'SQLBrowser')))) {
+                if ($x[1] -and (Test-Path -LiteralPath $x[1])) { Get-NetFirewallRule -DisplayName ('Negozio - ' + $x[0]) -ErrorAction SilentlyContinue | Remove-NetFirewallRule; New-NetFirewallRule -DisplayName ('Negozio - ' + $x[0]) -Direction Inbound -Program $x[1] -Action Allow -Profile Any -ErrorAction Stop | Out-Null }
+            }
+        } catch { $fwOk = $false }
+        Fatto ('Firewall: SQL aperto per le altre casse (porta ' + $porta + ' e programma SQL), il firewall puo restare acceso') $(if ($fwOk) { 'OK' } else { 'NO' })
         # database del negozio (come "Nuovo database" in SSMS: impostazioni normali, nome del negozio)
         $defDb = ($negozio -replace '[^A-Za-z0-9_]', '').ToUpper()
         $nomeDb = ''

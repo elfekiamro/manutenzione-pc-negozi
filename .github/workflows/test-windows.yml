@@ -133,3 +133,17 @@ jobs:
         with:
           name: copertura-scenari
           path: C:\cov
+  firewall:
+    # firewall ACCESO: una seconda cassa (container Windows) si collega a SQL e alla cartella condivisa
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepara ambiente
+        shell: powershell
+        env:
+          SALTA_SSMS: '1'
+        run: .\test\prepara.ps1
+      - name: Firewall acceso, cassa da un altro computer
+        shell: powershell
+        run: .\test\firewall.ps1
