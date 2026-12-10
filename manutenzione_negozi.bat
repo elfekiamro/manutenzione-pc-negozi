@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=10/12/2026-2"
+set "VERSIONE=10/12/2026-3"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -3603,6 +3603,47 @@ else {
 $idAd = IdAnyDesk
 if (-not $idAd -and $adExe) { try { $idAd = ([string](& $adExe --get-id | Out-String)).Trim() } catch { } }
 if ($idAd) { Write-Host ('       ID AnyDesk: ' + $idAd) }
+
+# 5b) altri programmi di base del negozio (solo se mancano)
+Write-Host ''
+Write-Host '   --- 5b) Chrome, TeamViewer, WinRAR ---'
+# aspetta solo il programma di installazione, non quello che lui fa partire dopo (TeamViewer resta acceso)
+function AvviaSolo($exe, $argomenti, $minuti) {
+    $p = Start-Process -FilePath $exe -ArgumentList $argomenti -WorkingDirectory $dl -PassThru -WindowStyle Hidden
+    if (-not $p) { return -1 }
+    $null = $p.Handle
+    if (-not $p.WaitForExit($minuti * 60000)) { return -2 }
+    return $p.ExitCode
+}
+function ProgrammaBase($nome, $percorsi, $url, $file, $firma, $argomenti, [switch]$msi) {
+    if (@($percorsi | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count -gt 0) { Fatto ($nome + ' gia installato') 'OK'; return }
+    if ($env:NUOVO_SALTA_PROGRAMMI) { Fatto ($nome + ' saltato (test)') '--'; return }
+    if (-not $url) { Fatto ($nome + ': non trovo il link per scaricarlo (manca Internet?), installalo a mano') 'NO'; return }
+    $f = Join-Path $dl $file
+    if (-not (Scarica $url $f $firma)) { Fatto ($nome + ': download non riuscito, installalo a mano') 'NO'; return }
+    Write-Host ('       Installo ' + $nome + '...')
+    if ($msi) { $rc = AvviaSolo 'msiexec.exe' (@('/i', ('"' + $f + '"')) + $argomenti) 15 } else { $rc = AvviaSolo $f $argomenti 15 }
+    Start-Sleep -Seconds 5
+    if (@($percorsi | Where-Object { $_ -and (Test-Path -LiteralPath $_) }).Count -gt 0) { Fatto ($nome + ' installato') 'OK'; Log ('PC nuovo: ' + $nome + ' installato') }
+    elseif ($rc -eq -2) { Fatto ($nome + ': installazione ferma da 15 minuti, controlla a mano') 'NO' }
+    else { Fatto ($nome + ' non installato (codice ' + $rc + ')') 'NO' }
+}
+$pf86 = ${env:ProgramFiles(x86)}
+ProgrammaBase 'Google Chrome' @((Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'), (Join-Path $pf86 'Google\Chrome\Application\chrome.exe')) 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' 'chrome.msi' 'Google' @('/qn', '/norestart') -msi
+ProgrammaBase 'TeamViewer' @((Join-Path $env:ProgramFiles 'TeamViewer\TeamViewer.exe'), (Join-Path $pf86 'TeamViewer\TeamViewer.exe')) 'https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe' 'TeamViewer_Setup_x64.exe' 'TeamViewer' @('/S')
+# WinRAR: il nome del file cambia a ogni versione, lo leggo dalla pagina ufficiale (italiano se c e)
+$urlRar = $null
+$rarExe = @((Join-Path $env:ProgramFiles 'WinRAR\WinRAR.exe'), (Join-Path $pf86 'WinRAR\WinRAR.exe'))
+if (-not (@($rarExe | Where-Object { Test-Path -LiteralPath $_ }).Count) -and -not $env:NUOVO_SALTA_PROGRAMMI) {
+    try {
+        $pag = (Invoke-WebRequest -Uri 'https://www.rarlab.com/download.htm' -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop).Content
+        foreach ($suf in 'it', '') {
+            $v = @([regex]::Matches($pag, ('rar/winrar-x64-(\d{3,4})' + $suf + '\.exe')) | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Descending)
+            if ($v.Count -gt 0) { $urlRar = 'https://www.rarlab.com/rar/winrar-x64-' + $v[0] + $suf + '.exe'; break }
+        }
+    } catch { }
+}
+ProgrammaBase 'WinRAR' $rarExe $urlRar 'winrar.exe' 'win\.rar' @('/S')
 
 # 6) .NET Framework 3.5 (lo chiedono molti programmi di cassa)
 Write-Host ''

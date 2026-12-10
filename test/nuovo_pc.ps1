@@ -61,6 +61,8 @@ Remove-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -Er
 Write-Host ('   nome dopo il riavvio (deve essere quello di adesso, cambio annullato): ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 
 Titolo 'CONTROLLI DOPO IL PRINCIPALE'
+foreach ($x in @(@('Chrome', 'Google\Chrome\Application\chrome.exe'), @('TeamViewer', 'TeamViewer\TeamViewer.exe'), @('WinRAR', 'WinRAR\WinRAR.exe'), @('AnyDesk', 'AnyDesk\AnyDesk.exe'))) { $ok = (Test-Path (Join-Path $env:ProgramFiles $x[1])) -or (Test-Path (Join-Path ${env:ProgramFiles(x86)} $x[1])); Write-Host ('   PROGRAMMA ' + $x[0] + ' installato: ' + $ok) }
+Write-Host ('   servizio TeamViewer: ' + (Get-Service TeamViewer -ErrorAction SilentlyContinue).Status)
 $u = Get-LocalUser -Name 'negozio' -ErrorAction SilentlyContinue
 Write-Host ('   utente negozio: ' + [bool]$u + ', password non scade: ' + ($u.PasswordExpires -eq $null) + ', negli Amministratori: ' + [bool](Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\negozio' }))
 $sh = Get-SmbShare -Name 'C' -ErrorAction SilentlyContinue
