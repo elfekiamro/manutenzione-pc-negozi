@@ -19,6 +19,10 @@ jobs:
         if: always()
         shell: powershell
         run: .\test\simulati.ps1
+      - name: Menu a mano
+        if: always()
+        shell: powershell
+        run: .\test\interattivo.ps1
       - name: Stampa copertura
         if: ${{ always() && inputs.copertura }}
         shell: powershell

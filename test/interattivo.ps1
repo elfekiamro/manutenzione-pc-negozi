@@ -1,0 +1,25 @@
+# Menu usato a mano (tasti scritti come li scrive una persona): dispositivi, Google, email
+$ErrorActionPreference = 'Continue'
+$root = (Get-Location).Path
+$bat = Join-Path $root 'manutenzione_negozi.bat'
+function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
+function Lancia($nome, $tasti, $sec) {
+    $out = Join-Path $env:TEMP ('int_' + $nome + '.txt'); $inp = Join-Path $env:TEMP ('int_in_' + $nome + '.txt')
+    Set-Content $inp -Value $tasti -Encoding ASCII
+    $env:NEGOZIO_FINESTRA = '1'
+    $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $bat + '""') -RedirectStandardInput $inp -RedirectStandardOutput $out -RedirectStandardError ($out + '.err') -NoNewWindow -PassThru
+    $fin = $p.WaitForExit($sec * 1000)
+    if (-not $fin) { Write-Host ('   !!! fermato dopo ' + $sec + ' s'); Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item Env:\NEGOZIO_FINESTRA
+    @(Get-Content $out) + @(Get-Content ($out + '.err') | ForEach-Object { 'STDERR ' + $_ }) | Where-Object { $_.Trim() -ne '' } | ForEach-Object { '   | ' + ($_ -replace [char]12, '') } | Write-Host
+    Write-Host ('   finito da solo: ' + $fin)
+}
+Titolo 'DISPOSITIVI a mano: aggiungi giusto, IP sbagliato, uno che non risponde (no), togli, cerca in rete'
+Lancia 'dispositivi' @('3', '2', 'A', 'Stampante prova', '127.0.0.1', 'A', 'Nome', 'non-e-un-ip', 'A', 'Muto', '10.255.255.1', 'N', 'T', '9', 'T', '1', 'C', '', '', '0', '0', '0') 300
+Titolo 'GOOGLE a mano: link sbagliato, poi togli'
+Lancia 'google' @('3', '3', 'http//sbagliato', '', '3', '3', 'NO', '', '0', '0', '0') 180
+Titolo 'EMAIL a mano: nome negozio e password'
+Lancia 'email' @('3', '1', 'Negozio Prova', 'abcdabcdabcdabcd', 'abcdabcdabcdabcd', '', '0', '0', '0') 180
+Titolo 'DIAGNOSI a mano: risultati senza diagnosi'
+Lancia 'diagnosi' @('4', '2', '', '0', '0') 120
+exit 0
