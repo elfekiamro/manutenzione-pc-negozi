@@ -3693,7 +3693,8 @@ if ($ruolo -eq 'P') {
                 $saPw = $null
                 $ok = @(Istanze | Where-Object { $_.Nome -eq $istanza }).Count -gt 0
                 if ($ok -and ($rc -eq 0 -or $rc -eq 3010)) { Fatto ('SQL Server 2025 Express installato: ' + $nomePc + '\' + $istanza + ', ' + $collation + ', utente sa attivo') 'OK'; Log ('PC nuovo: SQL ' + $istanza + ' installato') }
-                if ($ok -and $linguaMedia -ne $lingua) {
+                else { Fatto ('SQL: installazione NON riuscita (codice ' + $rc + '). Dettagli: C:\Program Files\Microsoft SQL Server\170\Setup Bootstrap\Log\Summary.txt') 'NO' }
+                if ($ok -and ($rc -eq 0 -or $rc -eq 3010) -and $linguaMedia -ne $lingua) {
                     $cnL = $null
                     try {
                         $nl = (New-Object Globalization.CultureInfo $lingua).Parent.EnglishName
@@ -3706,7 +3707,6 @@ if ($ruolo -eq 'P') {
                     } catch { Fatto ('Lingua predefinita di SQL non messa: ' + $_.Exception.Message + ' (in SSMS: Proprieta del server > Avanzate > Lingua predefinita)') 'NO' }
                     if ($cnL) { $cnL.Close() }
                 }
-                else { Fatto ('SQL: installazione NON riuscita (codice ' + $rc + '). Dettagli: C:\Program Files\Microsoft SQL Server\170\Setup Bootstrap\Log\Summary.txt') 'NO' }
             }
         }
     }

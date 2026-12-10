@@ -33,6 +33,10 @@ function Opzione10($titolo) {
     Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter 'Detail.txt' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object {
         Select-String -Path $_.FullName -Pattern 'error|exception|firewall|fail' -SimpleMatch:$false | Select-Object -Last 40 | ForEach-Object { '   detail| ' + $_.Line.Substring(0, [math]::Min(250, $_.Line.Length)) } | Write-Host
     }
+    if (-not (SqlCe)) {
+        & fsutil fsinfo sectorinfo C: | Where-Object { $_ -match 'Sector|Atomicity' } | ForEach-Object { '   disco| ' + $_.Trim() } | Write-Host
+        Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter 'ERRORLOG' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Get-Content $_.FullName -Tail 25 | ForEach-Object { '   errorlog| ' + $_ } | Write-Host }
+    }
     Get-ChildItem $env:TEMP -Filter 'SqlSetup*.log' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 2 | ForEach-Object { Get-Content $_.FullName -Tail 15 | ForEach-Object { '   sqlsetup| ' + $_ } | Write-Host }
     $t
 }
