@@ -48,8 +48,16 @@ Lancia 24 'nuovo_principale_prima_del_riavvio' $p
 Write-Host ('   link Google salvato dal PC nuovo: ' + (Get-Content 'C:\Manutenzione\google.txt' -ErrorAction SilentlyContinue))
 Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
 
-$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
+# disco NVMe con settori da 16 KB (Windows 11): prima volta mette la correzione Microsoft e chiede il riavvio, NON installa SQL
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['SETTORE_FINTO'] = '16384'
+Lancia 24 'disco_settori_16k' $p
+$kSet = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device'
+Write-Host ('   correzione Microsoft nel registro (deve essere * 4095): ' + ((Get-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -ErrorAction SilentlyContinue).ForcedPhysicalSectorSizeInBytes -join ','))
+Write-Host ('   SQL installato (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
+# dopo il riavvio (correzione gia messa) deve installare normalmente anche se il disco dice ancora 16 KB: niente giro infinito
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['SETTORE_FINTO'] = '16384'
 Lancia 24 'nuovo_principale' $p
+Remove-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -ErrorAction SilentlyContinue
 Write-Host ('   nome dopo il riavvio (deve essere quello di adesso, cambio annullato): ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 
 Titolo 'CONTROLLI DOPO IL PRINCIPALE'

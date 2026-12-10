@@ -1016,6 +1016,14 @@ function Chiedi($domanda, $predefinito) {
     return ($r -match '^[sSyY]')
 }
 function LiberoC { [math]::Round((Get-PSDrive C).Free / 1GB, 2) }
+# grandezza vera dei settori del disco C (SQL accetta solo 512 e 4096)
+function SettoreDisco {
+    if ($env:SETTORE_FINTO) { return [int]$env:SETTORE_FINTO }
+    $max = 0
+    foreach ($r in @(& fsutil.exe fsinfo sectorinfo C: 2>$null)) { if ([string]$r -match 'PhysicalBytesPerSectorFor\w+\s*:\s*(\d+)') { if ([int]$Matches[1] -gt $max) { $max = [int]$Matches[1] } } }
+    try { $d = Get-Partition -DriveLetter C -ErrorAction Stop | Get-Disk -ErrorAction Stop; $pd = Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$d.Number } | Select-Object -First 1; if ($pd -and [int]$pd.PhysicalSectorSize -gt $max) { $max = [int]$pd.PhysicalSectorSize } } catch { }
+    $max
+}
 # Scarica un programma e controlla che sia firmato da chi deve (Microsoft, AnyDesk...)
 function Scarica($url, $file, $firma) {
     if (-not $firma) { $firma = 'Microsoft' }
@@ -3661,7 +3669,18 @@ if ($ruolo -eq 'P') {
             if (($saPw.Length -lt 8 -or $saPw.Contains('"')) -and $env:NUOVO_SAPW) { Write-Host '       NUOVO_SAPW non va bene: mi fermo'; return }
         }
         $libero = LiberoC
+        # dischi NVMe su Windows 11 con settori oltre 4 KB: SQL si installa ma non parte (errore -2061893606). Correzione ufficiale Microsoft + riavvio
+        $settore = SettoreDisco
+        $kSet = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device'
         if ($libero -lt 8) { Fatto ('SQL non installato: servono 8 GB liberi su C, ce ne sono ' + $libero) 'NO' }
+        elseif ($settore -gt 4096 -and -not ([string]((Get-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -ErrorAction SilentlyContinue).ForcedPhysicalSectorSizeInBytes) -match '4095')) {
+            try {
+                if (-not (Test-Path -LiteralPath $kSet)) { New-Item -Path $kSet -Force -ErrorAction Stop | Out-Null }
+                New-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -PropertyType MultiString -Value @('* 4095') -Force -ErrorAction Stop | Out-Null
+                Log ('PC nuovo: disco con settori da ' + $settore + ' byte, messa la correzione Microsoft per SQL (ForcedPhysicalSectorSizeInBytes)')
+                Fatto ('SQL non installato ancora: il disco ha settori da ' + $settore + ' byte (SQL non partirebbe). Messa la correzione Microsoft: RIAVVIA il PC e rilancia l opzione 10') '!!'
+            } catch { Fatto ('SQL non installato: il disco ha settori da ' + $settore + ' byte e non riesco a mettere la correzione: ' + $_.Exception.Message) 'NO' }
+        }
         else {
             $ssei = Join-Path $dl 'SQL2025-SSEI-Expr.exe'
             # SQL in una lingua diversa da quella di Windows non si installa (errore 0x84C4000E): in quel caso SQL in inglese, poi lingua predefinita come il modello
