@@ -1,0 +1,33 @@
+name: Solo aggiornamenti SQL veri
+on:
+  workflow_dispatch:
+    inputs:
+      copertura:
+        type: boolean
+        default: false
+jobs:
+  sql:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copertura (solo se richiesta)
+        if: ${{ inputs.copertura }}
+        shell: powershell
+        run: .\test\strumenta.ps1
+      - name: Prepara ambiente
+        shell: powershell
+        env:
+          SALTA_SSMS: '1'
+        run: .\test\prepara.ps1
+      - name: Aggiornamenti SQL veri
+        shell: powershell
+        run: .\test\sql_aggiorna.ps1
+      - name: Stampa copertura
+        if: ${{ always() && inputs.copertura }}
+        shell: powershell
+        run: .\test\copertura_stampa.ps1

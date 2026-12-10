@@ -23,7 +23,18 @@ function Lancia($arg, $min) {
     $out = Join-Path $env:TEMP ('sqlagg_' + $arg + '.txt'); $inp = Join-Path $env:TEMP 'vuoto.txt'; Set-Content $inp ''
     $t0 = Get-Date
     $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $bat + '" ' + $arg + '"') -RedirectStandardInput $inp -RedirectStandardOutput $out -NoNewWindow -PassThru
-    $fin = $p.WaitForExit($min * 60000)
+    $fin = $false
+    for ($m = 1; $m -le $min; $m++) {
+        if ($p.WaitForExit(60000)) { $fin = $true; break }
+        if ($m % 5 -eq 0) {
+            Write-Host ('   ... ' + $m + ' minuti, ancora in corso')
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'setup|sql|vs_|msiexec|powershell|cmd|ssms|installer|wusa|trustedinstaller' } | ForEach-Object { '      proc ' + $_.ProcessId + ' padre ' + $_.ParentProcessId + ' ' + $_.Name + ' ' + ([string]$_.CommandLine).Substring(0, [math]::Min(160, ([string]$_.CommandLine).Length)) } | Write-Host
+            Get-ChildItem 'C:\Manutenzione\download' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { '      file ' + $_.FullName + ' ' + [math]::Round($_.Length / 1MB, 1) + ' MB ' + $_.LastWriteTime.ToString('HH:mm:ss') } | Write-Host
+            $lg = Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($lg) { Write-Host ('      log ' + $lg.FullName + ' ' + $lg.LastWriteTime.ToString('HH:mm:ss')); Get-Content $lg.FullName -Tail 4 -ErrorAction SilentlyContinue | ForEach-Object { '        ' + $_ } | Write-Host }
+            Get-Content $out -Tail 3 -ErrorAction SilentlyContinue | ForEach-Object { '      out ' + $_ } | Write-Host
+        }
+    }
     if (-not $fin) { Write-Host ('   !!! BLOCCATO dopo ' + $min + ' minuti'); Stop-Process -Id $p.Id -Force }
     Get-Content $out | Where-Object { $_ -ne '' } | ForEach-Object { '   | ' + ($_ -replace [char]12, '') } | Write-Host
     Write-Host ('   (' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min)')
