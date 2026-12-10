@@ -14,9 +14,9 @@ function Sql($q) {
     } catch { 'ERRORE SQL: ' + $_.Exception.Message }
 }
 function Foto {
-    $db = @(Sql "SELECT name + ' ' + state_desc FROM sys.databases WHERE database_id > 4 ORDER BY name")
+    $db = @(Sql "SELECT name + ' ' + state_desc COLLATE DATABASE_DEFAULT FROM sys.databases WHERE database_id > 4 ORDER BY name")
     $righe = @()
-    foreach ($d in @(Sql "SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 ORDER BY name")) { $righe += ($d + '=' + (Sql ("SELECT SUM(p.rows) FROM [" + $d + "].sys.partitions p JOIN [" + $d + "].sys.tables t ON t.object_id = p.object_id WHERE p.index_id IN (0,1)"))) }
+    foreach ($d in @(Sql "SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 ORDER BY name")) { $righe += ($d + '=' + (Sql ("SELECT ISNULL(SUM(p.rows), 0) FROM [" + $d + "].sys.partitions p JOIN [" + $d + "].sys.tables t ON t.object_id = p.object_id WHERE p.index_id IN (0,1)"))) }
     [pscustomobject]@{ Versione = [string](Sql "SELECT CAST(SERVERPROPERTY('ProductVersion') AS varchar(30)) + ' ' + CAST(SERVERPROPERTY('ProductLevel') AS varchar(10)) + ' ' + ISNULL(CAST(SERVERPROPERTY('ProductUpdateLevel') AS varchar(10)), '')"); Db = ($db -join ', '); Righe = ($righe -join ', ') }
 }
 function Lancia($arg, $min) {
@@ -33,15 +33,6 @@ $prima = Foto
 Titolo ('PRIMA: SQL ' + $prima.Versione)
 Write-Host ('   database: ' + $prima.Db); Write-Host ('   righe: ' + $prima.Righe)
 
-Titolo 'OPZIONE 17: aggiornamento cumulativo di SQL da Microsoft Update (con backup prima)'
-$r = Lancia 17 90
-$dopo17 = Foto
-Write-Host ('   SQL dopo: ' + $dopo17.Versione)
-Controlla 'opzione 17 finisce' $r.Finito
-Controlla 'nessun ERRORE scritto' (-not ($r.Testo -match 'ERRORE:'))
-Controlla 'database tutti accesi e uguali dopo la 17' ($dopo17.Db -eq $prima.Db -and $dopo17.Righe -eq $prima.Righe)
-Controlla 'Microsoft Update rimesso com era (aggiornamenti SQL automatici spenti)' (-not (@((New-Object -ComObject Microsoft.Update.ServiceManager).Services) | Where-Object { $_.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d' }))
-
 Titolo 'OPZIONE 2: passaggio a SQL Server 2025 Express e SSMS 22 (con backup prima)'
 $r = Lancia 2 150
 $dopo2 = Foto
@@ -53,6 +44,15 @@ Controlla 'database tutti accesi e uguali dopo il passaggio' ($dopo2.Db -eq $pri
 Controlla 'backup fatto prima' (@(Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter '*prima_di_SQL2025*' -ErrorAction SilentlyContinue).Count -gt 0)
 Controlla 'parte SSMS senza errori' (-not ($r.Testo -match 'ERRORE SSMS'))
 Controlla 'cartella dei download tolta' (-not (Test-Path 'C:\Manutenzione\download'))
+
+Titolo 'OPZIONE 17 (dopo il passaggio a 2025): aggiornamento cumulativo di SQL da Microsoft Update (con backup prima)'
+$r = Lancia 17 90
+$dopo17 = Foto
+Write-Host ('   SQL dopo: ' + $dopo17.Versione)
+Controlla 'opzione 17 finisce' $r.Finito
+Controlla 'nessun ERRORE scritto' (-not ($r.Testo -match 'ERRORE:'))
+Controlla 'database tutti accesi e uguali dopo la 17' ($dopo17.Db -eq $dopo2.Db -and $dopo17.Righe -eq $dopo2.Righe)
+Controlla 'Microsoft Update rimesso com era (aggiornamenti SQL automatici spenti)' (-not (@((New-Object -ComObject Microsoft.Update.ServiceManager).Services) | Where-Object { $_.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d' }))
 
 Titolo 'DOPO IL PASSAGGIO: manutenzione SQL e verifica'
 $r = Lancia 22 20

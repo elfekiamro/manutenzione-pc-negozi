@@ -3360,8 +3360,16 @@ foreach ($i in $lista) {
         Set-Content -LiteralPath (Join-Path $env:TEMP 'sql_aggiornato.flag') -Value 'ok'
         if ($rc -eq 3010) { $riavvio = $true }
     } else {
-        Write-Host ('       ERRORE aggiornamento (codice ' + $rc + '). Dettagli: ' + $sum)
-        Log ('ERRORE aggiornamento SQL ' + $i.Nome + ' codice ' + $rc)
+        $txtSum = ''; if (Test-Path -LiteralPath $sum) { $txtSum = [string](Get-Content -LiteralPath $sum -Raw) }
+        if ($txtSum -match 'must restart|restart is required|riavviare|riavvio') {
+            # Windows aspetta un riavvio (di solito da un aggiornamento appena fatto): SQL non ha cambiato niente
+            Write-Host '       NON aggiornato: Windows aspetta un RIAVVIO (da un aggiornamento fatto prima).'
+            Write-Host '       SQL e i database sono rimasti come prima. Riavvia il PC e rilancia questa opzione.'
+            Log ('SQL ' + $i.Nome + ' non aggiornato a 2025: serve prima un riavvio del PC')
+        } else {
+            Write-Host ('       ERRORE aggiornamento (codice ' + $rc + '). Dettagli: ' + $sum)
+            Log ('ERRORE aggiornamento SQL ' + $i.Nome + ' codice ' + $rc)
+        }
     }
 }
 
