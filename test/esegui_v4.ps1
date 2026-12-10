@@ -407,6 +407,29 @@ ComeSystem 'file11' $fu 5
 NuoveRighe $n0
 Write-Host ('   solalettura.ini = ' + (Get-Content 'C:\FintoTS\Config\solalettura.ini' -Raw).Trim() + ' (deve essere il nuovo), .nuovo rimasto: ' + (Test-Path 'C:\FintoTS\Config\solalettura.ini.nuovo') + ', spostamenti in attesa: ' + @(@((Get-ItemProperty $smk).PendingFileRenameOperations) -match 'solalettura').Count + ' (0)')
 Remove-Item "$M\finto_drive\solalettura.ini", "$M\finto_drive\solalettura.ini.dest" -Force
+Write-Host '--- notte 12: DISCO PIENO dove va messo il file (disco P: da 20 MB quasi pieno) -> il vecchio resta intatto, la notte dopo (con spazio) arriva'
+Set-Content "$env:TEMP\vhd.txt" -Encoding ASCII -Value @('create vdisk file="C:\pieno.vhd" maximum=20 type=fixed', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=PIENO', 'assign letter=P')
+& diskpart /s "$env:TEMP\vhd.txt" | Out-Null
+New-Item -ItemType Directory -Force 'P:\Cassa' | Out-Null
+$vecchioByte = New-Object byte[] (1MB); (New-Object Random 1).NextBytes($vecchioByte); [IO.File]::WriteAllBytes('P:\Cassa\pieno.bin', $vecchioByte)
+$hVecchio = (Get-FileHash 'P:\Cassa\pieno.bin').Hash
+$lib = (Get-PSDrive P).Free; & fsutil file createnew 'P:\riempi.bin' ([int64]($lib - 512KB)) | Out-Null
+Write-Host ('   libero su P: ' + [math]::Round((Get-PSDrive P).Free / 1KB) + ' KB')
+$nuovoByte = New-Object byte[] (6MB); (New-Object Random 2).NextBytes($nuovoByte); [IO.File]::WriteAllBytes("$M\finto_drive\pieno.bin", $nuovoByte)
+Set-Content "$M\finto_drive\pieno.bin.dest" -Value 'P:\Cassa'
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file12' $fu 5
+NuoveRighe $n0
+Write-Host ('   vecchio intatto: ' + ((Get-FileHash 'P:\Cassa\pieno.bin').Hash -eq $hVecchio) + ' (True), .nuovo rimasto: ' + (Test-Path 'P:\Cassa\pieno.bin.nuovo') + ' (False)')
+Remove-Item 'P:\riempi.bin' -Force
+$n0 = @(Get-Content $logf).Count
+ComeSystem 'file12b' $fu 5
+NuoveRighe $n0
+Write-Host ('   con spazio: arrivato il nuovo: ' + ((Get-FileHash 'P:\Cassa\pieno.bin').Hash -eq (Get-FileHash "$M\finto_drive\pieno.bin").Hash) + ' (True)')
+Remove-Item "$M\finto_drive\pieno.bin", "$M\finto_drive\pieno.bin.dest" -Force
+Set-Content "$env:TEMP\vhd2.txt" -Encoding ASCII -Value @('select vdisk file="C:\pieno.vhd"', 'detach vdisk')
+& diskpart /s "$env:TEMP\vhd2.txt" | Out-Null
+
 foreach ($n in 'impostazioni.xml', 'pericoloso.dll', 'sbagliato.txt', 'nuovonome.txt') { Remove-Item "$M\finto_drive\$n", "$M\finto_drive\$n.dest" -Force }
 
 Titolo 'FILE SUBITO (cartella SUBITO, ogni 15 minuti, max 50 MB)'

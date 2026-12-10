@@ -1753,8 +1753,11 @@ function ScaricaFileUfficio([switch]$subito) {
                 if ($prova -lt 4) { $att = 20; if ($env:FILE_ATTESA) { $att = [int]$env:FILE_ATTESA }; Start-Sleep -Seconds ($att * $prova) }
             }
             if (-not $dati) { $err = $script:ErroreGoogle; break }
-            $s = New-Object System.IO.FileStream($part, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write)
-            try { $s.Write($dati, 0, $dati.Length) } finally { $s.Close() }
+            # se non riesco a scrivere (disco pieno, cartella bloccata) mi fermo: la notte dopo riprende da dove e arrivato
+            try {
+                $s = New-Object System.IO.FileStream($part, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write)
+                try { $s.Write($dati, 0, $dati.Length) } finally { $s.Close() }
+            } catch { $err = 'non riesco a scrivere su disco: ' + $_.Exception.Message; break }
             $fatti += $dati.Length
             $dati = $null; $b = $null
         }
@@ -1887,7 +1890,10 @@ function ControllaAggiornamento {
     $f = Join-Path $dir 'manutenzione_negozi.bat'
     [IO.File]::WriteAllText($f, (($r -replace "`r`n", "`n") -replace "`n", "`r`n"), [Text.Encoding]::ASCII)
     $quando = (Get-Date).Date.AddHours(2).AddMinutes(30)
-    if ($quando -lt (Get-Date).AddMinutes(2)) { $quando = (Get-Date).AddMinutes(2) }
+    # dopo le 02:30: subito se c e ancora tempo prima dello spegnimento delle 04:00, se no la notte dopo (mai di giorno con la cassa aperta)
+    if ($quando -lt (Get-Date).AddMinutes(2)) {
+        if ((Get-Date).Hour -lt 3) { $quando = (Get-Date).AddMinutes(2) } else { $quando = (Get-Date).Date.AddDays(1).AddHours(2).AddMinutes(30) }
+    }
     $az = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c ""' + $f + '" 11"')
     $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
     $im = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
@@ -2711,7 +2717,9 @@ if ($altri.Count -gt 0) {
 Write-Host ''
 Write-Host '      Firewall...'
 Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | Set-NetConnectionProfile -NetworkCategory Private
-Get-NetFirewallRule -DisplayName 'Negozio - *' | Remove-NetFirewallRule
+# prima creo le regole nuove e solo alla fine tolgo le vecchie: anche se il PC si spegne a meta, la porta SQL non resta mai chiusa
+$vecchie = @(Get-NetFirewallRule -DisplayName 'Negozio - *' | ForEach-Object { $_.Name })
+$avevaPing = [bool](Get-NetFirewallRule -DisplayName 'Negozio - Ping' -ErrorAction SilentlyContinue)
 function Consenti($nome, $prog) {
     if ($prog -and (Test-Path $prog)) {
         New-NetFirewallRule -DisplayName ('Negozio - ' + $nome) -Direction Inbound -Program $prog -Action Allow -Profile Any | Out-Null
@@ -2724,6 +2732,9 @@ New-NetFirewallRule -DisplayName 'Negozio - SQL TCP 1433' -Direction Inbound -Pr
 New-NetFirewallRule -DisplayName 'Negozio - SQL Browser UDP 1434' -Direction Inbound -Protocol UDP -LocalPort 1434 -Action Allow -Profile Any | Out-Null
 foreach ($a in @("$pf86\AnyDesk\AnyDesk.exe", "$pf\AnyDesk\AnyDesk.exe")) { Consenti 'AnyDesk' $a }
 New-NetFirewallRule -DisplayName 'Negozio - UltraVNC' -Direction Inbound -Protocol TCP -LocalPort @('5900', '5800') -Action Allow -Profile Any | Out-Null
+# la regola del ping messa dall opzione 10 (PC nuovo) resta
+if ($avevaPing) { New-NetFirewallRule -DisplayName 'Negozio - Ping' -Direction Inbound -Protocol ICMPv4 -IcmpType 8 -Action Allow -Profile Any | Out-Null }
+foreach ($n in $vecchie) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
 Enable-NetFirewallRule -Group '@FirewallAPI.dll,-28502'
 Enable-NetFirewallRule -Group '@FirewallAPI.dll,-32752'
 Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True
@@ -3887,12 +3898,22 @@ Write-Host '   Le modifiche valgono dal prossimo avvio di Windows.'
 #FINE_AVVIOGESTIONE
 
 #INIZIO_PULIZIA
-function Svuota($cartella) { if ($cartella -and (Test-Path -LiteralPath $cartella)) { Get-ChildItem -LiteralPath $cartella -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue } }
+# $giorni > 0: solo file piu vecchi di $giorni giorni. I file temporanei recenti li usa chi e aperto adesso
+# (la cassa resta aperta anche di notte, quando FAI TUTTO parte da solo dopo un aggiornamento)
+function Svuota($cartella, [int]$giorni = 0) {
+    if (-not $cartella -or -not (Test-Path -LiteralPath $cartella)) { return }
+    if ($giorni -le 0) { Get-ChildItem -LiteralPath $cartella -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; return }
+    $lim = (Get-Date).AddDays(-$giorni)
+    Get-ChildItem -LiteralPath $cartella -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $lim } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $cartella -Recurse -Force -Directory -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
+        Where-Object { $_.LastWriteTime -lt $lim -and -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | Select-Object -First 1) } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
 $prima = LiberoC
-Write-Host '       File temporanei di Windows e di tutti gli utenti...'
-Svuota (Join-Path $env:SystemRoot 'Temp')
+Write-Host '       File temporanei di Windows e di tutti gli utenti (piu vecchi di 2 giorni)...'
+Svuota (Join-Path $env:SystemRoot 'Temp') 2
 foreach ($u in Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users') -Directory -Force) {
-    Svuota (Join-Path $u.FullName 'AppData\Local\Temp')
+    Svuota (Join-Path $u.FullName 'AppData\Local\Temp') 2
     Remove-Item -Path (Join-Path $u.FullName 'AppData\Local\Microsoft\Windows\Explorer\thumbcache_*.db') -Force
 }
 Write-Host '       Cache di Windows Update...'

@@ -46,6 +46,10 @@ jobs:
         with:
           name: risultati-${{ matrix.os }}
           path: risultati
+      - name: Stampa copertura
+        if: ${{ always() && inputs.copertura }}
+        shell: powershell
+        run: .\test\copertura_stampa.ps1
       - name: Carica copertura
         if: ${{ always() && inputs.copertura }}
         uses: actions/upload-artifact@v4
@@ -71,6 +75,10 @@ jobs:
         with:
           name: risultati-nuovo-pc
           path: risultati
+      - name: Stampa copertura
+        if: ${{ always() && inputs.copertura }}
+        shell: powershell
+        run: .\test\copertura_stampa.ps1
       - name: Carica copertura
         if: ${{ always() && inputs.copertura }}
         uses: actions/upload-artifact@v4
@@ -91,6 +99,10 @@ jobs:
       - name: Scenari
         shell: powershell
         run: .\test\scenari.ps1
+      - name: Guasti e casi limite
+        if: always()
+        shell: powershell
+        run: .\test\guasti.ps1
       - name: Copia risultati
         if: always()
         shell: powershell
@@ -103,6 +115,10 @@ jobs:
         with:
           name: risultati-scenari
           path: risultati
+      - name: Stampa copertura
+        if: ${{ always() && inputs.copertura }}
+        shell: powershell
+        run: .\test\copertura_stampa.ps1 -mappa
       - name: Carica copertura
         if: ${{ always() && inputs.copertura }}
         uses: actions/upload-artifact@v4
