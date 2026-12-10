@@ -30,7 +30,7 @@ $finte = @(
     'function DatabaseSpazio { [pscustomobject]@{ Limite = 10240; Database = @([pscustomobject]@{ Nome = "NegozioFinto"; MB = 9000; Perc = 88 }) } }',
     'function Istanze { [pscustomobject]@{ Nome = "SQLEXPRESS"; Server = ".\SQLEXPRESS"; Versione = "16.0" } }',
     'function Connetti { $o = New-Object psobject; $o | Add-Member -MemberType ScriptMethod -Name Close -Value { } -PassThru }',
-    'function SqlRighe { , @("NegozioFinto", "LOG_BACKUP", 4096) }',
+    'function SqlRighe { , @(, @("NegozioFinto", "LOG_BACKUP", 4096)) }',
     'function Get-MpComputerStatus { [pscustomobject]@{ RealTimeProtectionEnabled = $false; AntivirusEnabled = $true; AntivirusSignatureAge = 10 } }',
     'function Get-CimInstance { if ($args -contains "root/SecurityCenter2") { return } ; CimCmdlets\Get-CimInstance @args }',
     'function Get-MpThreatDetection { [pscustomobject]@{ ThreatID = 7; InitialDetectionTime = (Get-Date) } }',
@@ -58,7 +58,7 @@ $finte = @(
     'function Get-PhysicalDisk { [pscustomobject]@{ FriendlyName = "Disco finto"; HealthStatus = "Unhealthy" } }',
     'function ContatoriOk { $false }', 'function UltimaRiparazione { [pscustomobject]@{ Ok = $false; Data = "08/12/2026"; Testo = "file rovinati (finto)" } }')
 Set-Content (Join-Path $vuota 'log.txt') '[08/12/2026 01:00] Email di avviso NON inviata: finto'
-$o = Prova 'verifica1' $finte @('foreach ($x in @(Verifica)) { Write-Host ("V=" + $x.Esito + "|" + $x.Voce + "|" + $x.Dettaglio) }')
+$o = Prova 'verifica1' $finte @('foreach ($x in (Verifica)) { Write-Host ("V=" + $x.Esito + "|" + $x.Voce + "|" + $x.Dettaglio) }')
 foreach ($t in @('V=NO|File di manutenzione', 'V=NO|Copia impostazioni originali', 'attivita "shutdown" mancante', 'attivita "Controllo giornaliero" disattivata', 'manca il file pulizia_settimanale.ps1',
         'V=NO|Windows Update|orario non impostato', 'V=NO|Versione di Windows', 'driver ANCORA', 'protezione in tempo reale SPENTA', 'ultima NON e partita', 'V=NO|Collegamento Google|non risponde: finto',
         'servizio SQL fermo', 'V=NO|Manutenzione SQL|ultima 07/12/2026', 'V=NO|AnyDesk|servizio fermo', 'servizio ora di Windows fermo', 'V=NO|Dispositivo Stampante', 'V=NO|Disco C|solo 5', 'V=NO|Salute dischi|Disco finto Unhealthy',
@@ -83,7 +83,7 @@ foreach ($caso in 1, 2, 3) {
     if ($caso -eq 2) { $finte += @('function Connetti { $o = New-Object psobject; $o | Add-Member -MemberType ScriptMethod -Name Close -Value { } -PassThru }', '$script:nq = 0', 'function SqlValore { $script:nq++; if ($script:nq -eq 1) { 1 } else { 0 } }') }
     if ($caso -eq 3) { $finte += @('function Connetti { $o = New-Object psobject; $o | Add-Member -MemberType ScriptMethod -Name Close -Value { } -PassThru }', 'function SqlValore { 0 }') }
     foreach ($a in 'controllo_giornaliero.ps1', 'pulizia_settimanale.ps1', 'manutenzione_sql.ps1') { Set-Content (Join-Path $vuota $a) 'x' }
-    $o = Prova ('verifica' + (1 + $caso)) $finte @('foreach ($x in @(Verifica)) { Write-Host ("V=" + $x.Esito + "|" + $x.Voce + "|" + $x.Dettaglio) }')
+    $o = Prova ('verifica' + (1 + $caso)) $finte @('foreach ($x in (Verifica)) { Write-Host ("V=" + $x.Esito + "|" + $x.Voce + "|" + $x.Dettaglio) }')
     Controlla ('caso ' + $caso + ': spegnimento finito con errore 0x80070005') ($o.Contains('finita con errore 0x80070005'))
     Controlla ('caso ' + $caso + ': attivita ferme da 30 giorni') ($o.Contains('non parte da 30 giorni'))
     Controlla ('caso ' + $caso + ': AnyDesk acceso, ID non letto') ($o.Contains('V=OK|AnyDesk|acceso, ID non letto'))
@@ -120,7 +120,7 @@ $casi = @(
     @('C:\Manutenzione', $false), @('C:\NonEsiste\x', $false), @(('C:\' + ('a' * 250)), $false), @('C:\ProvaDest\Sotto\..\..\Windows\System32', $false), @('D:\', $false))
 $codice = @('$casi = @(' + (($casi | ForEach-Object { "'" + ($_[0] -replace "'", "''") + "'" }) -join ',') + ')', '$env:LOGDIR = "C:\Manutenzione"',
     'foreach ($d in $casi) { $r = DestinazioneFileUfficio ([pscustomobject]@{ nome = "prova.ini"; dest = $d }); Write-Host ("D=" + $d + "=>" + $r.Ok + "|" + $r.File + $r.Motivo) }')
-$o = Prova 'destinazioni' @() $codice
+$o = Prova 'destinazioni' @('$null = 0') $codice
 foreach ($c in $casi) { Controlla ('"' + $c[0] + '" -> ' + $(if ($c[1]) { 'accettato' } else { 'rifiutato' })) ($o.Contains('D=' + $c[0] + '=>' + $c[1] + '|')) }
 Remove-Item 'C:\ProvaDest' -Recurse -Force
 
