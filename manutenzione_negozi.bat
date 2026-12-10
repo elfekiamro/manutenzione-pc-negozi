@@ -3664,13 +3664,17 @@ if ($ruolo -eq 'P') {
         if ($libero -lt 8) { Fatto ('SQL non installato: servono 8 GB liberi su C, ce ne sono ' + $libero) 'NO' }
         else {
             $ssei = Join-Path $dl 'SQL2025-SSEI-Expr.exe'
+            # SQL in una lingua diversa da quella di Windows non si installa (errore 0x84C4000E): in quel caso SQL in inglese, poi lingua predefinita come il modello
+            $linguaMedia = $lingua
+            $uiOs = @((Get-UICulture).Name, [Globalization.CultureInfo]::InstalledUICulture.Name) | Select-Object -Unique
+            if ($lingua -ne 'en-US' -and $uiOs -notcontains $lingua) { $linguaMedia = 'en-US'; Write-Host ('       Windows e in ' + ($uiOs -join '/') + ': SQL in ' + $lingua + ' qui non si installa. Installo SQL in inglese e poi metto la lingua ' + $lingua + ' come predefinita') }
             $setup = $null
             if ($env:NUOVO_SETUP_SQL) { $setup = $env:NUOVO_SETUP_SQL }
             elseif (Scarica 'https://download.microsoft.com/download/7ab8f535-7eb8-4b16-82eb-eca0fa2d38f3/SQL2025-SSEI-Expr.exe' $ssei) {
-                $media = Join-Path $dl ('sql2025_' + $lingua)
+                $media = Join-Path $dl ('sql2025_' + $linguaMedia)
                 New-Item -ItemType Directory -Force -Path $media | Out-Null
-                Write-Host ('       Scarico SQL Server 2025 Express (' + $lingua + ', circa 300 MB)...')
-                $rc = Avvia $ssei @('/ACTION=Download', ('/MEDIAPATH=' + $media), '/MEDIATYPE=Core', ('/LANGUAGE=' + $lingua), '/QUIET')
+                Write-Host ('       Scarico SQL Server 2025 Express (' + $linguaMedia + ', circa 300 MB)...')
+                $rc = Avvia $ssei @('/ACTION=Download', ('/MEDIAPATH=' + $media), '/MEDIATYPE=Core', ('/LANGUAGE=' + $linguaMedia), '/QUIET')
                 $pkg = Get-ChildItem -LiteralPath $media -Recurse -File | Where-Object { $_.Name -like 'SQLEXPR*.exe' } | Select-Object -First 1
                 if ($pkg) {
                     $estr = Join-Path $media 'estratto'
@@ -3689,6 +3693,19 @@ if ($ruolo -eq 'P') {
                 $saPw = $null
                 $ok = @(Istanze | Where-Object { $_.Nome -eq $istanza }).Count -gt 0
                 if ($ok -and ($rc -eq 0 -or $rc -eq 3010)) { Fatto ('SQL Server 2025 Express installato: ' + $nomePc + '\' + $istanza + ', ' + $collation + ', utente sa attivo') 'OK'; Log ('PC nuovo: SQL ' + $istanza + ' installato') }
+                if ($ok -and $linguaMedia -ne $lingua) {
+                    $cnL = $null
+                    try {
+                        $nl = (New-Object Globalization.CultureInfo $lingua).Parent.EnglishName
+                        $cnL = Connetti (@(Istanze | Where-Object { $_.Nome -eq $istanza })[0]) $false $false
+                        $lid = SqlValore $cnL ("SELECT langid FROM sys.syslanguages WHERE alias = N'" + $nl.Replace("'", "''") + "'")
+                        $lnome = SqlValore $cnL ("SELECT name FROM sys.syslanguages WHERE alias = N'" + $nl.Replace("'", "''") + "'")
+                        if ($null -eq $lid -or [string]$lid -eq '') { throw ('lingua ' + $nl + ' non trovata in SQL') }
+                        SqlEsegui $cnL ("EXEC sp_configure 'default language', " + [int]$lid + "; RECONFIGURE; ALTER LOGIN [sa] WITH DEFAULT_LANGUAGE = [" + $lnome + "]") 60
+                        Fatto ('Lingua predefinita di SQL: ' + $lnome + ' (come il modello, date e messaggi uguali agli altri negozi)') 'OK'
+                    } catch { Fatto ('Lingua predefinita di SQL non messa: ' + $_.Exception.Message + ' (in SSMS: Proprieta del server > Avanzate > Lingua predefinita)') 'NO' }
+                    if ($cnL) { $cnL.Close() }
+                }
                 else { Fatto ('SQL: installazione NON riuscita (codice ' + $rc + '). Dettagli: C:\Program Files\Microsoft SQL Server\170\Setup Bootstrap\Log\Summary.txt') 'NO' }
             }
         }

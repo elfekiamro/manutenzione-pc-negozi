@@ -64,6 +64,15 @@ $sum = Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Lo
 if ($sum) { Get-Content $sum.FullName -TotalCount 12 | ForEach-Object { '   summary| ' + $_ } | Write-Host; Select-String -Path $sum.FullName -Pattern 'Firewall' -Context 0, 2 | ForEach-Object { '   regola setup| ' + $_.Line.Trim() + ' ' + (($_.Context.PostContext | ForEach-Object { $_.Trim() }) -join ' ') } | Write-Host }
 Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'SystemConfigurationCheck_Report.htm' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $h = Get-Content $_.FullName -Raw; if ($h -match '(?s)FirewallRule.{0,600}') { '   check firewall| ' + (($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [math]::Min(400, ($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Length))) } } | Write-Host
 Controlla 'SQL Server installato' ($nomi.Count -gt 0)
+$lng = ''; $sal = ''
+try {
+    $cn = New-Object System.Data.SqlClient.SqlConnection 'Server=.\RETAIL;Database=master;Integrated Security=True;Connect Timeout=30'; $cn.Open(); $c = $cn.CreateCommand()
+    $c.CommandText = "SELECT CAST(value_in_use AS int) FROM sys.configurations WHERE name = 'default language'"; $lng = [string]$c.ExecuteScalar()
+    $c.CommandText = "SELECT default_language_name FROM sys.server_principals WHERE name = 'sa'"; $sal = [string]$c.ExecuteScalar(); $cn.Close()
+} catch { $lng = 'ERRORE ' + $_.Exception.Message }
+Write-Host ('   lingua predefinita server (id): ' + $lng + '   lingua di sa: ' + $sal + '   Windows: ' + (Get-UICulture).Name)
+Controlla 'lingua predefinita di SQL = Italiano anche su Windows inglese (come i negozi)' ($sal -eq 'Italiano')
+Controlla 'firewall acceso alla fine' (@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0)
 Controlla 'SQL Server acceso' (@($svc | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
 Controlla 'SQL e 2025 (MSSQL17)' (($nomi -join ' ') -match 'MSSQL17')
 Controlla 'SSMS 22 installato' ($ssms.Count -gt 0)
