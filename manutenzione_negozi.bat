@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=09/12/2026-4"
+set "VERSIONE=10/12/2026-1"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -1009,7 +1009,7 @@ $NOMI_VER = @{ 12 = '2014'; 13 = '2016'; 14 = '2017'; 15 = '2019'; 16 = '2022'; 
 $AVVIO_ON = [byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 $AVVIO_OFF = [byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
-function Log($t) { if ($env:LOG) { Add-Content -LiteralPath $env:LOG -Value ('[' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + '] ' + $t) } }
+function Log($t) { if ($env:LOG) { Add-Content -LiteralPath $env:LOG -Value ('[' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + '] ' + ([string]$t).TrimEnd()) } }
 function Chiedi($domanda, $predefinito) {
     if ($AUTO) { return $predefinito }
     $r = Read-Host ($domanda + ' (S/N)')

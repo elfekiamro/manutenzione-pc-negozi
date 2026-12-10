@@ -15,11 +15,11 @@ function Lancia($nome, $tasti, $sec) {
     Write-Host ('   finito da solo: ' + $fin)
 }
 Titolo 'DISPOSITIVI a mano: aggiungi giusto, IP sbagliato, uno che non risponde (no), togli, cerca in rete'
-Lancia 'dispositivi' @('3', '2', 'A', 'Stampante prova', '127.0.0.1', 'A', 'Nome', 'non-e-un-ip', 'A', 'Muto', '10.255.255.1', 'N', 'T', '9', 'T', '1', 'C', '', '', '0', '0', '0') 300
+Lancia 'dispositivi' @('3', '2', 'A', 'Stampante prova', '127.0.0.1', 'A', 'Nome', 'non-e-un-ip', 'A', 'Muto', '10.255.255.1', 'N', 'T', '9', 'T', '1', 'C', '', '', '0', '0', '0') 100
 Titolo 'GOOGLE a mano: link sbagliato, poi togli'
-Lancia 'google' @('3', '3', 'http//sbagliato', '', '3', '3', 'NO', '', '0', '0', '0') 180
+Lancia 'google' @('3', '3', 'http//sbagliato', '', '3', '3', 'NO', '', '0', '0', '0') 90
 Titolo 'EMAIL a mano: nome negozio e password'
-Lancia 'email' @('3', '1', 'Negozio Prova', 'abcdabcdabcdabcd', 'abcdabcdabcdabcd', '', '0', '0', '0') 180
+Lancia 'email' @('3', '1', 'Negozio Prova', 'abcdabcdabcdabcd', 'abcdabcdabcdabcd', '', '0', '0', '0') 90
 Titolo 'DIAGNOSI a mano: risultati senza diagnosi'
-Lancia 'diagnosi' @('4', '2', '', '0', '0') 120
+Lancia 'diagnosi' @('4', '2', '', '0', '0') 90
 exit 0
