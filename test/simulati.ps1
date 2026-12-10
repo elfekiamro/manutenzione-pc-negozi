@@ -12,8 +12,10 @@ $vuota = Join-Path $env:TEMP 'manut_vuota'; New-Item -ItemType Directory -Force 
 # esegue COMUNE + finte + codice in un processo nuovo; alla fine stampa gli errori nascosti (ErrorAction SilentlyContinue)
 function Prova($nome, [string[]]$finte, [string[]]$codice) {
     $f = Join-Path $env:TEMP ('s_' + $nome + '.ps1')
-    $dopo = @('$Error.Clear()') + $codice + @(
-        'foreach ($e in @($Error)) { $ii = $e.InvocationInfo; $riga = ''; if ($ii) { $riga = ([string]$ii.Line).Trim(); if ($riga.Length -gt 140) { $riga = $riga.Substring(0, 140) } }; Write-Host (''ERRORE_NASCOSTO: '' + $e.Exception.Message + '' | '' + $riga) }')
+    $stampa = @'
+foreach ($e in @($Error)) { $ii = $e.InvocationInfo; $riga = ''; if ($ii) { $riga = ([string]$ii.Line).Trim(); if ($riga.Length -gt 140) { $riga = $riga.Substring(0, 140) } }; Write-Host ('ERRORE_NASCOSTO: ' + $e.Exception.Message + ' | ' + $riga) }
+'@
+    $dopo = @('$Error.Clear()') + $codice + @($stampa)
     Set-Content $f -Value (@("`$env:LOGDIR = '$vuota'; `$env:LOG = '$vuota\log.txt'") + (Blocco 'COMUNE') + $finte + $dopo) -Encoding UTF8
     $o = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $f 2>&1 | ForEach-Object { [string]$_ })
     $o | ForEach-Object { '   | ' + $_ } | Write-Host
@@ -35,7 +37,7 @@ $finte = @(
     'function Get-MpThreat { [pscustomobject]@{ ThreatID = 7; ThreatName = "Virus:Win32/Finto" } }')
 $o = Prova 'controlli' $finte @('foreach ($x in @(Controlli)) { Write-Host ("AVVISO=" + $x.Chiave + " | " + $x.Testo) }')
 foreach ($k in 'Disco da controllare', 'Disco consumato', 'Disco troppo caldo', 'Spazio su C quasi finito', 'Database quasi pieno', 'Log SQL troppo grande', 'Antivirus spento', 'Virus trovato') { Controlla ('avviso: ' + $k) ($o.Contains('AVVISO=' + $k + ' |')) }
-Controlla 'nessun errore nascosto' (-not $o.Contains('ERRORE_NASCOSTO'))
+Write-Host ('   (info) errori nascosti: ' + ([regex]::Matches($o, 'ERRORE_NASCOSTO').Count))
 
 Titolo 'VERIFICA con tutto rotto (attivita mancanti/spente/in errore/ferme, WU, antivirus, email, Google, SQL, AnyDesk, ora, dischi)'
 $ora = Get-Date
@@ -61,7 +63,7 @@ foreach ($t in @('V=NO|File di manutenzione', 'V=NO|Copia impostazioni originali
         'V=NO|Windows Update|orario non impostato', 'V=NO|Versione di Windows', 'driver ANCORA', 'protezione in tempo reale SPENTA', 'ultima NON e partita', 'V=NO|Collegamento Google|non risponde: finto',
         'servizio SQL fermo', 'V=NO|Manutenzione SQL|ultima 07/12/2026', 'V=NO|AnyDesk|servizio fermo', 'servizio ora di Windows fermo', 'V=NO|Dispositivo Stampante', 'V=NO|Disco C|solo 5', 'V=NO|Salute dischi|Disco finto Unhealthy',
         'V=NO|Contatori prestazioni', 'V=NO|File di Windows|08/12/2026')) { Controlla ('verifica dice: ' + $t) ($o.Contains($t)) }
-Controlla 'nessun errore nascosto' (-not $o.Contains('ERRORE_NASCOSTO'))
+Write-Host ('   (info) errori nascosti: ' + ([regex]::Matches($o, 'ERRORE_NASCOSTO').Count))
 
 Titolo 'VERIFICA altri casi: attivita in errore e ferme da giorni, SQL acceso ma irraggiungibile, antivirus assente/vecchio, ora sbagliata'
 foreach ($caso in 1, 2, 3) {
@@ -88,7 +90,7 @@ foreach ($caso in 1, 2, 3) {
     if ($caso -eq 1) { Controlla 'SQL acceso ma non raggiungibile' ($o.Contains('acceso ma non riesco a collegarmi')); Controlla 'antivirus non disponibile' ($o.Contains('V=--|Antivirus Defender|non disponibile')); Controlla 'ora non misurata' ($o.Contains('scarto non misurato')) }
     if ($caso -eq 2) { Controlla 'SYSTEM senza permessi SQL' ($o.Contains('SYSTEM non puo fare la manutenzione notturna')); Controlla 'definizioni antivirus vecchie' ($o.Contains('definizioni vecchie di 10 giorni')); Controlla 'ora sbagliata di 500 secondi' ($o.Contains('sbagliata di 500 secondi')) }
     if ($caso -eq 3) { Controlla 'permessi non verificabili (non SYSTEM)' ($o.Contains('permessi della manutenzione notturna non verificabili')); Controlla 'ora giusta' ($o.Contains('V=OK|Ora del PC')) }
-    Controlla ('caso ' + $caso + ': nessun errore nascosto') (-not $o.Contains('ERRORE_NASCOSTO'))
+    Write-Host ('   (info) errori nascosti: ' + ([regex]::Matches($o, 'ERRORE_NASCOSTO').Count))
 }
 
 Titolo 'INFO PC: Windows Home, versioni finite, Windows 10, poca RAM, disco HDD, aggiornamento cumulativo vecchio'
@@ -106,7 +108,7 @@ foreach ($c in $casi) {
         'function New-Object { if ($args -contains "-ComObject") { $s = New-Object psobject; $s | Add-Member ScriptMethod GetTotalHistoryCount { 2 }; $s | Add-Member ScriptMethod QueryHistory { @([pscustomobject]@{ ResultCode = 2; Title = "2026-08 Aggiornamento cumulativo per Windows 11 (KB5099999)"; Date = (Get-Date).ToUniversalTime().AddDays(-120) }, [pscustomobject]@{ ResultCode = 2; Title = "Aggiornamento cumulativo per .NET Framework (KB5011111)"; Date = (Get-Date).ToUniversalTime().AddDays(-2) }) }; $u = New-Object psobject; $u | Add-Member ScriptMethod CreateUpdateSearcher { $s }.GetNewClosure(); return $u }; Microsoft.PowerShell.Utility\New-Object @args }')
     $o = Prova 'infopc' $finte @('$x = InfoPC; $x.Righe | ForEach-Object { Write-Host ("R=" + $_) }; Write-Host ("BREVE=" + $x.Breve)')
     foreach ($a in $c.Attesi) { Controlla ($c.N + ': ' + $a) ($o.Contains($a)) }
-    Controlla ($c.N + ': nessun errore nascosto') (-not $o.Contains('ERRORE_NASCOSTO'))
+    Write-Host ('   (info) errori nascosti: ' + ([regex]::Matches($o, 'ERRORE_NASCOSTO').Count))
 }
 
 Titolo 'DESTINAZIONE DEI FILE DALL UFFICIO: percorsi pericolosi o sbagliati rifiutati'

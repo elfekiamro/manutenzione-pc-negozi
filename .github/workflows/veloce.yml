@@ -1,0 +1,13 @@
+name: Prova veloce (solo rami simulati e guasti)
+on:
+  workflow_dispatch:
+jobs:
+  veloce:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rami simulati
+        if: always()
+        shell: powershell
+        run: .\test\simulati.ps1
