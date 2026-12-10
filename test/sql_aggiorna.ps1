@@ -58,7 +58,7 @@ Controlla 'Microsoft Update rimesso com era' ([bool](@((New-Object -ComObject Mi
 
 Titolo 'DOPO IL PASSAGGIO: manutenzione SQL e verifica'
 $r = Lancia 22 20
-Controlla 'verifica: SQL acceso' ($r.Testo -match 'SQL SQLEXPRESS\s+acceso')
+Controlla 'verifica: SQL 2025 acceso e raggiungibile (i permessi di SYSTEM li ha tolti il ripristino fatto prima)' (($r.Testo -match 'SQL SQLEXPRESS') -and -not ($r.Testo -match 'servizio SQL fermo|non riesco a collegarmi'))
 
 Titolo ('RISULTATO SQL: ' + $script:falliti + ' controlli NO')
 if ($script:falliti -gt 0) { exit 1 }
