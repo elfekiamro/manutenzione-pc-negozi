@@ -103,6 +103,10 @@ jobs:
         if: always()
         shell: powershell
         run: .\test\guasti.ps1
+      - name: Rami simulati (disco rotto, antivirus spento, SQL fermo, Windows vecchio...)
+        if: always()
+        shell: powershell
+        run: .\test\simulati.ps1
       - name: Copia risultati
         if: always()
         shell: powershell

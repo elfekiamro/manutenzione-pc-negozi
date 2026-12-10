@@ -126,6 +126,11 @@ StatoIp
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = '10.255.255.10'
 Lancia 24 'ip_sbagliato' $p
 StatoIp
+Titolo 'IP FISSO che non funziona dopo il cambio -> deve tornare da solo automatico, con Internet'
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = $ipOra; $p['NUOVO_PROVA_ROLLBACK'] = '1'
+Lancia 24 'ip_ritorno_automatico' $p
+Start-Sleep 10
+StatoIp
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = $ipOra
 Lancia 24 'ip_fisso' $p
 StatoIp

@@ -2342,7 +2342,7 @@ function InfoPC {
     try {
         $ss = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
         $nh = $ss.GetTotalHistoryCount()
-        if ($nh -gt 0) { $ucum = @($ss.QueryHistory(0, [math]::Min($nh, 300)) | Where-Object { $_.ResultCode -eq 2 -and $_.Title -match 'cumulativ' } | Sort-Object Date -Descending) | Select-Object -First 1 }
+        if ($nh -gt 0) { $ucum = @($ss.QueryHistory(0, [math]::Min($nh, 300)) | Where-Object { $_.ResultCode -eq 2 -and $_.Title -match 'cumulativ' -and $_.Title -notmatch '\.NET' } | Sort-Object Date -Descending) | Select-Object -First 1 }
     } catch { }
     if ($ucum) {
         $gg = [int]((Get-Date).ToUniversalTime() - $ucum.Date).TotalDays
@@ -3777,6 +3777,7 @@ if ($ruolo -eq 'P') {
                     Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
                     New-NetIPAddress -InterfaceIndex $idx -IPAddress $scelta -PrefixLength $pref -DefaultGateway $gw -ErrorAction Stop | Out-Null
                     Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $dns -ErrorAction Stop
+                    if ($env:NUOVO_PROVA_ROLLBACK -eq '1') { throw 'prova del ritorno all IP automatico (solo test)' }
                     $net = $false
                     for ($t = 0; $t -lt 6 -and -not $net; $t++) {
                         Start-Sleep -Seconds 5

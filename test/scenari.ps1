@@ -151,6 +151,15 @@ $r = Lancia $strano 4 $null 600 'wu_versione_normale'
 $v = (ValoriWU) -join ', '; Write-Host ('   versione normale: ' + $v)
 Controlla 'versione normale: di nuovo bloccata' ($v -match 'TargetReleaseVersion=1' -and $v -notmatch 'TargetReleaseVersionInfo=\(assente\)')
 
+Titolo 'TUTTE LE ALTRE OPZIONI automatiche, una per una (IPv6 spento/acceso, firewall spento poi riacceso, pulizia, spegnimento, avvio, email)'
+foreach ($c in 9, 14, 15, 5, 1, 3, 8, 18) {
+    $r = Lancia $strano $c $null 1200 ('opzione_' + $c)
+    Controlla ('opzione automatica ' + $c + ' finisce') $r.Finito
+    Controlla ('opzione automatica ' + $c + ': nessun errore di PowerShell') (-not ($r.Testo -match 'CategoryInfo|FullyQualifiedErrorId|ParserError|is not recognized as|non riconosciuto come'))
+    if ($c -eq 15) { Write-Host ('   firewall dopo 15: ' + ((Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled }) -join ', ')) }
+    if ($c -eq 5) { Controlla 'firewall di nuovo acceso dopo la 5' (@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0) }
+}
+
 Titolo 'RIPRISTINO (16) dal file col nome strano: tutto come prima'
 $r = Lancia $strano 16 $null 1800 'ripristino'
 Controlla 'ripristino finisce' ($r.Finito -and $r.Testo -match 'RIPRISTINO COMPLETATO')
