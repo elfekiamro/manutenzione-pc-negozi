@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 200
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
       - name: Copertura (solo se richiesta)
@@ -34,6 +34,10 @@ jobs:
       - name: Test copia in C:\Manutenzione
         shell: powershell
         run: .\test\esegui_copia.ps1
+      - name: Aggiornamenti SQL veri (cumulativo e SQL 2025)
+        if: always()
+        shell: powershell
+        run: .\test\sql_aggiorna.ps1
       - name: Copia risultati
         if: always()
         shell: powershell
