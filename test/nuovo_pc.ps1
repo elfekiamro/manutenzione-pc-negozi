@@ -143,4 +143,10 @@ Set-NetIPInterface -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -Dhcp
 Set-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -ResetServerAddresses
 & ipconfig /renew | Out-Null; Start-Sleep 10
 StatoIp
+Titolo 'SSMS 22 VERO: opzione 10 sul principale senza saltare SSMS (scarica e installa, 10-20 minuti)'
+$p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa
+Lancia 24 'ssms_vero' $p
+$ssms = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server Management Studio 22' -Recurse -Filter 'Ssms.exe' -ErrorAction SilentlyContinue)
+Write-Host ('   Ssms.exe trovato: ' + $ssms.Count + ' ' + (($ssms | Select-Object -First 1).FullName))
+Write-Host ('   cartella download tolta: ' + (-not (Test-Path 'C:\Manutenzione\download')))
 Stop-Job $web; Remove-Job $web -Force
