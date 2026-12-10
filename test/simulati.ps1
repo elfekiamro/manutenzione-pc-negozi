@@ -124,6 +124,28 @@ $o = Prova 'destinazioni' @('$null = 0') $codice
 foreach ($c in $casi) { Controlla ('"' + $c[0] + '" -> ' + $(if ($c[1]) { 'accettato' } else { 'rifiutato' })) ($o.Contains('D=' + $c[0] + '=>' + $c[1] + '|')) }
 Remove-Item 'C:\ProvaDest' -Recurse -Force
 
+Titolo 'FILE APERTO DALLA CASSA: se Windows accetta solo meta dello scambio all accensione, il vecchio torna al suo posto'
+New-Item -ItemType Directory -Force 'C:\ProvaLock' | Out-Null
+Set-Content 'C:\ProvaLock\config.ini' 'vecchio'
+$nuovoTesto = 'nuovo contenuto ' + (Get-Date).Ticks
+$bytes = [Text.Encoding]::ASCII.GetBytes($nuovoTesto)
+$md5 = ([BitConverter]::ToString((New-Object Security.Cryptography.MD5CryptoServiceProvider).ComputeHash($bytes)) -replace '-', '').ToLower()
+$b64 = [Convert]::ToBase64String($bytes)
+$blocco = [IO.File]::Open('C:\ProvaLock\config.ini', 'Open', 'ReadWrite', 'None')
+$finte = @(
+    'function LeggiGoogle { "http://finto/exec" }',
+    ('function ChiamaGoogle($p, $s) { if ($p.tipo -eq "file") { return ''{"file":[{"id":"lock1","nome":"config.ini","byte":' + $bytes.Length + ',"md5":"' + $md5 + '","ver":"v1","dest":"C:\\ProvaLock"}]}'' }; if ($p.tipo -eq "pezzo") { return "' + $b64 + '" }; "OK" }'),
+    '$script:chiamate = @()',
+    'function SpostaAllAccensione($da, $a) { $script:chiamate += ($da + " -> " + $a); if ($script:chiamate.Count -eq 2) { throw "finto: Windows rifiuta il secondo spostamento" } }')
+$o = Prova 'lock' $finte @('$env:FILE_MINUTI = "5"', 'ScaricaFileUfficio', '$script:chiamate | ForEach-Object { Write-Host ("SPOSTA=" + $_) }', 'Write-Host ("ATTESA=" + (Test-Path (Join-Path (CartellaManutenzione) "file_ufficio\in_attesa.txt")))', 'Get-Content $env:LOG | Select-Object -Last 3 | ForEach-Object { Write-Host ("LOG=" + $_) }')
+$blocco.Close()
+$sp = @([regex]::Matches($o, 'SPOSTA=([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value })
+Controlla ('tre spostamenti chiesti (vecchio via, nuovo rifiutato, vecchio di nuovo al suo posto): ' + ($sp -join ' | ')) ($sp.Count -eq 3 -and $sp[0] -like 'C:\ProvaLock\config.ini -> *' -and $sp[2] -like '* -> C:\ProvaLock\config.ini' -and $sp[2].StartsWith(($sp[0] -split ' -> ')[1]))
+Controlla 'non segnato come in attesa' ($o.Contains('ATTESA=False'))
+Controlla 'il log dice che non e stato preparato' ($o -match 'non preparato per l accensione')
+Controlla 'il file .nuovo tolto' (-not (Test-Path 'C:\ProvaLock\config.ini.nuovo'))
+Remove-Item 'C:\ProvaLock' -Recurse -Force -ErrorAction SilentlyContinue
+
 Titolo ('RISULTATO SIMULATI: ' + $script:falliti + ' controlli NO')
 if ($script:falliti -gt 0) { exit 1 }
 exit 0

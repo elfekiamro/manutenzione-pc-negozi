@@ -30,6 +30,8 @@ function Lancia($arg, $min) {
     [pscustomobject]@{ Finito = $fin; Testo = ((Get-Content $out) -join "`n") }
 }
 $prima = Foto
+$muPrima = [bool](@((New-Object -ComObject Microsoft.Update.ServiceManager).Services) | Where-Object { $_.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d' })
+Write-Host ('   Microsoft Update acceso prima: ' + $muPrima)
 Titolo ('PRIMA: SQL ' + $prima.Versione)
 Write-Host ('   database: ' + $prima.Db); Write-Host ('   righe: ' + $prima.Righe)
 
@@ -52,7 +54,7 @@ Write-Host ('   SQL dopo: ' + $dopo17.Versione)
 Controlla 'opzione 17 finisce' $r.Finito
 Controlla 'nessun ERRORE scritto' (-not ($r.Testo -match 'ERRORE:'))
 Controlla 'database tutti accesi e uguali dopo la 17' ($dopo17.Db -eq $dopo2.Db -and $dopo17.Righe -eq $dopo2.Righe)
-Controlla 'Microsoft Update rimesso com era (aggiornamenti SQL automatici spenti)' (-not (@((New-Object -ComObject Microsoft.Update.ServiceManager).Services) | Where-Object { $_.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d' }))
+Controlla 'Microsoft Update rimesso com era' ([bool](@((New-Object -ComObject Microsoft.Update.ServiceManager).Services) | Where-Object { $_.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d' }) -eq $muPrima)
 
 Titolo 'DOPO IL PASSAGGIO: manutenzione SQL e verifica'
 $r = Lancia 22 20

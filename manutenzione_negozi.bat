@@ -1805,13 +1805,17 @@ function ScaricaFileUfficio([switch]$subito) {
                 if ($radice -ieq [IO.Path]::GetPathRoot($cart)) { $bkDir = Join-Path $cart ('sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss')) }
                 else { $bkDir = Join-Path $radice ('Manutenzione_sostituiti\' + (Get-Date -Format 'yyyy-MM-dd_HHmmss')) }
                 $bk = Join-Path $bkDir $nome
+                $primo = $false
                 try {
                     Copy-Item -LiteralPath $part -Destination $nuovo -Force -ErrorAction Stop
                     if ((Get-Item -LiteralPath $nuovo).Length -ne $tot) { throw 'copia incompleta' }
                     New-Item -ItemType Directory -Path $bkDir -Force | Out-Null
                     SpostaAllAccensione $dest $bk
+                    $primo = $true
                     SpostaAllAccensione $nuovo $dest
                 } catch {
+                    # se Windows ha gia segnato di spostare il vecchio, gli dico anche di rimetterlo al suo posto (cosi all accensione non manca)
+                    if ($primo) { try { SpostaAllAccensione $bk $dest } catch { } }
                     Remove-Item -LiteralPath $nuovo -Force -ErrorAction SilentlyContinue
                     Log ('File dall ufficio: ' + $nome + ' non preparato per l accensione: ' + $_.Exception.Message)
                     StatoFileGoogle $f ('errore: ' + $_.Exception.Message)
@@ -4032,7 +4036,7 @@ finally {
     if (-not $giaAttivo) { try { (New-Object -ComObject Microsoft.Update.ServiceManager).RemoveService($MU) } catch { } }
 }
 foreach ($i in @(Istanze)) { Write-Host ('       ' + $i.Nome + ' versione ora: ' + $i.Patch) }
-Write-Host '       Gli aggiornamenti automatici di SQL restano SPENTI (come prima).'
+if ($giaAttivo) { Write-Host '       Microsoft Update era gia acceso su questo PC (come prima): Windows Update puo aggiornare SQL anche da solo.' } else { Write-Host '       Gli aggiornamenti automatici di SQL restano SPENTI (come prima).' }
 if ($riavvio) { Write-Host '   FATTO - serve un RIAVVIO per completare' } else { Write-Host '   FATTO' }
 #FINE_SQLCU
 
