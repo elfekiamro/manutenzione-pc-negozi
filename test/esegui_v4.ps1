@@ -100,10 +100,32 @@ Write-Host ('File in C:\Manutenzione: ' + (@(Get-ChildItem $M -File | ForEach-Ob
 Write-Host ('versione.txt: ' + (Get-Content "$M\versione.txt"))
 
 Titolo 'SPEGNIMENTO: il comando scrive nel log? (provato senza spegnere)'
-$n0 = @(Get-Content $logf).Count
-$arg = (Get-ScheduledTask -TaskName 'shutdown').Actions[0].Arguments -replace 'shutdown\.exe /s /f /t 0', 'echo simulato'
-Start-Process cmd.exe -ArgumentList $arg -Wait -WindowStyle Hidden
-NuoveRighe $n0
+$t = Get-ScheduledTask -TaskName 'shutdown'
+Write-Host ('   azione: ' + $t.Actions[0].Execute + ' ' + $t.Actions[0].Arguments)
+$sp = Join-Path $M 'spegnimento.ps1'
+Write-Host ('   spegnimento.ps1 presente: ' + (Test-Path $sp))
+function ProvaSpegni($titolo, $max) {
+    Write-Host ('   --- ' + $titolo + ' ---')
+    $n0 = @(Get-Content $logf).Count
+    $env:SPEGNI_PROVA = '1'; $env:SPEGNI_MAX_MINUTI = [string]$max
+    $t0 = Get-Date
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sp
+    $env:SPEGNI_PROVA = $null; $env:SPEGNI_MAX_MINUTI = $null
+    Write-Host ('   (' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min)')
+    NuoveRighe $n0
+}
+ProvaSpegni 'niente in corso: si spegne subito' 5
+# menu aperto a mano (senza numero): NON deve bloccare lo spegnimento
+$menu = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 400 127.0.0.1 >nul & rem "C:\Manutenzione\manutenzione_negozi.bat"' -PassThru -WindowStyle Hidden
+ProvaSpegni 'menu aperto a mano: si spegne subito lo stesso' 5
+Stop-Process -Id $menu.Id -Force -ErrorAction SilentlyContinue
+# lavoro notturno lungo (pulizia del martedi): aspetta, e dopo il massimo NON spegne
+$lungo = Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 400 # C:\Manutenzione\pulizia_settimanale.ps1' -PassThru -WindowStyle Hidden
+ProvaSpegni 'pulizia ancora in corso per piu del massimo (1 min): NON spegne' 1
+Stop-Process -Id $lungo.Id -Force -ErrorAction SilentlyContinue
+# aggiornamento automatico (bat 11) che finisce dopo 2 minuti: aspetta e poi spegne
+$corto = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 130 127.0.0.1 >nul & rem "C:\Manutenzione\manutenzione_negozi.bat" 11' -PassThru -WindowStyle Hidden
+ProvaSpegni 'aggiornamento automatico che finisce dopo 2 minuti: aspetta e poi spegne' 10
 
 Titolo 'RETE: il PC di test raggiunge smtp.gmail.com sulla porta 587?'
 try {

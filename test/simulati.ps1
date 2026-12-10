@@ -82,7 +82,7 @@ foreach ($caso in 1, 2, 3) {
     if ($caso -eq 1) { $finte += 'function Connetti { $null }' }
     if ($caso -eq 2) { $finte += @('function Connetti { $o = New-Object psobject; $o | Add-Member -MemberType ScriptMethod -Name Close -Value { } -PassThru }', '$script:nq = 0', 'function SqlValore { $script:nq++; if ($script:nq -eq 1) { 1 } else { 0 } }') }
     if ($caso -eq 3) { $finte += @('function Connetti { $o = New-Object psobject; $o | Add-Member -MemberType ScriptMethod -Name Close -Value { } -PassThru }', 'function SqlValore { 0 }') }
-    foreach ($a in 'controllo_giornaliero.ps1', 'pulizia_settimanale.ps1', 'manutenzione_sql.ps1') { Set-Content (Join-Path $vuota $a) 'x' }
+    foreach ($a in 'spegnimento.ps1', 'controllo_giornaliero.ps1', 'pulizia_settimanale.ps1', 'manutenzione_sql.ps1') { Set-Content (Join-Path $vuota $a) 'x' }
     $o = Prova ('verifica' + (1 + $caso)) $finte @('foreach ($x in (Verifica)) { Write-Host ("V=" + $x.Esito + "|" + $x.Voce + "|" + $x.Dettaglio) }')
     Controlla ('caso ' + $caso + ': spegnimento finito con errore 0x80070005') ($o.Contains('finita con errore 0x80070005'))
     Controlla ('caso ' + $caso + ': attivita ferme da 30 giorni') ($o.Contains('non parte da 30 giorni'))

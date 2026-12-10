@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=10/12/2026-3"
+set "VERSIONE=10/12/2026-4"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -393,6 +393,9 @@ echo.
 choice /C SN /M "   Aggiornare anche SQL Server e SSMS all'ultima versione? Consigliato, 30-60 minuti"
 if errorlevel 2 goto tutto_salta_sql
 call :sql_update
+echo.
+echo --- Ultimi aggiornamenti cumulativi di SQL Server ---
+call :esegui_ps SQLCU
 goto tutto_dopo_sql
 :tutto_salta_sql
 echo.
@@ -553,9 +556,10 @@ exit /b
 echo.
 echo --- Spegnimento automatico alle %ORA_SPEGNIMENTO% ---
 :: /F sovrascrive l'attivita' se esiste gia'; SYSTEM = funziona anche senza utente connesso
-schtasks /Create /TN "%NOME_ATTIVITA%" /TR "cmd.exe /c echo [%%date%% %%time%%] Spegnimento automatico notturno>>%LOG% & shutdown.exe /s /f /t 0" /SC DAILY /ST %ORA_SPEGNIMENTO% /RU SYSTEM /RL HIGHEST /F >nul 2>&1
+call :scrivi_script SPEGNIJOB "%LOGDIR%\spegnimento.ps1"
+schtasks /Create /TN "%NOME_ATTIVITA%" /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File %LOGDIR%\spegnimento.ps1" /SC DAILY /ST %ORA_SPEGNIMENTO% /RU SYSTEM /RL HIGHEST /F >nul 2>&1
 if %errorlevel% equ 0 (
-    echo       OK - il PC si spegne ogni giorno alle %ORA_SPEGNIMENTO%
+    echo       OK - il PC si spegne ogni giorno alle %ORA_SPEGNIMENTO% (se sta ancora aggiornando o riparando aspetta, max 2 ore)
     >>"%LOG%" echo [%date% %time%] Spegnimento automatico impostato alle %ORA_SPEGNIMENTO%
 ) else (
     echo       ERRORE - attivita' non creata
@@ -1937,7 +1941,7 @@ function Verifica {
     if ($env:NOME_ATTIVITA) { $nomeSp = $env:NOME_ATTIVITA }
     $sql = @(Istanze)
     $lista = @(
-        @{ N = $nomeSp; F = ''; G = 3; C = 'Spegnimento alle 4' },
+        @{ N = $nomeSp; F = 'spegnimento.ps1'; G = 3; C = 'Spegnimento alle 4' },
         @{ N = 'Controllo giornaliero'; F = 'controllo_giornaliero.ps1'; G = 3; C = 'Controllo ogni notte' },
         @{ N = 'Pulizia settimanale'; F = 'pulizia_settimanale.ps1'; G = 9; C = 'Pulizia e report del martedi' })
     if ($sql.Count -gt 0) { $lista += @{ N = 'Manutenzione SQL'; F = 'manutenzione_sql.ps1'; G = 9; C = 'Manutenzione SQL del lunedi' } }
@@ -4477,6 +4481,33 @@ $t = Get-ScheduledTask -TaskName 'Controllo giornaliero'
 if ($t) { '   Controllo giornaliero: prossimo ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   Controllo giornaliero: NON impostato (opzione 3 (email))' }
 #FINE_STATOEMAIL
 
+#INIZIO_SPEGNIJOB
+# Spegnimento notturno (creato da manutenzione_negozi.bat): non spegne mai a meta di un aggiornamento, di una riparazione o della manutenzione
+$env:LOG = Join-Path $PSScriptRoot ('log_' + $env:COMPUTERNAME + '.txt')
+function LavoriInCorso {
+    @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ProcessId -ne $PID -and (
+            $_.Name -match '^(dism|dismhost|sfc|wusa|tiworker|scenarioengine)\.exe$' -or
+            [string]$_.ExecutablePath -match '\\Setup Bootstrap\\' -or
+            [string]$_.CommandLine -match 'manutenzione_negozi[^\\"]*\.bat"?\s+\d' -or
+            [string]$_.CommandLine -match '(pulizia_settimanale|manutenzione_sql|ripristino_sql|controllo_giornaliero)\.ps1')
+    } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+}
+$inizio = Get-Date
+$max = 120
+if ($env:SPEGNI_MAX_MINUTI) { $max = [int]$env:SPEGNI_MAX_MINUTI }
+$aspettato = $false
+while ($true) {
+    $l = @(LavoriInCorso)
+    if ($l.Count -eq 0) { break }
+    if (((Get-Date) - $inizio).TotalMinutes -ge $max) { Log ('Spegnimento notturno SALTATO: dopo ' + $max + ' minuti sta ancora lavorando ' + ($l -join ', ') + ' (non spengo a meta)'); exit 0 }
+    if (-not $aspettato) { Log ('Spegnimento notturno: aspetto, sta lavorando ' + ($l -join ', ')); $aspettato = $true }
+    Start-Sleep -Seconds 60
+}
+if ($aspettato) { Log ('Spegnimento automatico notturno dopo ' + [int]((Get-Date) - $inizio).TotalMinutes + ' minuti di attesa') } else { Log 'Spegnimento automatico notturno' }
+if ($env:SPEGNI_PROVA) { Log 'Spegnimento simulato (prova)'; exit 0 }
+& shutdown.exe /s /f /t 0
+#FINE_SPEGNIJOB
 #INIZIO_CONTROLLOJOB
 # Controllo giornaliero (creato da manutenzione_negozi.bat): se trova un problema manda un avviso per email
 $env:LOG = Join-Path $PSScriptRoot ('log_' + $env:COMPUTERNAME + '.txt')
