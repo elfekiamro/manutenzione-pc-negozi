@@ -14,15 +14,43 @@ Write-Host ('   firewall: ' + (StatoFw))
 Write-Host ('   SQL gia presente: ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
 Write-Host ('   Defender tempo reale: ' + (Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled)
 
-Titolo 'OPZIONE 10 principale con firewall ACCESO: installa SQL 2025 Express e SSMS 22 veri'
-$amb = @{ NUOVO_RUOLO = 'P'; NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = 'Cassa#Rete2026x'; NUOVO_IPFISSO = 'NO'; NUOVO_SAPW = 'Sa.Prova.2026!x'; NUOVO_SALTA_NET35 = '1' }
-foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $amb[$k], 'Process') }
-$t0 = Get-Date
-$out = Join-Path $env:TEMP 'fw_installa.txt'
-& cmd.exe /c "`"$bat`" 24" *> $out
-$testo = Get-Content $out
-$testo | Where-Object { $_ -ne '' } | ForEach-Object { '   | ' + ($_ -replace [char]12, '') } | Write-Host
-Write-Host ('   (' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min)')
+function Opzione10($titolo) {
+    Titolo $titolo
+    Write-Host ('   firewall: ' + (StatoFw))
+    $amb = @{ NUOVO_RUOLO = 'P'; NUOVO_NEGOZIO = 'Tartini'; NUOVO_NOMEPC = $env:COMPUTERNAME; NUOVO_UTENTE = 'negozio'; NUOVO_PASSWORD = 'Cassa#Rete2026x'; NUOVO_IPFISSO = 'NO'; NUOVO_SAPW = 'Sa.Prova.2026!x'; NUOVO_SALTA_NET35 = '1' }
+    foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $amb[$k], 'Process') }
+    $t0 = Get-Date
+    $out = Join-Path $env:TEMP 'fw_installa.txt'
+    & cmd.exe /c "`"$bat`" 24" *> $out
+    $t = Get-Content $out
+    $t | Where-Object { $_ -ne '' } | ForEach-Object { '   | ' + ($_ -replace [char]12, '') } | Write-Host
+    Write-Host ('   (' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min)')
+    Write-Host '   --- log di installazione SQL ---'
+    Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter 'Summary*.txt' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+        Write-Host ('   file: ' + $_.FullName)
+        Get-Content $_.FullName -TotalCount 60 | Where-Object { $_.Trim() } | ForEach-Object { '   summary| ' + $_ } | Write-Host
+    }
+    Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter 'Detail.txt' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | ForEach-Object {
+        Select-String -Path $_.FullName -Pattern 'error|exception|firewall|fail' -SimpleMatch:$false | Select-Object -Last 40 | ForEach-Object { '   detail| ' + $_.Line.Substring(0, [math]::Min(250, $_.Line.Length)) } | Write-Host
+    }
+    Get-ChildItem $env:TEMP -Filter 'SqlSetup*.log' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 2 | ForEach-Object { Get-Content $_.FullName -Tail 15 | ForEach-Object { '   sqlsetup| ' + $_ } | Write-Host }
+    $t
+}
+function SqlCe { [bool](@(Get-Service 'MSSQL$*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' }).Count) }
+$testo = Opzione10 'OPZIONE 10 con firewall ACCESO (1a volta)'
+$primaOk = SqlCe
+Controlla 'SQL installato al primo colpo col firewall ACCESO' $primaOk
+if (-not $primaOk) {
+    $testo = Opzione10 'OPZIONE 10 con firewall ACCESO (2a volta, per vedere se e sempre cosi)'
+    $secondaOk = SqlCe
+    Write-Host ('   2a volta col firewall acceso: ' + $secondaOk)
+    if (-not $secondaOk) {
+        netsh advfirewall set allprofiles state off | Out-Null
+        $testo = Opzione10 'OPZIONE 10 con firewall SPENTO (come fa Amro)'
+        Write-Host ('   col firewall spento: ' + (SqlCe))
+        netsh advfirewall set allprofiles state on | Out-Null
+    }
+}
 
 Titolo 'DOPO'
 Write-Host ('   firewall: ' + (StatoFw))
@@ -35,12 +63,11 @@ $ssms = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server Management Studio
 $sum = Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log\Summary.txt' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($sum) { Get-Content $sum.FullName -TotalCount 12 | ForEach-Object { '   summary| ' + $_ } | Write-Host; Select-String -Path $sum.FullName -Pattern 'Firewall' -Context 0, 2 | ForEach-Object { '   regola setup| ' + $_.Line.Trim() + ' ' + (($_.Context.PostContext | ForEach-Object { $_.Trim() }) -join ' ') } | Write-Host }
 Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'SystemConfigurationCheck_Report.htm' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $h = Get-Content $_.FullName -Raw; if ($h -match '(?s)FirewallRule.{0,600}') { '   check firewall| ' + (($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [math]::Min(400, ($Matches[0] -replace '<[^>]+>', ' ' -replace '\s+', ' ').Length))) } } | Write-Host
-Controlla 'firewall rimasto ACCESO per tutta l installazione' (@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0)
 Controlla 'SQL Server installato' ($nomi.Count -gt 0)
 Controlla 'SQL Server acceso' (@($svc | Where-Object { $_.Status -eq 'Running' }).Count -gt 0)
 Controlla 'SQL e 2025 (MSSQL17)' (($nomi -join ' ') -match 'MSSQL17')
 Controlla 'SSMS 22 installato' ($ssms.Count -gt 0)
-Controlla 'nessun ERRORE nell installazione' (-not (($testo -join "`n") -match 'ERRORE|non installato|NON installato'))
+Controlla 'nessun ERRORE nell installazione' (-not (($testo -join "`n") -match 'ERRORE|non installato|NON installato|NON riuscita'))
 Titolo ('RISULTATO INSTALLAZIONE CON FIREWALL: ' + $script:falliti + ' controlli NO')
 if ($script:falliti -gt 0) { exit 1 }
 exit 0
