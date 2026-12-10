@@ -30,10 +30,10 @@ while ($i -lt $righe.Count) {
             while ($f) { if ($f -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $fn = $f.Name; break }; $f = $f.Parent }
             $txt = ($x.Extent.Text -split "`n")[0].Trim(); if ($txt.Length -gt 110) { $txt = $txt.Substring(0, 110) }
             $voci.Add([pscustomobject]@{ Id = $id; Blocco = $nome; Riga = $s + $x.Extent.StartLineNumber; Funzione = $fn; Testo = $txt })
-            $ins += , @($x.Extent.StartOffset, ("if(`$global:__cvS -and `$global:__cvS.Add($id)){try{[IO.File]::AppendAllText(`$global:__cvF,'$id ')}catch{}};"))
+            $ins += [pscustomobject]@{ Pos = $x.Extent.StartOffset; Testo = "if(`$global:__cvS -and `$global:__cvS.Add($id)){try{[IO.File]::AppendAllText(`$global:__cvF,'$id ')}catch{}};" }
         }
-        $sb = New-Object System.Text.StringBuilder $testo
-        foreach ($p in ($ins | Sort-Object { $_[0] } -Descending)) { [void]$sb.Insert($p[0], $p[1]) }
+        $sb = New-Object System.Text.StringBuilder; [void]$sb.Append($testo)
+        foreach ($p in @($ins | Sort-Object Pos -Descending)) { [void]$sb.Insert([int]$p.Pos, [string]$p.Testo) }
         $nuovo = $init + $sb.ToString()
         $nr = $nuovo -split "`n"
         if ($nr.Count -ne ($e - $s)) { throw ('righe cambiate nel blocco ' + $nome) }
