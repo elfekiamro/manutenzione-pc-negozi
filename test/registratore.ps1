@@ -46,12 +46,15 @@ Write-Host ('   icone sul desktop: ' + ((Get-ChildItem ([Environment]::GetFolder
 # nei runner di GitHub l attivita "all accesso" non sempre parte: lo avvio io con il programma finto come cassa
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $env:REG_CASSA = 'powershell'; $env:REG_DEBUG = '1'
+$env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'
+@('#Version: 1.5', '#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path', ((Get-Date).AddMinutes(-10).ToString('yyyy-MM-dd HH:mm:ss') + ' DROP TCP 192.168.35.99 192.168.35.10 50000 9999 52 S 0 0 0 - - - RECEIVE')) | Set-Content $env:REG_FWLOG -Encoding ASCII
 $reg = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\blocchi\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'reg_err.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'reg_out.txt') -PassThru
 Start-Sleep 25
 Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
 
 Titolo 'Blocco 1: scrivo, F2, clic su Paga con bancomat, il programma si blocca 30 s e riparte'
 $f = Finta 30
+foreach ($n in 1..3) { Add-Content $env:REG_FWLOG ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' DROP TCP 192.168.35.20 192.168.35.10 5012' + $n + ' 1470 52 S 0 0 0 - - - RECEIVE') }
 foreach ($k in 0x31, 0x32, 0x33, 0x34, 0x35) { Tasto $k }
 Start-Sleep 3
 Tasto 0x71

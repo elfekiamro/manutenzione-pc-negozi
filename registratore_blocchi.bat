@@ -1,9 +1,9 @@
 @echo off
 setlocal EnableExtensions
-:: REGISTRATORE BLOCCHI CASSA - 29/12/2026-1
+:: REGISTRATORE BLOCCHI CASSA - 29/12/2026-2
 :: Quando TS Retail (o un altro programma) "Non risponde", registra per l assistenza cosa e successo:
 :: clic e tasti di prima, collegamenti (POS, SQL, stampante), foto dello schermo, dump del programma.
-:: Non chiude e non cambia niente.
+:: Non chiude e non cambia niente (accende solo il registro dei pacchetti bloccati dal firewall).
 title Registratore blocchi cassa
 net session >nul 2>&1
 if %errorlevel% neq 0 (
@@ -59,7 +59,8 @@ goto menu
 schtasks /End /TN "Registratore blocchi cassa" >nul 2>&1
 schtasks /Delete /TN "Registratore blocchi cassa" /F >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; $d = [Environment]::GetFolderPath('Desktop'); Remove-Item (Join-Path $d 'Cassa bloccata - scrivi cosa e successo.lnk'), (Join-Path $d 'Blocchi cassa - file per assistenza.lnk') -Force -ErrorAction SilentlyContinue"
-echo    Registratore tolto. I rapporti restano in C:\Manutenzione\blocchi
+powershell -NoProfile -Command "Set-NetFirewallProfile -All -LogBlocked False"
+echo    Registratore tolto (e registro del firewall spento). I rapporti restano in C:\Manutenzione\blocchi
 if defined ARG exit /b
 pause
 goto menu
@@ -123,6 +124,45 @@ function ProcDump {
         if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Microsoft') { Remove-Item -LiteralPath $p -Force; Scrivi 'ProcDump scaricato ma non firmato da Microsoft: eliminato'; return $null }
         return $p
     } catch { Scrivi ('ProcDump non scaricato (Internet?): ' + $_.Exception.Message); return $null }
+}
+
+
+# registro del firewall: pacchetti in entrata bloccati (lo accende il registratore, lo spegne "Togli")
+function FileFirewall {
+    if ($env:REG_FWLOG) { return $env:REG_FWLOG }
+    $f = [string](Get-NetFirewallProfile -Name Private).LogFileName
+    if (-not $f) { $f = '%systemroot%\system32\LogFiles\Firewall\pfirewall.log' }
+    [Environment]::ExpandEnvironmentVariables($f)
+}
+function AccendiRegistroFirewall {
+    if ($env:REG_FWLOG) { return }
+    $off = @(Get-NetFirewallProfile | Where-Object { $_.LogBlocked -ne 'True' })
+    if ($off.Count) {
+        Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 8192
+        Scrivi 'Registro del firewall acceso (solo pacchetti bloccati), per vedere se blocca il POS'
+    }
+}
+function Bloccati($fl, $da, $a) {
+    $conta = @{}
+    # il file e in uso dal firewall: lo leggo condiviso, solo la fine
+    try {
+        $fs = New-Object IO.FileStream($fl, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        if ($fs.Length -gt 2MB) { [void]$fs.Seek(-2MB, [IO.SeekOrigin]::End) }
+        $sr = New-Object IO.StreamReader($fs)
+        while (($riga = $sr.ReadLine()) -ne $null) {
+            # date time action protocol src-ip dst-ip src-port dst-port size ... path
+            $c = $riga -split ' '
+            if ($c.Count -lt 8 -or $c[2] -ne 'DROP' -or ($c.Count -ge 17 -and $c[16] -ne 'RECEIVE')) { continue }
+            $t = [datetime]::MinValue
+            if (-not [datetime]::TryParse($c[0] + ' ' + $c[1], [ref]$t)) { continue }
+            if ($t -lt $da -or $t -gt $a.AddSeconds(5)) { continue }
+            if ($c[4] -like '127.*' -or $c[4] -like 'fe80*' -or $c[4] -eq '::1') { continue }
+            $k = $c[4] + ' -> porta ' + $c[7] + ' (' + $c[3] + ')'
+            $conta[$k] = 1 + [int]$conta[$k]
+        }
+        $sr.Close(); $fs.Close()
+    } catch { return @('registro non leggibile: ' + $_.Exception.Message) }
+    foreach ($k in $conta.Keys) { $k + '  x' + $conta[$k] }
 }
 
 function Risponde($ip, $porta) {
@@ -317,6 +357,18 @@ function Fotografa($p, $sec) {
             $r.Add('  ' + $x[0].Trim().PadRight(22) + ' ' + $x[1].Trim().PadRight(16) + ' -> ' + $(if (Risponde $x[1].Trim() $porta) { 'RISPONDE' } else { 'NON RISPONDE' }))
         }
     }
+    # pacchetti bloccati dal firewall di Windows (es. il POS che manda il risultato del pagamento)
+    $r.Add('')
+    $r.Add('--- Firewall di Windows: cosa ha bloccato negli ultimi 3 minuti ---')
+    $prof = @(Get-NetFirewallProfile | Where-Object { $_.Enabled -eq 'True' } | ForEach-Object { $_.Name })
+    $r.Add('Firewall acceso per: ' + $(if ($prof.Count) { $prof -join ', ' } else { 'nessun profilo (spento)' }))
+    $fl = FileFirewall
+    if (-not $fl -or -not (Test-Path -LiteralPath $fl)) { $r.Add('Registro del firewall non disponibile') }
+    else {
+        $bl = @(Bloccati $fl $quando.AddMinutes(-3) $quando)
+        if ($bl.Count -eq 0) { $r.Add('Niente bloccato (in entrata)') }
+        else { $r.Add('BLOCCATI in entrata (da chi -> porta di questo PC, quante volte):'); foreach ($x in $bl) { $r.Add('  ' + $x) } }
+    }
     $r.Add('')
     $r.Add('--- PC in quel momento ---')
     $os = Get-CimInstance Win32_OperatingSystem
@@ -381,6 +433,7 @@ function Guarda {
     $m = New-Object System.Threading.Mutex($false, 'Global\RegistratoreBlocchiCassa')
     if (-not $m.WaitOne(0)) { return }
     Scrivi ('Registratore avviato (soglia ' + $sogliaSec + ' s)')
+    AccendiRegistroFirewall
     AvviaOcchio
     $null = ProcDump
     $stato = @{}
