@@ -1,6 +1,8 @@
 # Test registratore blocchi: programma finto che si blocca al clic di "Paga con bancomat"
 $ErrorActionPreference = 'Continue'
 $root = (Get-Location).Path
+$env:REG_TEST = '1'
+function Bat($a) { $o = Join-Path $env:TEMP ('bat_' + $a + '.txt'); $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $root + '\registratore_blocchi.bat" ' + $a + '"') -RedirectStandardOutput $o -RedirectStandardInput 'NUL' -PassThru -NoNewWindow; if (-not $p.WaitForExit(120000)) { Write-Host '   !!! bat non finito dopo 2 minuti'; Stop-Process -Id $p.Id -Force }; Get-Content $o | Write-Host }
 function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
 $finta = Join-Path $env:TEMP 'cassa_finta.ps1'
 @'
@@ -37,7 +39,7 @@ function Finta($sec) {
 }
 
 Titolo 'Installa (attivita pianificata + icone)'
-& cmd.exe /c "`"$root\registratore_blocchi.bat`" installa" 2>&1 | Write-Host
+Bat installa
 Get-ScheduledTask -TaskName 'Registratore blocchi cassa' | ForEach-Object { Write-Host ('   attivita: ' + $_.State) }
 Write-Host ('   icone sul desktop: ' + ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter '*.lnk' | Where-Object { $_.Name -like '*locc*' -or $_.Name -like '*Cassa*' } | ForEach-Object { $_.Name }) -join ', '))
 # nei runner di GitHub l attivita "all accesso" non sempre parte: lo avvio io con il programma finto come cassa
@@ -74,11 +76,11 @@ foreach ($b in Get-ChildItem 'C:\Manutenzione\blocchi' -Directory | Where-Object
     Get-Content (Join-Path $b.FullName 'RAPPORTO.txt') | ForEach-Object { '   | ' + $_ } | Write-Host
 }
 Titolo 'File per l assistenza'
-& cmd.exe /c "`"$root\registratore_blocchi.bat`" assistenza" 2>&1 | Write-Host
+Bat assistenza
 $z = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'Blocchi_cassa_*.zip' | Select-Object -First 1
 Write-Host ('   zip: ' + $z.Name + ' ' + [math]::Round($z.Length / 1MB, 1) + ' MB')
 Titolo 'Togli'
-& cmd.exe /c "`"$root\registratore_blocchi.bat`" togli" 2>&1 | Write-Host
+Bat togli
 Write-Host ('   attivita rimasta: ' + [bool](Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue) + ', processi rimasti: ' + @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' }).Count)
 New-Item -ItemType Directory -Force risultati | Out-Null
 Copy-Item 'C:\Manutenzione\blocchi' -Destination risultati -Recurse -Force

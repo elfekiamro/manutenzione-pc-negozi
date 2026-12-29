@@ -103,7 +103,8 @@ function PerAssistenza {
     [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
     Remove-Item -LiteralPath $tmp -Recurse -Force
     Scrivi ('Preparato il file per l assistenza: ' + $z + ' (' + $blocchi.Count + ' blocchi)')
-    & explorer.exe ('/select,"' + $z + '"')
+    if (-not $env:REG_TEST) { & explorer.exe ('/select,"' + $z + '"') }
+    Write-Host ('   File per l assistenza sul desktop: ' + (Split-Path $z -Leaf))
 }
 
 function ProcDump {
