@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=29/12/2026-2"
+set "VERSIONE=29/12/2026-3"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -167,7 +167,7 @@ goto menu
 call :titolo_sottomenu "DIAGNOSI RALLENTAMENTI E BLOCCHI"
 echo    1 - AVVIA  (registra fino alle 22, il risultato arriva per email)
 echo    2 - RISULTATI
-echo    3 - Cassa bloccata ADESSO: fotografa e scrivi cosa e successo  (alla cassa: Ctrl+Alt+B)
+echo    3 - Cassa bloccata ADESSO: fotografa e scrivi cosa e successo  (alla cassa: pulsante rosso "!")
 echo    4 - Blocchi della cassa: file per l assistenza  (zip sul desktop)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_diagavvia
@@ -3654,8 +3654,38 @@ function RegScrivi($t) { Add-Content -LiteralPath $log -Value ('[' + (Ora) + '] 
 function Nota($soloNota) {
     # dall icona: prima faccio fotografare la cassa adesso (anche se non e "Non risponde"), poi chiedo la nota
     if (-not $soloNota) { Set-Content -LiteralPath $flagSegnala -Value (Ora) -Encoding ASCII }
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    $t = [Microsoft.VisualBasic.Interaction]::InputBox("Cosa e successo e cosa hai fatto?`r`n(es. pagamento con bancomat, POS ok, scontrino non stampato, chiuso da Task Manager)", 'Cassa bloccata: nota per l assistenza', '')
+    # finestra a tocchi (gli schermi dei negozi sono touch, senza tastiera)
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $fn = New-Object System.Drawing.Font('Segoe UI', 14)
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = 'Cassa bloccata: cosa e successo?'; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; $f.Font = $fn
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
+    $pan = New-Object System.Windows.Forms.FlowLayoutPanel; $pan.FlowDirection = 'TopDown'; $pan.AutoSize = $true; $pan.Padding = '12,12,12,12'
+    $tit = New-Object System.Windows.Forms.Label; $tit.Text = 'Tocca quello che e successo (anche piu di uno), poi SALVA'; $tit.AutoSize = $true; $tit.Margin = '3,3,3,10'
+    $pan.Controls.Add($tit)
+    $scelte = New-Object System.Collections.Generic.List[object]
+    foreach ($t in @('Pagamento con bancomat: POS ok, scontrino NON stampato', 'Il programma si e bloccato durante il pagamento', 'Il programma non risponde ai tocchi', 'Il programma si e sbloccato da solo', 'Chiuso con Task Manager', 'Riavviato il PC')) {
+        $b = New-Object System.Windows.Forms.Button; $b.Text = $t; $b.Width = 700; $b.Height = 58; $b.TextAlign = 'MiddleLeft'; $b.Tag = $false; $b.BackColor = [System.Drawing.Color]::WhiteSmoke
+        $b.Add_Click({ $this.Tag = -not $this.Tag; $this.BackColor = $(if ($this.Tag) { [System.Drawing.Color]::LightGreen } else { [System.Drawing.Color]::WhiteSmoke }) })
+        $pan.Controls.Add($b); $scelte.Add($b)
+    }
+    $alt = New-Object System.Windows.Forms.Label; $alt.Text = 'Altro (se vuoi scrivere):'; $alt.AutoSize = $true; $alt.Margin = '3,12,3,3'; $pan.Controls.Add($alt)
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.Width = 700; $tb.Height = 70; $pan.Controls.Add($tb)
+    $riga = New-Object System.Windows.Forms.FlowLayoutPanel; $riga.AutoSize = $true; $riga.Margin = '0,12,0,0'
+    $bk = New-Object System.Windows.Forms.Button; $bk.Text = 'TASTIERA'; $bk.Width = 200; $bk.Height = 60
+    $bk.Add_Click({ $tb.Focus(); $tt = Join-Path $env:CommonProgramFiles 'microsoft shared\ink\TabTip.exe'; Start-Process osk.exe; if (-not $?) { Start-Process $tt } })
+    $bs = New-Object System.Windows.Forms.Button; $bs.Text = 'SALVA'; $bs.Width = 260; $bs.Height = 60; $bs.BackColor = [System.Drawing.Color]::LightGreen; $bs.DialogResult = 'OK'
+    $ba = New-Object System.Windows.Forms.Button; $ba.Text = 'ANNULLA'; $ba.Width = 200; $ba.Height = 60; $ba.DialogResult = 'Cancel'
+    $riga.Controls.AddRange(@($bk, $bs, $ba)); $pan.Controls.Add($riga)
+    $f.Controls.Add($pan); $f.AcceptButton = $bs; $f.CancelButton = $ba
+    # se nessuno tocca niente per 5 minuti, salvo quello che c e
+    $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300000; $tm.Add_Tick({ $f.DialogResult = 'OK'; $f.Close() }); $tm.Start()
+    $r = $f.ShowDialog()
+    Get-Process osk -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ($r -ne 'OK') { return }
+    $parti = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text })
+    if ($tb.Text.Trim()) { $parti += $tb.Text.Trim() }
+    $t = $parti -join '; '
     if (-not $t) { return }
     RegScrivi ('NOTA di chi era alla cassa: ' + $t)
     # la nota va anche nell ultimo blocco (se e di oggi)
@@ -3791,6 +3821,7 @@ public static class RegW {
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   // Ctrl+Alt+B alla cassa = "segnala adesso"
   public static volatile bool Segnala = false;
+  public static volatile bool DaPulsante = false;
   // ultimi clic/tasti con il programma che era in primo piano
   static long[] inT = new long[128]; static uint[] inP = new uint[128]; static int inN = 0;
   static void Ingresso() { uint p = Pid(GetForegroundWindow()); lock (inT) { inT[inN % 128] = DateTime.Now.Ticks; inP[inN % 128] = p; inN++; } }
@@ -3850,9 +3881,51 @@ public static class RegW {
   }
   static void Finestra(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) { Coda.Enqueue(new long[] { DateTime.Now.Ticks, 4, hwnd.ToInt64(), 0 }); }
 }
-"@ -ReferencedAssemblies System.Drawing
+// pulsante rosso "!" sopra la cassa (schermi touch, senza tastiera): non prende il posto della cassa, si sposta trascinandolo
+public class PulsanteBlocco : System.Windows.Forms.Form {
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  string file; bool giu, trascinato; System.Drawing.Point da, start;
+  System.Windows.Forms.Timer sopra = new System.Windows.Forms.Timer(), colore = new System.Windows.Forms.Timer();
+  System.Drawing.Color rosso = System.Drawing.Color.FromArgb(200, 30, 30);
+  public static void Avvia(string file) {
+    var t = new Thread(() => { try { System.Windows.Forms.Application.Run(new PulsanteBlocco(file)); } catch { } });
+    t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start();
+  }
+  public PulsanteBlocco(string f) {
+    file = f;
+    FormBorderStyle = System.Windows.Forms.FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
+    StartPosition = System.Windows.Forms.FormStartPosition.Manual; BackColor = rosso; Opacity = 0.85;
+    Text = "Segnala blocco cassa"; AccessibleName = Text;
+    float k = 1f; try { using (var g = CreateGraphics()) k = g.DpiX / 96f; } catch { }
+    Size = new System.Drawing.Size((int)(46 * k), (int)(96 * k));
+    var wa = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+    Location = new System.Drawing.Point(wa.Left, wa.Top + wa.Height / 2 - Height / 2);
+    try { var v = System.IO.File.ReadAllText(f).Split(','); var p = new System.Drawing.Point(int.Parse(v[0]), int.Parse(v[1])); if (System.Windows.Forms.SystemInformation.VirtualScreen.Contains(p)) Location = p; } catch { }
+    var l = new System.Windows.Forms.Label();
+    l.Text = "!"; l.Dock = System.Windows.Forms.DockStyle.Fill; l.ForeColor = System.Drawing.Color.White;
+    l.Font = new System.Drawing.Font("Segoe UI", 26, System.Drawing.FontStyle.Bold); l.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+    l.AccessibleName = "Segnala blocco cassa"; l.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+    Controls.Add(l);
+    l.MouseDown += (s, e) => { giu = true; trascinato = false; da = System.Windows.Forms.Cursor.Position; start = Location; };
+    l.MouseMove += (s, e) => { if (!giu) return; var c = System.Windows.Forms.Cursor.Position; int dx = c.X - da.X, dy = c.Y - da.Y; if (Math.Abs(dx) + Math.Abs(dy) > 15) trascinato = true; if (trascinato) Location = new System.Drawing.Point(start.X + dx, start.Y + dy); };
+    l.MouseUp += (s, e) => {
+      giu = false;
+      if (trascinato) { try { System.IO.File.WriteAllText(file, Location.X + "," + Location.Y); } catch { } return; }
+      RegW.DaPulsante = true; RegW.Segnala = true; RegW.Coda.Enqueue(new long[] { DateTime.Now.Ticks, 5, 1, 0 });
+      BackColor = System.Drawing.Color.Orange; colore.Start();
+    };
+    colore.Interval = 3000; colore.Tick += (s, e) => { BackColor = rosso; colore.Stop(); };
+    // resta sopra anche se la cassa e a schermo intero
+    sopra.Interval = 3000; sopra.Tick += (s, e) => SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); sopra.Start();
+  }
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override System.Windows.Forms.CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80 | 0x8; return cp; } }
+}
+"@ -ReferencedAssemblies System.Drawing, System.Windows.Forms
     [void][RegW]::SetProcessDPIAware()
     [RegW]::Avvia()
+    # pulsante "!" sullo schermo (per toglierlo: file pulsante_no.txt nella cartella blocchi)
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'pulsante_no.txt'))) { [PulsanteBlocco]::Avvia((Join-Path $dir 'pulsante_posizione.txt')) }
     $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)'; 18 = 'ALT'; 164 = 'ALT'; 165 = 'ALT GR'; 91 = 'WINDOWS' }
     for ($f = 1; $f -le 12; $f++) { $nomi[111 + $f] = 'F' + $f }
     $occhio = {
@@ -3890,7 +3963,7 @@ public static class RegW {
                     }
                 } elseif ($tipo -eq 5) {
                     Caratteri $quando $false
-                    $null = Metti $quando 'SEGNALAZIONE: premuto Ctrl+Alt+B (cassa bloccata)'
+                    $null = Metti $quando $(if ([int]$x[2] -eq 1) { 'SEGNALAZIONE: toccato il pulsante "!" sullo schermo (cassa bloccata)' } else { 'SEGNALAZIONE: premuto Ctrl+Alt+B (cassa bloccata)' })
                 } elseif ($tipo -eq 4) {
                     $h = [IntPtr][long]$x[2]
                     $t = [RegW]::Titolo($h)
@@ -4120,15 +4193,16 @@ function Guarda {
                 $stato.Remove($p.Id)
             }
         }
-        # 3) segnalato alla cassa: Ctrl+Alt+B o icona "Cassa bloccata"
+        # 3) segnalato alla cassa: pulsante "!" sullo schermo, Ctrl+Alt+B o icona "Cassa bloccata"
         $daIcona = Test-Path -LiteralPath $flagSegnala
         if ([RegW]::Segnala -or $daIcona) {
             [RegW]::Segnala = $false
+            $daPulsante = [RegW]::DaPulsante; [RegW]::DaPulsante = $false
             Remove-Item -LiteralPath $flagSegnala -Force
             $p = @($finestre | Where-Object { $cassa.ContainsKey($_.Id) }) | Select-Object -First 1
             if (-not $p) { $p = Get-Process -Id ([RegW]::Pid([RegW]::GetForegroundWindow())) }
             if ($p) {
-                $c = Fotografa $p 0 ('segnalato da chi era alla cassa (' + $(if ($daIcona) { 'icona "Cassa bloccata"' } else { 'Ctrl+Alt+B' }) + ')')
+                $c = Fotografa $p 0 ('segnalato da chi era alla cassa (' + $(if ($daIcona) { 'icona "Cassa bloccata"' } elseif ($daPulsante) { 'pulsante "!" sullo schermo' } else { 'Ctrl+Alt+B' }) + ')')
                 if (-not $stato.ContainsKey($p.Id)) { $stato[$p.Id] = @{ Inizio = Get-Date; Nome = $p.ProcessName; Tipo = 'segnalato'; Cart = $c } }
                 MandaRapporto $c ('segnalato alla cassa')
             }
@@ -4188,6 +4262,7 @@ if ($cambiato) { Move-Item -LiteralPath $nuovo -Destination $ps -Force } else { 
 $vecchio = Join-Path $dirB 'registratore.ps1'
 if (Test-Path -LiteralPath $vecchio) { Remove-Item -LiteralPath $vecchio -Force; $cambiato = $true; Log 'Registratore blocchi: tolta la versione a parte, ora e dentro questo file' }
 Get-ChildItem -Path 'C:\Users\*\Desktop\*.lnk' | Where-Object { @('Cassa bloccata - scrivi cosa e successo.lnk', 'Blocchi cassa - file per assistenza.lnk') -contains $_.Name } | Remove-Item -Force
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Cassa bloccata - segnala (o Ctrl+Alt+B).lnk') -Force
 $ok = $true
 try {
     $gruppo = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')).Translate([System.Security.Principal.NTAccount]).Value
@@ -4202,7 +4277,7 @@ if (@(Get-NetFirewallProfile | Where-Object { $_.LogBlocked -ne 'True' }).Count)
 # icone sul desktop di tutti
 $w = New-Object -ComObject WScript.Shell
 $d = [Environment]::GetFolderPath('CommonDesktopDirectory')
-foreach ($x in @(@('Cassa bloccata - segnala (o Ctrl+Alt+B)', 'nota', 'C:\Windows\System32\imageres.dll,98'), @('Blocchi cassa - file per assistenza', 'assistenza', 'C:\Windows\System32\imageres.dll,165'))) {
+foreach ($x in @(@('Cassa bloccata - segnala', 'nota', 'C:\Windows\System32\imageres.dll,98'), @('Blocchi cassa - file per assistenza', 'assistenza', 'C:\Windows\System32\imageres.dll,165'))) {
     $l = $w.CreateShortcut((Join-Path $d ($x[0] + '.lnk'))); $l.TargetPath = 'powershell.exe'
     $l.Arguments = ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps + '" ' + $x[1]); $l.IconLocation = $x[2]; $l.Save()
 }
@@ -4218,7 +4293,7 @@ if (-not $ok) { }
 elseif ($gira.Count) { Write-Host '       OK - acceso: quando la cassa si blocca salva cosa e successo (e manda una email)'; Log 'Registratore blocchi cassa acceso' }
 elseif (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Host '       OK - installato: parte quando qualcuno accede a Windows'; Log 'Registratore blocchi cassa installato (nessuno collegato a Windows)' }
 else { Write-Host '       NO - installato ma non e partito: riavvia il PC'; Log 'Registratore blocchi cassa installato ma non partito' }
-Write-Host '       Alla cassa: Ctrl+Alt+B (o l icona "Cassa bloccata") quando si blocca. Rapporti in C:\Manutenzione\blocchi'
+Write-Host '       Alla cassa: quando si blocca tocca il pulsante rosso "!" sul bordo dello schermo. Rapporti in C:\Manutenzione\blocchi'
 #FINE_REGINSTALLA
 
 #INIZIO_REGTOGLI
@@ -4226,7 +4301,7 @@ Write-Host '       Alla cassa: Ctrl+Alt+B (o l icona "Cassa bloccata") quando si
 Unregister-ScheduledTask -TaskName 'Registratore blocchi cassa' -Confirm:$false
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $d = [Environment]::GetFolderPath('CommonDesktopDirectory')
-Remove-Item -LiteralPath (Join-Path $d 'Cassa bloccata - segnala (o Ctrl+Alt+B).lnk'), (Join-Path $d 'Blocchi cassa - file per assistenza.lnk') -Force
+Remove-Item -LiteralPath (Join-Path $d 'Cassa bloccata - segnala (o Ctrl+Alt+B).lnk'), (Join-Path $d 'Cassa bloccata - segnala.lnk'), (Join-Path $d 'Blocchi cassa - file per assistenza.lnk') -Force
 Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'registratore.ps1') -Force
 Set-NetFirewallProfile -All -LogBlocked False
 Write-Host '       Registratore blocchi cassa tolto (i rapporti restano in C:\Manutenzione\blocchi)'

@@ -26,8 +26,23 @@ using System; using System.Runtime.InteropServices;
 public static class T { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
- [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+ [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; }
+ [StructLayout(LayoutKind.Sequential)] public struct PI { public int type; public uint id; public uint frame; public int flags; public IntPtr dev; public IntPtr hwnd; public PT px; public PT him; public PT pxRaw; public PT himRaw; public uint time; public uint hist; public int data; public uint keys; public ulong perf; public int btn; }
+ [StructLayout(LayoutKind.Sequential)] public struct PTI { public PI info; public int tflags; public int mask; public RC contact; public RC contactRaw; public uint orient; public uint press; }
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool InitializeTouchInjection(uint max, uint mode);
+ [DllImport("user32.dll", SetLastError=true)] public static extern bool InjectTouchInput(uint n, ref PTI c);
+ public static string Tocca(int x, int y) {
+   var t = new PTI(); t.info.type = 2; t.info.id = 0; t.info.px.X = x; t.info.px.Y = y;
+   t.mask = 7; t.orient = 90; t.press = 32000; t.contact.L = x - 2; t.contact.R = x + 2; t.contact.T = y - 2; t.contact.B = y + 2;
+   t.info.flags = 0x00010000 | 0x2 | 0x4; bool a = InjectTouchInput(1, ref t); int e1 = Marshal.GetLastWin32Error();
+   System.Threading.Thread.Sleep(80);
+   t.info.flags = 0x00040000; bool b = InjectTouchInput(1, ref t); int e2 = Marshal.GetLastWin32Error();
+   return a + "/" + b + (a && b ? "" : " errori " + e1 + "/" + e2);
+ } }
 "@
+Write-Host ('   tocco: inizializzazione ' + [T]::InitializeTouchInjection(1, 1))
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Giu($k) { [T]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
 function Su($k) { [T]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
@@ -78,12 +93,42 @@ foreach ($i in 1..6) { Start-Sleep 4; Clic $f.Viva[0] $f.Viva[1] }
 Start-Sleep 25
 Registro
 
+Titolo 'B2) Bloccata ma viva, con il TOUCH (5 tocchi sullo schermo, senza mouse)'
+$f.P.Refresh(); if (-not $f.P.HasExited) { $f.P | Stop-Process -Force }
+$f = Finta 40
+Write-Host ('   tocco 1: ' + [T]::Tocca($f.Viva[0], $f.Viva[1]))
+foreach ($i in 1..6) { Start-Sleep 4; Write-Host ('   tocco: ' + [T]::Tocca($f.Viva[0], $f.Viva[1])) }
+Start-Sleep 25
+Registro
+
+Titolo 'E) pulsante rosso "!" toccato (schermo touch), poi la nota a tocchi'
+$pul = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Segnala blocco cassa')))
+if (-not $pul) { Write-Host '   !!! pulsante "!" non trovato' } else {
+    $r = $pul.Current.BoundingRectangle; Write-Host ('   pulsante "!" a ' + $r)
+    Write-Host ('   tocco sul pulsante: ' + [T]::Tocca([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)))
+    Start-Sleep 15
+    Registro
+    $nota = $null
+    for ($i = 0; $i -lt 15 -and -not $nota; $i++) { Start-Sleep 1; $nota = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Cassa bloccata: cosa e successo?'))) }
+    if (-not $nota) { Write-Host '   !!! finestra della nota non aperta' } else {
+        foreach ($n in 'Pagamento con bancomat: POS ok, scontrino NON stampato', 'Chiuso con Task Manager', 'SALVA') {
+            $b = $nota.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $n)))
+            $rb = $b.Current.BoundingRectangle; Write-Host ('   tocco "' + $n + '": ' + [T]::Tocca([int]($rb.X + $rb.Width / 2), [int]($rb.Y + $rb.Height / 2))); Start-Sleep 1
+        }
+        Start-Sleep 5
+        Registro
+    }
+}
+# sposto il pulsante trascinandolo col mouse e controllo che si ricorda la posizione
+if ($pul) { $r = $pul.Current.BoundingRectangle; $x = [int]($r.X + $r.Width / 2); $y = [int]($r.Y + $r.Height / 2); [void][T]::SetCursorPos($x, $y); [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); foreach ($k in 1..10) { Start-Sleep -Milliseconds 30; [void][T]::SetCursorPos($x + 20 * $k, $y + 10 * $k) }; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1; Write-Host ('   pulsante spostato a ' + $pul.Current.BoundingRectangle + ', posizione salvata: ' + (Get-Content 'C:\Manutenzione\blocchi\pulsante_posizione.txt' -ErrorAction SilentlyContinue)) }
+
 Titolo 'C) Ctrl+Alt+B alla cassa'
 [void][T]::SetForegroundWindow($f.P.MainWindowHandle)
 Giu 0x11; Giu 0x12; Tasto 0x42; Su 0x12; Su 0x11
 Start-Sleep 15
 Registro
 Write-Host ('   finestra della nota aperta: ' + [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*notasola*' }))
+Start-Sleep 2
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*notasola*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
 Titolo 'D) cassa chiusa a forza senza blocco (come Task Manager) e chiusa normale (non deve salvare)'
