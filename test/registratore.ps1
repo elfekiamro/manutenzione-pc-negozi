@@ -65,8 +65,8 @@ New-Item -ItemType Directory -Force 'C:\TeamSystem\TSRetail\log' | Out-Null
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:winexe "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$root\test\cassa_finta.cs"
 Controlla 'cassa finta compilata' (Test-Path $exe)
 $fin = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\dispositivi_finti.ps1" -WindowStyle Hidden -PassThru
-$scheda = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.InterfaceAlias -like 'vEthernet*' } | Select-Object -First 1).InterfaceAlias
-if (-not $scheda) { $scheda = (Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name }
+# l indirizzo in piu sulla scheda finta di Windows (loopback): sulla scheda vera toglierebbe l IP automatico e il PC resterebbe senza rete
+$scheda = [string](Get-NetIPAddress -IPAddress 127.0.0.1).InterfaceAlias
 New-NetIPAddress -IPAddress 10.99.99.9 -PrefixLength 32 -InterfaceAlias $scheda -ErrorAction SilentlyContinue | Out-Null
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
 Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
