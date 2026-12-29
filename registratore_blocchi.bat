@@ -151,66 +151,110 @@ function Schermo($file) {
 # I tasti normali NON vengono registrati uno per uno: solo quanti caratteri (niente testi o codici scritti)
 $attivita = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
 function AvviaOcchio {
+    # clic e tasti presi da Windows prima che arrivino al programma: funziona anche quando il programma e bloccato
     Add-Type -TypeDefinition @"
-using System; using System.Text; using System.Runtime.InteropServices;
+using System; using System.Text; using System.Threading; using System.Collections.Concurrent; using System.Runtime.InteropServices;
 public static class RegW {
-  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
-  [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT p);
+  [StructLayout(LayoutKind.Sequential)] public struct MSLL { public PT pt; public uint data; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct KBLL { public uint vk; public uint scan; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr h; public uint m; public IntPtr w; public IntPtr l; public uint t; public PT p; }
+  public delegate IntPtr HookProc(int n, IntPtr w, IntPtr l);
+  public delegate void WinEvProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
+  [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int n, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr mod, WinEvProc p, uint pid, uint tid, uint f);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(PT p);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   public static string Titolo(IntPtr h) { var b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
   public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  public static ConcurrentQueue<long[]> Coda = new ConcurrentQueue<long[]>();
+  public static bool Pronto = false;
+  static HookProc mp, kp; static WinEvProc wp;
+  static IntPtr hm, hk;
+  public static void Avvia() { var t = new Thread(Giro); t.IsBackground = true; t.Start(); }
+  static void Giro() {
+    mp = Mouse; kp = Tasti; wp = Finestra;
+    IntPtr mod = GetModuleHandle("user32.dll");
+    hm = SetWindowsHookEx(14, mp, mod, 0);
+    hk = SetWindowsHookEx(13, kp, mod, 0);
+    SetWinEventHook(3, 3, IntPtr.Zero, wp, 0, 0, 0);
+    Pronto = hm != IntPtr.Zero;
+    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
+  }
+  // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano
+  static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); Coda.Enqueue(new long[] { DateTime.Now.Ticks, k == 0x201 ? 1 : 2, d.pt.X, d.pt.Y }); } }
+    return CallNextHookEx(hm, n, w, l);
+  }
+  static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x100 || k == 0x104) { var d = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL)); Coda.Enqueue(new long[] { DateTime.Now.Ticks, 3, d.vk, 0 }); } }
+    return CallNextHookEx(hk, n, w, l);
+  }
+  static void Finestra(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) { Coda.Enqueue(new long[] { DateTime.Now.Ticks, 4, hwnd.ToInt64(), 0 }); }
 }
 "@
-    $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)' }
+    [void][RegW]::SetProcessDPIAware()
+    [RegW]::Avvia()
+    $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)'; 18 = 'ALT'; 164 = 'ALT'; 165 = 'ALT GR'; 91 = 'WINDOWS' }
     for ($f = 1; $f -le 12; $f++) { $nomi[111 + $f] = 'F' + $f }
     $occhio = {
         param($att, $nomi)
         function Nome($procId) { try { (Get-Process -Id $procId).ProcessName } catch { '?' } }
-        function Metti($testo) { $e = [pscustomobject]@{ T = Get-Date; Testo = $testo; Elem = '' }; [void]$att.Add($e); while ($att.Count -gt 400) { $att.RemoveAt(0) }; $e }
-        $giu = @{}; $car = 0; $carInizio = $null; $carUltimo = Get-Date; $titolo = ''
+        function Metti($quando, $testo) { $e = [pscustomobject]@{ T = $quando; Testo = $testo; Elem = '' }; [void]$att.Add($e); while ($att.Count -gt 400) { $att.RemoveAt(0) }; $e }
+        $car = 0; $carInizio = $null; $carUltimo = $null; $titolo = ''
         $uia = $null
         try { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase; $uia = $true } catch { }
+        function Caratteri($quando, $conInvio) {
+            if ($script:car -le 0) { return }
+            $sec = ($script:carUltimo - $script:carInizio).TotalSeconds
+            $null = Metti $script:carInizio ('scritti ' + $script:car + ' caratteri' + $(if ($conInvio -and $script:car -ge 6 -and $sec -lt 0.6) { ' + INVIO in ' + [math]::Round($sec, 2) + ' s (probabile lettore codice a barre)' } else { '' }))
+            $script:car = 0
+        }
         while ($true) {
-            # finestra in primo piano cambiata (es. si apre la finestra del pagamento)
-            $fg = [RegW]::GetForegroundWindow()
-            $t = [RegW]::Titolo($fg)
-            if ($t -ne $titolo) { $titolo = $t; if ($t) { $null = Metti ('finestra in primo piano: "' + $t + '" (' + (Nome ([RegW]::Pid($fg))) + ')') } }
-            foreach ($k in 1, 2, 8, 9, 13, 27, 32, 33, 34, 37, 38, 39, 40, 46, 106, 107, 109, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123) {
-                $su = ([RegW]::GetAsyncKeyState($k) -band 0x8000) -ne 0
-                if ($su -and -not $giu[$k]) {
-                    if ($car -gt 0) { $sec = ((Get-Date) - $carInizio).TotalSeconds; $null = Metti ('scritti ' + $car + ' caratteri' + $(if ($k -eq 13 -and $car -ge 6 -and $sec -lt 0.6) { ' + INVIO in ' + [math]::Round($sec, 2) + ' s (probabile lettore codice a barre)' } else { '' })); $car = 0 }
-                    if ($k -le 2) {
-                        $pt = New-Object RegW+PT; [void][RegW]::GetCursorPos([ref]$pt)
-                        $w = [RegW]::GetAncestor([RegW]::WindowFromPoint($pt), 2)
-                        $e = Metti ('clic ' + $(if ($k -eq 1) { 'sinistro' } else { 'destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
-                        # nome del pulsante: lo chiedo a Windows in un altro thread (se il programma e bloccato non deve fermare questo)
-                        if ($uia) {
-                            $ps = [powershell]::Create().AddScript({ param($e, $x, $y) try { $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($x, $y))); $n = $el.Current.Name; $ty = $el.Current.LocalizedControlType; if ($n -or $ty) { $e.Elem = ($ty + ' "' + $n + '"').Trim() } } catch { } }).AddArgument($e).AddArgument($pt.X).AddArgument($pt.Y)
-                            [void]$ps.BeginInvoke()
-                        }
-                    } else { $null = Metti ('tasto ' + $nomi[$k]) }
+            $x = $null
+            while ([RegW]::Coda.TryDequeue([ref]$x)) {
+                $quando = New-Object DateTime ([long]$x[0])
+                $tipo = [int]$x[1]
+                if ($tipo -eq 3) {
+                    $k = [int]$x[2]
+                    $normale = ($k -ge 48 -and $k -le 57) -or ($k -ge 65 -and $k -le 90) -or ($k -ge 96 -and $k -le 105) -or $k -eq 110 -or $k -eq 188 -or $k -eq 190
+                    if ($normale) { if ($script:car -eq 0) { $script:carInizio = $quando }; $script:car++; $script:carUltimo = $quando; continue }
+                    if ($nomi.ContainsKey($k)) { Caratteri $quando ($k -eq 13); $null = Metti $quando ('tasto ' + $nomi[$k]) }
+                } elseif ($tipo -le 2) {
+                    Caratteri $quando $false
+                    $pt = New-Object RegW+PT; $pt.X = [int]$x[2]; $pt.Y = [int]$x[3]
+                    $w = [RegW]::GetAncestor([RegW]::WindowFromPoint($pt), 2)
+                    $e = Metti $quando ('clic ' + $(if ($tipo -eq 1) { 'sinistro' } else { 'destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
+                    # nome del pulsante: lo chiedo a Windows in un altro thread (se il programma e bloccato non deve fermare questo)
+                    if ($uia) {
+                        $ps = [powershell]::Create().AddScript({ param($e, $x, $y) try { $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($x, $y))); $n = $el.Current.Name; $ty = $el.Current.LocalizedControlType; if ($n -or $ty) { $e.Elem = ($ty + ' "' + $n + '"').Trim() } } catch { } }).AddArgument($e).AddArgument($pt.X).AddArgument($pt.Y)
+                        [void]$ps.BeginInvoke()
+                    }
+                } elseif ($tipo -eq 4) {
+                    $h = [IntPtr][long]$x[2]
+                    $t = [RegW]::Titolo($h)
+                    if ($t -and $t -ne $titolo) { $titolo = $t; $null = Metti $quando ('finestra in primo piano: "' + $t + '" (' + (Nome ([RegW]::Pid($h))) + ')') }
                 }
-                $giu[$k] = $su
             }
-            # lettere e numeri: solo quanti (niente testo)
-            foreach ($k in (48..57) + (65..90) + (96..105) + 110, 188, 190) {
-                $su = ([RegW]::GetAsyncKeyState($k) -band 0x8000) -ne 0
-                if ($su -and -not $giu[$k]) { if ($car -eq 0) { $carInizio = Get-Date }; $car++; $carUltimo = Get-Date }
-                $giu[$k] = $su
-            }
-            if ($car -gt 0 -and ((Get-Date) - $carUltimo).TotalSeconds -gt 2) { $null = Metti ('scritti ' + $car + ' caratteri'); $car = 0 }
-            Start-Sleep -Milliseconds 25
+            if ($script:car -gt 0 -and ((Get-Date) - $script:carUltimo).TotalSeconds -gt 2) { Caratteri (Get-Date) $false }
+            Start-Sleep -Milliseconds 100
         }
     }
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
     $ps = [powershell]::Create(); $ps.Runspace = $rs
     [void]$ps.AddScript($occhio).AddArgument($attivita).AddArgument($nomi)
     [void]$ps.BeginInvoke()
+    Start-Sleep -Seconds 1
+    if (-not [RegW]::Pronto) { Scrivi 'ATTENZIONE: Windows non permette di registrare clic e tasti (antivirus?): registro solo i blocchi' }
 }
 function Attivita($da, $a) {
     @($attivita.ToArray() | Where-Object { $_.T -ge $da -and $_.T -le $a } | ForEach-Object { '  ' + $_.T.ToString('HH:mm:ss.f') + '  ' + $_.Testo + $(if ($_.Elem) { '  -> ' + $_.Elem } else { '' }) })
