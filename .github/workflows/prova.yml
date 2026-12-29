@@ -1,0 +1,27 @@
+name: Prova singolo script
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: nome del file in test/ (senza .ps1)
+        required: true
+        default: esperimenti
+      os:
+        description: windows-2022 o windows-2025
+        required: true
+        default: windows-2025
+jobs:
+  prova:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Esegui
+        shell: powershell
+        run: .\test\${{ inputs.script }}.ps1
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-${{ inputs.script }}
+          path: risultati
