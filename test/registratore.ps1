@@ -91,13 +91,13 @@ $c = Cassa
 $q0 = @(Get-ChildItem $blocchi -Directory).Count
 foreach ($k in 0x31, 0x32, 0x33) { Tasto $k }
 Clic $c.B['Paga normale']
-$x = Atteso 'attesa normale del POS' 40 'ATTESA' 'POS' 'aspettare "POS carte", che poi ha risposto'
+$x = Atteso 'attesa normale del POS' 40 'ATTESA' 'POS' 'aspettare .POS carte., che poi ha risposto'
 Start-Sleep 3; Controlla 'nessuna cartella rimasta' (@(Get-ChildItem $blocchi -Directory).Count -eq $q0)
 
 Titolo 'B) il POS risponde ma TS Retail resta bloccato altri 20 s'
 Set-Content 'C:\TeamSystem\TSRetail\log\pos.log' @('11:32:01 invio importo 12,50', 'connessione Server=X;Password=segreto123;', 'carta 4532015112830366 autorizzata')
 Clic $c.B['Paga e si blocca']; Start-Sleep 14; Clic $c.B['Paga e si blocca']
-$x = Atteso 'colpa a TS Retail dopo la risposta del POS' 60 'BLOCCO' 'TS RETAIL' '"POS carte" ha risposto alle .* NIENTE alla stampante'
+$x = Atteso 'colpa a TS Retail dopo la risposta del POS' 60 'BLOCCO' 'TS RETAIL' '.POS carte. ha risposto alle .* NIENTE alla stampante'
 if ($x) {
     $d = "$blocchi\" + $x.Cartella
     Controlla 'foto dello schermo' (Test-Path "$d\schermo.jpg")
@@ -114,7 +114,7 @@ $x = Atteso 'colpa al POS' 70 'BLOCCO' 'POS' 'non ha ancora mandato l esito'
 
 Titolo 'D) POS spento: TS Retail prova a collegarsi'
 Clic $c.B['POS spento']
-$x = Atteso 'colpa alla rete / POS' 60 'BLOCCO' 'RETE / POS' 'non riesce a collegarsi a "POS spento"'
+$x = Atteso 'colpa alla rete / POS' 60 'BLOCCO' 'RETE / POS' 'non riesce a collegarsi a .POS spento.'
 
 Titolo 'E) blocco dentro il programma, senza aspettare nessuno'
 Clic $c.B['Blocco interno']

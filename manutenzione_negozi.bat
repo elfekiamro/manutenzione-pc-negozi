@@ -4571,7 +4571,7 @@ function ChiE($ip, $porta) {
     }
     if ($princ -and $ip -eq $princ.Ip) { return @{ Tipo = 'SQL'; Nome = ('database sul PC principale ' + $princ.Nome) } }
     if ($porta -eq 1433) { return @{ Tipo = 'SQL'; Nome = ('database su ' + $ip) } }
-    if (IpLocale $ip) { return @{ Tipo = 'RETE'; Nome = ('apparecchio ' + $ip) } }
+    if (IpLocale $ip) { return @{ Tipo = 'RETE'; Nome = ('apparecchio ' + $ip + ' non in elenco') } }
     @{ Tipo = 'INTERNET'; Nome = ('server su Internet ' + $ip) }
 }
 # indirizzi con cui parla TS Retail e che non conosco: il PC principale (SQL) oppure un apparecchio da mettere in elenco
@@ -4595,15 +4595,15 @@ function ImparaRete {
 # collegamenti che in questo momento aspettano una risposta
 function Attese {
     foreach ($c in [RegNet]::Situazione()) {
-        $dal = $null; $cosa = 'risposta'; $q = $null
+        $dal = $null; $cosa = 'risposta'; $q = $null; $min = 1
         if ($c.Stato -eq 3) { $dal = $c.Nato; $cosa = 'collegamento'; $q = ChiE $c.Ip $c.Porta }
         elseif ($c.Stato -eq 5 -and $c.Out -gt 0) {
             $q = ChiE $c.Ip $c.Porta
-            # il POS risponde subito "ricevuto" (pochi byte) e solo dopo manda l esito: conta l esito
-            if ($q.Tipo -eq 'POS') { if ($c.Richiesta -gt $c.Risposta) { $dal = $c.Richiesta } }
+            # il POS risponde subito "ricevuto" (pochi byte) e solo dopo manda l esito: conta l esito. Un apparecchio non in elenco puo essere il POS
+            if ($q.Tipo -eq 'POS' -or ($q.Tipo -eq 'RETE' -and $c.Porta -notin 80, 443, 8080, 9100, 515, 631)) { $min = 40; if ($c.Richiesta -gt $c.Risposta) { $dal = $c.Richiesta } }
             elseif ($c.UltOut -gt $c.UltIn) { $dal = $c.UltOut }
         }
-        if ($dal) { [pscustomobject]@{ Tipo = $q.Tipo; Nome = $q.Nome; Ip = $c.Ip; Porta = $c.Porta; Locale = $c.Locale; Dal = $dal; Cosa = $cosa; Risposta = $null; Byte = 0; Chiuso = $null } }
+        if ($dal) { [pscustomobject]@{ Tipo = $q.Tipo; Nome = $q.Nome; Ip = $c.Ip; Porta = $c.Porta; Locale = $c.Locale; Dal = $dal; Cosa = $cosa; Min = $min; Risposta = $null; Byte = 0; Chiuso = $null } }
     }
 }
 $ORDINE = @{ POS = 1; SQL = 2; STAMPANTE = 3; PAYPOD = 3; ALTRO = 4; RETE = 4; LOCALE = 5; INTERNET = 6 }
@@ -4618,12 +4618,12 @@ function AggiornaAttesa($b) {
     if (-not $b.Attesa) { $b.Attesa = AttesaDelBlocco @(Attese) $b.Inizio ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
     if (-not $a -or $a.Risposta) { return }
-    $min = 1; if ($a.Tipo -eq 'POS') { $min = 40 }
-    if ([RegNet]::Nomi.ContainsKey($a.Ip)) {
+    $min = $a.Min; if ($a.Tipo -eq 'POS') { $min = 40 }
+    if ([RegNet]::Nomi.ContainsKey($a.Ip) -or $min -gt 1) {
         foreach ($f in [RegNet]::Fatti($a.Dal, (Get-Date))) {
             if ($f.Ip -ne $a.Ip -or $f.Porta -ne $a.Porta) { continue }
             if ($a.Cosa -eq 'collegamento' -and $f.Testo -eq 'collegato' -and $f.Da -ge $a.Dal) { $a.Cosa = 'risposta' }
-            if ($f.In -ge $min -and $f.A -gt $a.Dal) { $a.Risposta = $f.A; $a.Byte = $f.In; return }
+            if ($f.In -ge $min -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) { $a.Risposta = $f.A; $a.Byte = $f.In; return }
             if ($f.Testo -like '*chiuso*' -and $f.Da -gt $a.Dal) { $a.Chiuso = $f.Da }
         }
     } else {
@@ -4636,6 +4636,8 @@ function AggiornaAttesa($b) {
 
 # --- COLPA PROBABILE: una riga che dice dove guardare, e perche ---
 function H($t) { $t.ToString('HH:mm:ss') }
+# SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
+function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
 function Verdetto($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
@@ -4651,7 +4653,7 @@ function Verdetto($s, $b) {
     if ($pos) {
         $conPos = ' Il POS aveva mandato l esito alle ' + (H $pos.A) + ' (' + $pos.In + ' byte)'
         if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (H $st.Da) + '.' }
-        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale.' } else { $conPos += '.' }
+        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
@@ -4670,10 +4672,10 @@ function Verdetto($s, $b) {
             'POS' { $r.Perche = $prog + ' ha mandato l importo al POS alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' + $(if ($bs -and $bs.HaRisposto) { ' (il POS e acceso e in rete)' } else { '' }) + '. O il cliente stava ancora pagando, o il POS si e fermato.' }
             'SQL' {
                 $r.Perche = $prog + ' ha chiesto qualcosa al ' + $a.Nome + ' alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.'
-                $bl = @($b.Sql | Where-Object { $_ -match 'aspetta|ferma' }) | Select-Object -First 1
+                $bl = SqlDiQui $b
                 if ($bl) { $r.Perche += ' ' + $bl } elseif (-not $sqlQui) { $r.Perche += ' Guarda se nello stesso momento un altra cassa era bloccata, e i problemi del PC principale (4 > 5).' }
             }
-            default { $r.Perche = $prog + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' }
+            default { $r.Perche = $prog + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' + $(if ($a.Tipo -eq 'RETE') { ' E il POS? Mettilo in elenco: opzione 3, poi 2.' } else { '' }) }
         }
         $r.Perche += $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
         return $r
@@ -4688,21 +4690,30 @@ function Verdetto($s, $b) {
         }
         if ($b.Esito -eq 'ripartito' -and $dopo -le 6) {
             $r.Colpa = $(if ($a.Tipo -eq 'SQL') { 'DATABASE' } else { [string]$a.Tipo }); $r.Perche = $prog + ' ha aspettato ' + $att + ' secondi la risposta di "' + $a.Nome + '", poi e ripartito.'
-            $bl = @($b.Sql | Where-Object { $_ -match 'aspetta|ferma' }) | Select-Object -First 1; if ($bl) { $r.Perche += ' ' + $bl }
+            $bl = SqlDiQui $b; if ($bl) { $r.Perche += ' ' + $bl }
             return $r
         }
         $r.Perche = '"' + $a.Nome + '" ha risposto alle ' + (H $a.Risposta) + ' (' + $a.Byte + ' byte), ma ' + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
         if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (H $st.Da) + '.' } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
         return $r
     }
-    $bl = @($b.Sql | Where-Object { $_ -match 'aspetta|ferma' }) | Select-Object -First 1
-    if ($bl) { $r.Colpa = 'DATABASE'; $r.Perche = $bl + $conPos; return $r }
+    $bl = SqlDiQui $b
+    if ($bl) { $r.Colpa = 'DATABASE'; $r.Perche = $prog + ' aspettava il database: ' + $bl + $conPos; return $r }
     if ($b.Modale -and $b.Tipo -ne 'nr') { $r.Colpa = 'MESSAGGIO APERTO'; $r.Perche = $prog + ' non e bloccato: ha aperto una finestra e aspetta che la tocchino: ' + $b.Modale + $conPos; return $r }
+    # la finestra rispondeva: segnalato con il "!" o chiuso da Task Manager. Conta cosa e successo dopo il POS
+    if ($b.Tipo -ne 'nr' -and $b.Tipo -ne 'ferma') {
+        $come = $(if ($b.Tipo -eq 'segnalato') { 'segnalato da chi era alla cassa, ma ' } else { 'chiuso da chi era alla cassa, ma per Windows ' }) + $prog + ' non era bloccato.'
+        if ($pos -and -not $st -and $conPos -match 'NIENTE') { $r.Perche = $come + $conPos; return $r }
+        if ($pos -and $st) { $r.Colpa = 'STAMPANTE'; $r.Perche = $come + $conPos + ' Se lo scontrino non e uscito guarda la stampante: carta, coperchio, errore sul display.'; return $r }
+        if ($b.Tipo -eq 'segnalato') { $r.Colpa = 'DA VEDERE'; $r.Perche = $come + ' Guarda la foto e la cronologia qui sotto.' + $conPos; return $r }
+        $r.Perche = $come + ' Non aspettava POS, stampante, Paypod ne database.' + $conPos; return $r
+    }
     $pc = $b.PcLento
     if ($pc -and $b.Cpu -lt 50) { $r.Colpa = 'PC LENTO'; $r.Perche = $pc + $conPos; return $r }
     if ($b.Cpu -ge 60) { $r.Perche = $prog + ' stava lavorando da solo (usava il ' + $b.Cpu + '% di un processore), senza aspettare nessuno: calcolo troppo lungo o ciclo infinito.' + $conPos; return $r }
     if ($b.Cpu -ge 0) { $r.Perche = $prog + ' era fermo da solo: non aspettava POS, stampante, Paypod ne database (CPU ' + $b.Cpu + '%). Il blocco e dentro il programma.' + $conPos }
     else { $r.Perche = $prog + ' non aspettava nessuno in rete.' + $conPos }
+    if (@($b.Sql | Where-Object { $_ -match ('^' + [regex]::Escape($env:COMPUTERNAME) + ' .*transazione lasciata aperta') }).Count) { $r.Perche += ' Intanto tiene aperta una operazione nel database: puo fermare anche le altre casse.' }
     if (-not [RegNet]::Nomi.Count) { $r.Perche += ' (Su questo PC non sono impostati POS, stampante e Paypod: con l opzione 3 > 2 il verdetto e piu sicuro.)' }
     $r
 }
@@ -4934,8 +4945,15 @@ function Pulisci {
 
 # email con il rapporto (max 10 al giorno), se l email del negozio e impostata
 function MandaRapporto($cart, $oggetto) {
+    if ($env:REG_TEST -eq '1') { return }
+    Set-Content -LiteralPath (Join-Path $cart 'email.txt') -Value $oggetto -Encoding UTF8
+    # in un altro processo: se Internet non va, il registratore non deve fermarsi ad aspettare
+    Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'email', ('"' + $cart + '"')) -WindowStyle Hidden
+}
+function EmailRapporto($cart) {
+    $fo = Join-Path $cart 'email.txt'; $oggetto = [string](Get-Content -LiteralPath $fo -TotalCount 1 -Encoding UTF8); Remove-Item -LiteralPath $fo -Force
     $cfg = LeggiEmail
-    if (-not $cfg -or -not $cfg.Avvisi -or $env:REG_TEST) { return }
+    if (-not $cfg -or -not $cfg.Avvisi -or -not $oggetto) { return }
     $fc = Join-Path $dir 'email_oggi.txt'
     $oggi = (Get-Date).ToString('yyyy-MM-dd'); $n = 0
     $c = @(Get-Content -LiteralPath $fc)
@@ -5190,6 +5208,7 @@ switch ($modo) {
     'nota' { Nota $false }
     'notasola' { Nota $true }
     'assistenza' { PerAssistenza }
+    'email' { EmailRapporto ([string]$args[1]) }
     default { Guarda }
 }
 #FINE_REGISTRATORE
