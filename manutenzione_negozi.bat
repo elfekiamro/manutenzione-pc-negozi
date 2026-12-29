@@ -3868,9 +3868,9 @@ public static class RegW {
     hm = SetWindowsHookEx(14, mp, mod, 0);
     hk = SetWindowsHookEx(13, kp, mod, 0);
   }
-  // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano
+  // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano, 5 = segnalazione, 6 = tocco sullo schermo
   static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
-    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); Coda.Enqueue(new long[] { DateTime.Now.Ticks, k == 0x201 ? 1 : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); Coda.Enqueue(new long[] { DateTime.Now.Ticks, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
     return CallNextHookEx(hm, n, w, l);
   }
   static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
@@ -3951,11 +3951,11 @@ public class PulsanteBlocco : System.Windows.Forms.Form {
                     $normale = ($k -ge 48 -and $k -le 57) -or ($k -ge 65 -and $k -le 90) -or ($k -ge 96 -and $k -le 105) -or $k -eq 110 -or $k -eq 188 -or $k -eq 190
                     if ($normale) { if ($script:car -eq 0) { $script:carInizio = $quando }; $script:car++; $script:carUltimo = $quando; continue }
                     if ($nomi.ContainsKey($k)) { Caratteri $quando ($k -eq 13); $null = Metti $quando ('tasto ' + $nomi[$k]) }
-                } elseif ($tipo -le 2) {
+                } elseif ($tipo -le 2 -or $tipo -eq 6) {
                     Caratteri $quando $false
                     $pt = New-Object RegW+PT; $pt.X = [int]$x[2]; $pt.Y = [int]$x[3]
                     $w = [RegW]::GetAncestor([RegW]::WindowFromPoint($pt), 2)
-                    $e = Metti $quando ('clic ' + $(if ($tipo -eq 1) { 'sinistro' } else { 'destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
+                    $e = Metti $quando ($(if ($tipo -eq 6) { 'tocco sullo schermo' } elseif ($tipo -eq 1) { 'clic sinistro' } else { 'clic destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
                     # nome del pulsante: lo chiedo a Windows in un altro thread (se il programma e bloccato non deve fermare questo)
                     if ($uia) {
                         $ps = [powershell]::Create().AddScript({ param($e, $x, $y) try { $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($x, $y))); $n = $el.Current.Name; $ty = $el.Current.LocalizedControlType; if ($n -or $ty) { $e.Elem = ($ty + ' "' + $n + '"').Trim() } } catch { } }).AddArgument($e).AddArgument($pt.X).AddArgument($pt.Y)
