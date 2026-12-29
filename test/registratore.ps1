@@ -11,7 +11,7 @@ Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object System.Windows.Forms.Form; $f.Text = 'Cassa finta - prova blocco'; $f.Width = 600; $f.Height = 400; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
 $t = New-Object System.Windows.Forms.TextBox; $t.Left = 20; $t.Top = 20; $t.Width = 300; $f.Controls.Add($t)
 $b = New-Object System.Windows.Forms.Button; $b.Text = 'Paga con bancomat'; $b.Left = 20; $b.Top = 80; $b.Width = 300; $b.Height = 120
-$b.Add_Click({ $f.Text = 'Cassa finta - attesa POS'; Start-Sleep -Seconds ([int]$env:BLOCCO_SEC) })
+$b.Add_Click({ $f.Text = 'Cassa finta - attesa POS'; [System.Threading.Thread]::Sleep([int]$env:BLOCCO_SEC * 1000) })
 $f.Controls.Add($b)
 $f.Add_Shown({ $t.Focus() })
 [void]$f.ShowDialog()
