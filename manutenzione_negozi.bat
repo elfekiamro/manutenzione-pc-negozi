@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=29/12/2026-1"
+set "VERSIONE=29/12/2026-2"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -121,7 +121,7 @@ echo.
 echo    1 - FAI TUTTO  (installa o aggiorna tutto, 20-60 minuti)
 echo    2 - VERIFICA e stato del PC  (non cambia niente)
 echo    3 - Impostazioni del negozio: email, dispositivi in rete, Google, IP fisso
-echo    4 - Diagnosi rallentamenti  (avvia / risultati)
+echo    4 - Diagnosi rallentamenti e blocchi della cassa
 echo    5 - Ripara i file di Windows  (DISM + SFC, 15-40 minuti)
 echo    6 - SQL Server: impostazioni, nuova versione, aggiornamenti
 echo    7 - Programmi che partono con Windows: scegli tu
@@ -164,12 +164,16 @@ if "%SCELTA%"=="4" goto op_ipfisso
 goto menu
 
 :menu_diagnosi
-call :titolo_sottomenu "DIAGNOSI RALLENTAMENTI"
+call :titolo_sottomenu "DIAGNOSI RALLENTAMENTI E BLOCCHI"
 echo    1 - AVVIA  (registra fino alle 22, il risultato arriva per email)
 echo    2 - RISULTATI
+echo    3 - Cassa bloccata ADESSO: fotografa e scrivi cosa e successo  (alla cassa: Ctrl+Alt+B)
+echo    4 - Blocchi della cassa: file per l assistenza  (zip sul desktop)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_diagavvia
 if "%SCELTA%"=="2" goto op_diagrisultati
+if "%SCELTA%"=="3" goto op_regnota
+if "%SCELTA%"=="4" goto op_regassistenza
 goto menu
 
 :menu_sql
@@ -243,6 +247,10 @@ exit /b
 if "%SCELTA%"=="24" goto op_nuovopc
 if "%SCELTA%"=="25" goto op_profilosql
 if "%SCELTA%"=="26" goto op_ipfisso
+if "%SCELTA%"=="27" goto op_reginstalla
+if "%SCELTA%"=="28" goto op_regnota
+if "%SCELTA%"=="29" goto op_regassistenza
+if "%SCELTA%"=="30" goto op_regtogli
 if "%SCELTA%"=="1" goto op_pulizia
 if "%SCELTA%"=="2" goto op_sqlupdate
 if "%SCELTA%"=="3" goto op_spegnimento
@@ -427,6 +435,7 @@ echo.
 echo --- Contatori delle prestazioni di Windows (servono alla diagnosi) ---
 call :esegui_ps CONTATORI
 call :esegui_ps DIAGPRIMA
+call :registratore
 echo.
 echo --- Verifica finale: tutto al suo posto? ---
 call :esegui_ps VERIFICA
@@ -467,6 +476,33 @@ goto fine_op
 :op_ipfisso
 call :esegui_ps IPFISSO
 goto fine_op
+
+:op_reginstalla
+call :registratore
+goto fine_op
+
+:op_regnota
+if not exist "%LOGDIR%\registratore.ps1" call :registratore
+echo.
+echo    Fotografo la cassa adesso. Poi si apre una finestra: scrivi cosa e successo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%LOGDIR%\registratore.ps1" nota
+goto fine_op
+
+:op_regassistenza
+if not exist "%LOGDIR%\registratore.ps1" call :registratore
+powershell -NoProfile -ExecutionPolicy Bypass -File "%LOGDIR%\registratore.ps1" assistenza
+goto fine_op
+
+:op_regtogli
+call :esegui_ps REGTOGLI
+goto fine_op
+
+:registratore
+echo.
+echo --- Registratore blocchi della cassa (salva cosa succede quando TS Retail si blocca) ---
+call :scrivi_script REGISTRATORE "%LOGDIR%\registratore_nuovo.ps1"
+call :esegui_ps REGINSTALLA
+exit /b
 
 :op_nuovopc
 call :scrivi_script AVVIOJOB "%LOGDIR%\avvio.ps1"
@@ -738,6 +774,7 @@ if defined RIPR_SQL (
     if exist "%LOGDIR%\ripristino_sql_esito.txt" type "%LOGDIR%\ripristino_sql_esito.txt"
 )
 echo.
+call :esegui_ps REGTOGLI
 call :esegui_ps RIPRISTINO
 >>"%LOG%" echo [%date% %time%] RIPRISTINO TUTTO COME PRIMA eseguito
 call :chiedi_riavvio
@@ -2162,6 +2199,15 @@ function Verifica {
     $mal = @(Get-PhysicalDisk | Where-Object { [string]$_.HealthStatus -ne 'Healthy' })
     if ($mal.Count -gt 0) { V 'NO' 'Salute dischi' ((@($mal | ForEach-Object { [string]$_.FriendlyName + ' ' + [string]$_.HealthStatus })) -join ', ') } else { V 'OK' 'Salute dischi' 'tutti sani' }
     if (ContatoriOk) { V 'OK' 'Contatori prestazioni' 'funzionano (servono alla diagnosi)' } else { V 'NO' 'Contatori prestazioni' 'non funzionano: il controllo notturno prova a ripararli (o FAI TUTTO)' }
+    $tr = Get-ScheduledTask -TaskName 'Registratore blocchi cassa'
+    if (-not $tr) { V '--' 'Registratore blocchi cassa' 'non ancora installato (FAI TUTTO)' }
+    else {
+        $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' }).Count -gt 0
+        $qualcuno = [bool](Get-CimInstance Win32_ComputerSystem).UserName
+        if ($gira) { V 'OK' 'Registratore blocchi cassa' 'acceso (salva solo quando la cassa si blocca)' }
+        elseif ($qualcuno) { V 'NO' 'Registratore blocchi cassa' 'installato ma spento: riavvia il PC o FAI TUTTO' }
+        else { V '--' 'Registratore blocchi cassa' 'parte quando qualcuno accede a Windows' }
+    }
     $rw = UltimaRiparazione
     if (-not $rw) { V '--' 'File di Windows' 'non ancora controllati (lo fa da sola il martedi notte, o opzione 5)' }
     elseif (-not $rw.Ok) { V 'NO' 'File di Windows' ($rw.Data + ': ' + $rw.Testo) }
@@ -3586,6 +3632,606 @@ if (LeggiGoogle) {
 } else { Write-Host ('   Google non e collegato. Il modello e salvato in ' + (Join-Path $env:LOGDIR 'profilo_sql.txt') + ': copialo sul PC nuovo accanto a questo file.') }
 Log ('Modello SQL salvato: ' + $j)
 #FINE_PROFILOSQL
+
+#INIZIO_REGISTRATORE
+# Registratore blocchi cassa (attivita "Registratore blocchi cassa", parte all accesso di chi usa la cassa).
+# Salva SOLO quando un programma si blocca o viene chiuso a forza: clic e tasti di prima, collegamenti (POS, SQL),
+# firewall, foto dello schermo, dump. Non chiude e non cambia niente.
+$modo = [string]$args[0]
+$dir = Join-Path (CartellaManutenzione) 'blocchi'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$log = Join-Path $dir ('registro_' + $env:COMPUTERNAME + '.txt')
+# programma di cassa: TS Retail (cartella TeamSystem). Per i test si puo cambiare
+$cassaRx = 'TeamSystem|TSRetail|TS Retail|TS_Retail|Gamma'
+if ($env:REG_CASSA) { $cassaRx = $env:REG_CASSA }
+$sogliaSec = 5
+if ($env:REG_SOGLIA) { $sogliaSec = [int]$env:REG_SOGLIA }
+$flagSegnala = Join-Path $dir 'segnala.txt'
+if (-not $env:LOG) { $env:LOG = Join-Path (CartellaManutenzione) ('log_' + $env:COMPUTERNAME + '.txt') }
+function Ora { Get-Date -Format 'dd/MM/yyyy HH:mm:ss' }
+function RegScrivi($t) { Add-Content -LiteralPath $log -Value ('[' + (Ora) + '] ' + $t) }
+
+function Nota($soloNota) {
+    # dall icona: prima faccio fotografare la cassa adesso (anche se non e "Non risponde"), poi chiedo la nota
+    if (-not $soloNota) { Set-Content -LiteralPath $flagSegnala -Value (Ora) -Encoding ASCII }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $t = [Microsoft.VisualBasic.Interaction]::InputBox("Cosa e successo e cosa hai fatto?`r`n(es. pagamento con bancomat, POS ok, scontrino non stampato, chiuso da Task Manager)", 'Cassa bloccata: nota per l assistenza', '')
+    if (-not $t) { return }
+    RegScrivi ('NOTA di chi era alla cassa: ' + $t)
+    # la nota va anche nell ultimo blocco (se e di oggi)
+    Start-Sleep -Seconds 2
+    $u = Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object Name | Select-Object -Last 1
+    if ($u -and ((Get-Date) - $u.CreationTime).TotalHours -lt 12) { Add-Content -LiteralPath (Join-Path $u.FullName 'RAPPORTO.txt') -Value @('', ('NOTA di chi era alla cassa (' + (Ora) + '): ' + $t)) }
+}
+
+function PerAssistenza {
+    $blocchi = @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object Name)
+    if ($blocchi.Count -eq 0) { Write-Host '   Nessun blocco registrato finora.'; if (-not $env:REG_TEST) { Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Nessun blocco registrato finora.', 'Blocchi cassa') }; return }
+    $desk = [Environment]::GetFolderPath('Desktop')
+    Get-ChildItem -LiteralPath $desk -Filter 'Blocchi_cassa_*.zip' | Remove-Item -Force
+    $z = Join-Path $desk ('Blocchi_cassa_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.zip')
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $tmp = Join-Path $env:TEMP ('blocchi_' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    foreach ($b in $blocchi) { Copy-Item -LiteralPath $b.FullName -Destination $tmp -Recurse -Force }
+    Copy-Item -LiteralPath $log -Destination $tmp -Force
+    [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
+    Remove-Item -LiteralPath $tmp -Recurse -Force
+    RegScrivi ('Preparato il file per l assistenza: ' + $z + ' (' + $blocchi.Count + ' blocchi)')
+    if (-not $env:REG_TEST) { & explorer.exe ('/select,"' + $z + '"') }
+    Write-Host ('   File per l assistenza sul desktop: ' + (Split-Path $z -Leaf))
+}
+
+function ProcDump {
+    $p = Join-Path $dir 'procdump64.exe'
+    if (Test-Path -LiteralPath $p) { return $p }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $zf = Join-Path $dir 'Procdump.zip'
+        Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/Procdump.zip' -OutFile $zf -UseBasicParsing -ErrorAction Stop
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $za = [IO.Compression.ZipFile]::OpenRead($zf)
+        $e = $za.Entries | Where-Object { $_.Name -eq 'procdump64.exe' } | Select-Object -First 1
+        if ($e) { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $p, $true) }
+        $za.Dispose(); Remove-Item -LiteralPath $zf -Force
+        $s = Get-AuthenticodeSignature -FilePath $p
+        if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Microsoft') { Remove-Item -LiteralPath $p -Force; RegScrivi 'ProcDump scaricato ma non firmato da Microsoft: eliminato'; return $null }
+        return $p
+    } catch { RegScrivi ('ProcDump non scaricato (Internet?): ' + $_.Exception.Message); return $null }
+}
+
+
+# registro del firewall: pacchetti in entrata bloccati (lo accende il registratore, lo spegne "Togli")
+function FileFirewall {
+    if ($env:REG_FWLOG) { return $env:REG_FWLOG }
+    $f = [string](Get-NetFirewallProfile -Name Private).LogFileName
+    if (-not $f) { $f = '%systemroot%\system32\LogFiles\Firewall\pfirewall.log' }
+    [Environment]::ExpandEnvironmentVariables($f)
+}
+function Bloccati($fl, $da, $a) {
+    $conta = @{}
+    # il file e in uso dal firewall: lo leggo condiviso, solo la fine
+    try {
+        $fs = New-Object IO.FileStream($fl, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        if ($fs.Length -gt 2MB) { [void]$fs.Seek(-2MB, [IO.SeekOrigin]::End) }
+        $sr = New-Object IO.StreamReader($fs)
+        while (($riga = $sr.ReadLine()) -ne $null) {
+            # date time action protocol src-ip dst-ip src-port dst-port size ... path
+            $c = $riga -split ' '
+            if ($c.Count -lt 8 -or $c[2] -ne 'DROP' -or ($c.Count -ge 17 -and $c[16] -ne 'RECEIVE')) { continue }
+            $t = [datetime]::MinValue
+            if (-not [datetime]::TryParse($c[0] + ' ' + $c[1], [ref]$t)) { continue }
+            if ($t -lt $da -or $t -gt $a.AddSeconds(5)) { continue }
+            if ($c[4] -like '127.*' -or $c[4] -like 'fe80*' -or $c[4] -eq '::1') { continue }
+            $k = $c[4] + ' -> porta ' + $c[7] + ' (' + $c[3] + ')'
+            $conta[$k] = 1 + [int]$conta[$k]
+        }
+        $sr.Close(); $fs.Close()
+    } catch { return @('registro non leggibile: ' + $_.Exception.Message) }
+    foreach ($k in $conta.Keys) { $k + '  x' + $conta[$k] }
+}
+
+function Risponde($ip, $porta) {
+    if ($porta) {
+        $c = New-Object System.Net.Sockets.TcpClient; $ok = $false
+        try { $a = $c.BeginConnect($ip, [int]$porta, $null, $null); if ($a.AsyncWaitHandle.WaitOne(1500)) { $ok = $c.Connected } } catch { }
+        $c.Close(); if ($ok) { return $true }
+    }
+    try { return ((New-Object System.Net.NetworkInformation.Ping).Send($ip, 1000).Status -eq 'Success') } catch { return $false }
+}
+
+function Schermo($file) {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $r = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+        $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g.Dispose(); $bmp.Dispose(); return $true
+    } catch { return $false }
+}
+
+
+# --- cosa fa chi e alla cassa: clic (con il nome del pulsante), tasti speciali, finestre che si aprono ---
+# I tasti normali NON vengono registrati uno per uno: solo quanti caratteri (niente testi o codici scritti)
+$attivita = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+function AvviaOcchio {
+    # clic e tasti presi da Windows prima che arrivino al programma: funziona anche quando il programma e bloccato
+    Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Threading; using System.Collections.Concurrent; using System.Runtime.InteropServices;
+public static class RegW {
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct MSLL { public PT pt; public uint data; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct KBLL { public uint vk; public uint scan; public uint flags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr h; public uint m; public IntPtr w; public IntPtr l; public uint t; public PT p; }
+  public delegate IntPtr HookProc(int n, IntPtr w, IntPtr l);
+  public delegate void WinEvProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
+  [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int n, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr mod, WinEvProc p, uint pid, uint tid, uint f);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+  [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr h, UIntPtr id, uint ms, IntPtr f);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(PT p);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  public static string Titolo(IntPtr h) { var b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
+  public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  public static ConcurrentQueue<long[]> Coda = new ConcurrentQueue<long[]>();
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  // Ctrl+Alt+B alla cassa = "segnala adesso"
+  public static volatile bool Segnala = false;
+  // ultimi clic/tasti con il programma che era in primo piano
+  static long[] inT = new long[128]; static uint[] inP = new uint[128]; static int inN = 0;
+  static void Ingresso() { uint p = Pid(GetForegroundWindow()); lock (inT) { inT[inN % 128] = DateTime.Now.Ticks; inP[inN % 128] = p; inN++; } }
+  public static int Ingressi(uint pid, long daTicks) { int c = 0; lock (inT) { for (int i = 0; i < 128; i++) if (inP[i] == pid && inT[i] >= daTicks) c++; } return c; }
+  // immagine piccola della finestra (senza bordi e barra in basso), per vedere se cambia
+  public static int[] Impronta(IntPtr h) {
+    try {
+      RECT r; if (h == IntPtr.Zero || IsIconic(h) || !GetWindowRect(h, out r)) return null;
+      int w = r.R - r.L, ht = r.B - r.T; if (w < 100 || ht < 100) return null;
+      int y0 = r.T + ht / 10, hh = ht * 75 / 100;
+      using (var big = new System.Drawing.Bitmap(w, hh)) {
+        using (var g = System.Drawing.Graphics.FromImage(big)) g.CopyFromScreen(r.L, y0, 0, 0, big.Size);
+        using (var sm = new System.Drawing.Bitmap(big, 80, 60)) {
+          var a = new int[4800];
+          for (int y = 0; y < 60; y++) for (int x = 0; x < 80; x++) a[y * 80 + x] = sm.GetPixel(x, y).ToArgb();
+          return a;
+        }
+      }
+    } catch { return null; }
+  }
+  public static int Diverse(int[] a, int[] b) {
+    if (a == null || b == null || a.Length != b.Length) return 9999;
+    int c = 0;
+    for (int i = 0; i < a.Length; i++) { int x = a[i] ^ b[i]; if (((x >> 16) & 255) > 24 || ((x >> 8) & 255) > 24 || (x & 255) > 24) c++; }
+    return c;
+  }
+  public static bool Pronto = false;
+  static HookProc mp, kp; static WinEvProc wp;
+  static IntPtr hm, hk;
+  public static void Avvia() { var t = new Thread(Giro); t.IsBackground = true; t.Start(); }
+  static void Giro() {
+    mp = Mouse; kp = Tasti; wp = Finestra;
+    Aggancia();
+    SetWinEventHook(3, 3, IntPtr.Zero, wp, 0, 0, 0);
+    Pronto = hm != IntPtr.Zero;
+    // Windows toglie un aggancio se una volta risponde tardi: lo rimetto ogni 30 secondi
+    SetTimer(IntPtr.Zero, UIntPtr.Zero, 30000, IntPtr.Zero);
+    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { if (m.m == 0x113 && m.h == IntPtr.Zero) { Aggancia(); continue; } TranslateMessage(ref m); DispatchMessage(ref m); }
+  }
+  static void Aggancia() {
+    if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
+    if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
+    IntPtr mod = GetModuleHandle("user32.dll");
+    hm = SetWindowsHookEx(14, mp, mod, 0);
+    hk = SetWindowsHookEx(13, kp, mod, 0);
+  }
+  // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano
+  static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); Coda.Enqueue(new long[] { DateTime.Now.Ticks, k == 0x201 ? 1 : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
+    return CallNextHookEx(hm, n, w, l);
+  }
+  static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x100 || k == 0x104) { var d = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL));
+      if (d.vk == 0x42 && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) { Segnala = true; Coda.Enqueue(new long[] { DateTime.Now.Ticks, 5, 0, 0 }); }
+      else { Coda.Enqueue(new long[] { DateTime.Now.Ticks, 3, d.vk, 0 }); Ingresso(); } } }
+    return CallNextHookEx(hk, n, w, l);
+  }
+  static void Finestra(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) { Coda.Enqueue(new long[] { DateTime.Now.Ticks, 4, hwnd.ToInt64(), 0 }); }
+}
+"@ -ReferencedAssemblies System.Drawing
+    [void][RegW]::SetProcessDPIAware()
+    [RegW]::Avvia()
+    $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)'; 18 = 'ALT'; 164 = 'ALT'; 165 = 'ALT GR'; 91 = 'WINDOWS' }
+    for ($f = 1; $f -le 12; $f++) { $nomi[111 + $f] = 'F' + $f }
+    $occhio = {
+        param($att, $nomi)
+        function Nome($procId) { try { (Get-Process -Id $procId).ProcessName } catch { '?' } }
+        function Metti($quando, $testo) { $e = [pscustomobject]@{ T = $quando; Testo = $testo; Elem = '' }; [void]$att.Add($e); while ($att.Count -gt 400) { $att.RemoveAt(0) }; $e }
+        $car = 0; $carInizio = $null; $carUltimo = $null; $titolo = ''
+        $uia = $null
+        try { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase; $uia = $true } catch { }
+        function Caratteri($quando, $conInvio) {
+            if ($script:car -le 0) { return }
+            $sec = ($script:carUltimo - $script:carInizio).TotalSeconds
+            $null = Metti $script:carInizio ('scritti ' + $script:car + ' caratteri' + $(if ($conInvio -and $script:car -ge 6 -and $sec -lt 0.6) { ' + INVIO in ' + [math]::Round($sec, 2) + ' s (probabile lettore codice a barre)' } else { '' }))
+            $script:car = 0
+        }
+        while ($true) {
+            $x = $null
+            while ([RegW]::Coda.TryDequeue([ref]$x)) {
+                $quando = New-Object DateTime ([long]$x[0])
+                $tipo = [int]$x[1]
+                if ($tipo -eq 3) {
+                    $k = [int]$x[2]
+                    $normale = ($k -ge 48 -and $k -le 57) -or ($k -ge 65 -and $k -le 90) -or ($k -ge 96 -and $k -le 105) -or $k -eq 110 -or $k -eq 188 -or $k -eq 190
+                    if ($normale) { if ($script:car -eq 0) { $script:carInizio = $quando }; $script:car++; $script:carUltimo = $quando; continue }
+                    if ($nomi.ContainsKey($k)) { Caratteri $quando ($k -eq 13); $null = Metti $quando ('tasto ' + $nomi[$k]) }
+                } elseif ($tipo -le 2) {
+                    Caratteri $quando $false
+                    $pt = New-Object RegW+PT; $pt.X = [int]$x[2]; $pt.Y = [int]$x[3]
+                    $w = [RegW]::GetAncestor([RegW]::WindowFromPoint($pt), 2)
+                    $e = Metti $quando ('clic ' + $(if ($tipo -eq 1) { 'sinistro' } else { 'destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
+                    # nome del pulsante: lo chiedo a Windows in un altro thread (se il programma e bloccato non deve fermare questo)
+                    if ($uia) {
+                        $ps = [powershell]::Create().AddScript({ param($e, $x, $y) try { $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($x, $y))); $n = $el.Current.Name; $ty = $el.Current.LocalizedControlType; if ($n -or $ty) { $e.Elem = ($ty + ' "' + $n + '"').Trim() } } catch { } }).AddArgument($e).AddArgument($pt.X).AddArgument($pt.Y)
+                        [void]$ps.BeginInvoke()
+                    }
+                } elseif ($tipo -eq 5) {
+                    Caratteri $quando $false
+                    $null = Metti $quando 'SEGNALAZIONE: premuto Ctrl+Alt+B (cassa bloccata)'
+                } elseif ($tipo -eq 4) {
+                    $h = [IntPtr][long]$x[2]
+                    $t = [RegW]::Titolo($h)
+                    if ($t -and $t -ne $titolo) { $titolo = $t; $null = Metti $quando ('finestra in primo piano: "' + $t + '" (' + (Nome ([RegW]::Pid($h))) + ')') }
+                }
+            }
+            if ($script:car -gt 0 -and ((Get-Date) - $script:carUltimo).TotalSeconds -gt 2) { Caratteri (Get-Date) $false }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript($occhio).AddArgument($attivita).AddArgument($nomi)
+    [void]$ps.BeginInvoke()
+    Start-Sleep -Seconds 1
+    if (-not [RegW]::Pronto) { RegScrivi 'ATTENZIONE: Windows non permette di registrare clic e tasti (antivirus?): registro solo i blocchi' }
+}
+function Attivita($da, $a) {
+    @($attivita.ToArray() | Where-Object { $_.T -ge $da -and $_.T -le $a } | ForEach-Object { '  ' + $_.T.ToString('HH:mm:ss.f') + '  ' + $_.Testo + $(if ($_.Elem) { '  -> ' + $_.Elem } else { '' }) })
+}
+
+function Fotografa($p, $sec, $motivo, $info) {
+    # $p = il programma (vivo); $info = Nome/Path se e gia chiuso
+    $quando = Get-Date
+    $nome = if ($p) { $p.ProcessName } else { $info.Nome }
+    $cart = Join-Path $dir ('blocco_' + $quando.ToString('yyyy-MM-dd_HH-mm-ss') + '_' + $nome)
+    New-Item -ItemType Directory -Force -Path $cart | Out-Null
+    $r = New-Object System.Collections.Generic.List[string]
+    $r.Add('RAPPORTO BLOCCO PROGRAMMA - per l assistenza')
+    $r.Add('==============================================')
+    $r.Add('Negozio:      ' + (NomeNegozio))
+    $r.Add('PC:           ' + $env:COMPUTERNAME + '   (utente ' + $env:USERNAME + ')')
+    $r.Add('Cosa:         ' + $motivo)
+    $r.Add('Quando:       ' + $quando.AddSeconds(-$sec).ToString('dd/MM/yyyy HH:mm:ss') + $(if ($sec -gt 0) { ' (rilevato alle ' + $quando.ToString('HH:mm:ss') + ')' } else { '' }))
+    if ($p) {
+        $r.Add('Programma:    ' + $p.ProcessName + '  (PID ' + $p.Id + ')  ' + $p.Path)
+        try { $r.Add('Versione:     ' + $p.MainModule.FileVersionInfo.FileVersion) } catch { }
+        $r.Add('Finestra:     ' + $p.MainWindowTitle)
+        try { $r.Add('Avviato alle: ' + $p.StartTime.ToString('dd/MM/yyyy HH:mm:ss')) } catch { }
+    } else { $r.Add('Programma:    ' + $info.Nome + '  ' + $info.Path) }
+    $r.Add('')
+    $r.Add('--- Cosa e successo alla cassa prima (ultimi 3 minuti) ---')
+    $pr = Attivita $quando.AddMinutes(-3) $quando
+    if ($pr.Count) { foreach ($x in $pr) { $r.Add($x) } } else { $r.Add('  (niente registrato)') }
+    if ($p) {
+        # CPU del programma in 2 secondi: alta = lavora (calcolo/ciclo), zero = aspetta qualcosa (rete, POS, database, stampante)
+        $t1 = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep -Seconds 2; $p.Refresh(); $t2 = $p.TotalProcessorTime.TotalMilliseconds
+        $cpuP = [math]::Round(($t2 - $t1) / 20 / [Environment]::ProcessorCount, 1)
+        $r.Add('')
+        $r.Add('--- Stato del programma ---')
+        $r.Add('Windows lo vede: ' + $(if ($p.Responding) { 'risponde (la finestra non e segnata "Non risponde")' } else { '"Non risponde"' }))
+        $r.Add('CPU del programma: ' + $cpuP + ' %   ' + $(if ($cpuP -lt 2) { '(quasi zero: il programma ASPETTA una risposta, vedi collegamenti sotto)' } else { '(il programma sta lavorando: ciclo o calcolo lungo)' }))
+        $r.Add('Memoria: ' + [math]::Round($p.WorkingSet64 / 1MB) + ' MB, thread ' + $p.Threads.Count + ', handle ' + $p.HandleCount)
+    }
+    $r.Add('')
+    $r.Add('--- Collegamenti di rete del programma in quel momento ---')
+    $con = @()
+    if ($p) { $con = @(Get-NetTCPConnection -OwningProcess $p.Id | Where-Object { $_.RemoteAddress -notin @('0.0.0.0', '::') }) }
+    if ($con.Count -eq 0) { $r.Add($(if ($p) { 'Nessun collegamento di rete aperto (se il POS e collegato con cavo USB/seriale non si vede qui)' } else { 'Programma gia chiuso: collegamenti non piu visibili' })) }
+    $visti = @{}
+    foreach ($c in $con) {
+        $k = [string]$c.RemoteAddress + ':' + $c.RemotePort
+        if ($visti[$k]) { continue }; $visti[$k] = 1
+        $chi = ''
+        if ($c.RemotePort -eq 1433 -or $c.RemotePort -gt 40000 -and $c.RemotePort -lt 60000) { $chi = ' (probabile SQL Server)' }
+        $ris = if ($c.RemoteAddress -like '127.*' -or $c.RemoteAddress -eq '::1') { 'questo PC' } elseif (Risponde ([string]$c.RemoteAddress) $c.RemotePort) { 'RISPONDE' } else { 'NON RISPONDE' }
+        $r.Add('  ' + $k.PadRight(24) + ' ' + [string]$c.State + $chi + '  -> adesso ' + $ris)
+    }
+    # dispositivi del negozio (stampante fiscale, POS, Paypod) se impostati nel file di manutenzione
+    $fd = 'C:\Manutenzione\dispositivi.txt'
+    if (Test-Path -LiteralPath $fd) {
+        $r.Add('')
+        $r.Add('--- Dispositivi del negozio (stampante fiscale, POS, Paypod) ---')
+        foreach ($riga in @(Get-Content -LiteralPath $fd)) {
+            $x = @(([string]$riga) -split '\|'); if ($x.Count -lt 2) { continue }
+            $porta = ''; if ($x.Count -ge 3) { $porta = $x[2].Trim() }
+            $r.Add('  ' + $x[0].Trim().PadRight(22) + ' ' + $x[1].Trim().PadRight(16) + ' -> ' + $(if (Risponde $x[1].Trim() $porta) { 'RISPONDE' } else { 'NON RISPONDE' }))
+        }
+    }
+    # pacchetti bloccati dal firewall di Windows (es. il POS che manda il risultato del pagamento)
+    $r.Add('')
+    $r.Add('--- Firewall di Windows: cosa ha bloccato negli ultimi 3 minuti ---')
+    $prof = @(Get-NetFirewallProfile | Where-Object { $_.Enabled -eq 'True' } | ForEach-Object { $_.Name })
+    $r.Add('Firewall acceso per: ' + $(if ($prof.Count) { $prof -join ', ' } else { 'nessun profilo (spento)' }))
+    $fl = FileFirewall
+    if (-not $fl -or -not (Test-Path -LiteralPath $fl)) { $r.Add('Registro del firewall non disponibile') }
+    else {
+        $bl = @(Bloccati $fl $quando.AddMinutes(-3) $quando)
+        if ($bl.Count -eq 0) { $r.Add('Niente bloccato (in entrata)') }
+        else { $r.Add('BLOCCATI in entrata (da chi -> porta di questo PC, quante volte):'); foreach ($x in $bl) { $r.Add('  ' + $x) } }
+    }
+    $r.Add('')
+    $r.Add('--- PC in quel momento ---')
+    $os = Get-CimInstance Win32_OperatingSystem
+    $cpuTot = [math]::Round((Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average)
+    $r.Add('CPU totale: ' + $cpuTot + ' %   RAM libera: ' + [math]::Round($os.FreePhysicalMemory / 1KB) + ' MB su ' + [math]::Round($os.TotalVisibleMemorySize / 1KB) + ' MB   Disco C libero: ' + [math]::Round((Get-PSDrive C).Free / 1GB, 1) + ' GB')
+    try { $dq = (Get-Counter '\PhysicalDisk(_Total)\% Disk Time' -SampleInterval 1 -MaxSamples 1).CounterSamples[0].CookedValue; $r.Add('Disco occupato: ' + [math]::Round([math]::Min($dq, 100)) + ' %') } catch { }
+    $r.Add('Programmi che usano piu CPU adesso:')
+    $a = @{}; foreach ($q in Get-Process) { $a[$q.Id] = $q.TotalProcessorTime.TotalMilliseconds }
+    Start-Sleep -Seconds 1
+    $top = foreach ($q in Get-Process) { if ($a.ContainsKey($q.Id)) { [pscustomobject]@{ N = $q.ProcessName; C = [math]::Round(($q.TotalProcessorTime.TotalMilliseconds - $a[$q.Id]) / 10 / [Environment]::ProcessorCount, 1); M = [math]::Round($q.WorkingSet64 / 1MB) } } }
+    foreach ($t in @($top | Sort-Object C -Descending | Select-Object -First 6)) { $r.Add('  ' + $t.N.PadRight(28) + ' CPU ' + ([string]$t.C).PadLeft(5) + ' %   ' + $t.M + ' MB') }
+    $altri = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and (-not $p -or $_.Id -ne $p.Id) -and -not $_.Responding } | ForEach-Object { $_.ProcessName })
+    if ($altri.Count) { $r.Add('Altri programmi bloccati nello stesso momento: ' + ($altri -join ', ')) }
+    # SQL di questo PC
+    $sq = @(Get-Service | Where-Object { $_.Name -like 'MSSQL*' } | ForEach-Object { $_.Name + '=' + $_.Status })
+    if ($sq.Count) { $r.Add('SQL su questo PC: ' + ($sq -join ', ')) }
+    # errori di Windows degli ultimi 10 minuti
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2; StartTime = $quando.AddMinutes(-10) } -MaxEvents 8)
+    if ($ev.Count) {
+        $r.Add('')
+        $r.Add('--- Errori di Windows negli ultimi 10 minuti ---')
+        foreach ($e in $ev) { $r.Add('  ' + $e.TimeCreated.ToString('HH:mm:ss') + ' ' + $e.ProviderName + ' (' + $e.Id + '): ' + (([string]$e.Message) -replace '\s+', ' ').Substring(0, [math]::Min(220, ([string]$e.Message -replace '\s+', ' ').Length))) }
+    }
+    # schermo e dump
+    $r.Add('')
+    if (Schermo (Join-Path $cart 'schermo.jpg')) { $r.Add('Foto dello schermo: schermo.jpg') }
+    if ($p -and (([string]$p.Path -match $cassaRx) -or ($p.ProcessName -match $cassaRx))) {
+        $oggi = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.dmp' | Where-Object { $_.LastWriteTime -gt (Get-Date).Date }).Count
+        $libero = (Get-PSDrive C).Free / 1GB
+        if ($oggi -ge 3) { $r.Add('Dump non fatto: gia 3 oggi') }
+        elseif ($libero -lt 10) { $r.Add('Dump non fatto: poco spazio su C (' + [math]::Round($libero, 1) + ' GB)') }
+        else {
+            $pd = ProcDump
+            if ($pd) {
+                $df = Join-Path $cart ($p.ProcessName + '_' + $quando.ToString('HHmmss') + '.dmp')
+                $null = & $pd -accepteula -ma $p.Id $df 2>&1
+                if (Test-Path -LiteralPath $df) { $r.Add('Dump completo del programma in quel momento: ' + (Split-Path $df -Leaf) + ' (' + [math]::Round((Get-Item $df).Length / 1MB) + ' MB) - da aprire con WinDbg / Visual Studio') }
+                else { $r.Add('Dump non riuscito') }
+            } else { $r.Add('Dump non fatto: ProcDump non disponibile') }
+        }
+    }
+    $r | Set-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Encoding UTF8
+    RegScrivi ('BLOCCO: ' + $nome + ' - ' + $motivo + '. Rapporto in ' + $cart)
+    Log ('Registratore blocchi: ' + $nome + ' - ' + $motivo)
+    Pulisci
+    return $cart
+}
+
+# solo quello che serve: rapporti degli ultimi 30 giorni (max 30), dump solo degli ultimi 3 blocchi e non piu vecchi di 7 giorni
+function Pulisci {
+    $tutti = @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object Name -Descending)
+    $i = 0
+    foreach ($b in $tutti) {
+        $i++
+        if ($i -gt 30 -or $b.CreationTime -lt (Get-Date).AddDays(-30)) { Remove-Item -LiteralPath $b.FullName -Recurse -Force; continue }
+        if ($i -gt 3 -or $b.CreationTime -lt (Get-Date).AddDays(-7)) { Get-ChildItem -LiteralPath $b.FullName -Filter '*.dmp' | Remove-Item -Force }
+    }
+    if ((Get-Item -LiteralPath $log).Length -gt 200KB) { $u = @(Get-Content -LiteralPath $log | Select-Object -Last 300); $u | Set-Content -LiteralPath $log -Encoding UTF8 }
+    Remove-Item -LiteralPath ($log + '.vecchio') -Force
+}
+
+# email con il rapporto (max 10 al giorno), se l email del negozio e impostata
+function MandaRapporto($cart, $oggetto) {
+    $cfg = LeggiEmail
+    if (-not $cfg -or -not $cfg.Avvisi -or $env:REG_TEST) { return }
+    $fc = Join-Path $dir 'email_oggi.txt'
+    $oggi = (Get-Date).ToString('yyyy-MM-dd'); $n = 0
+    $c = @(Get-Content -LiteralPath $fc)
+    if ($c.Count -eq 2 -and $c[0] -eq $oggi) { $n = [int]$c[1] }
+    if ($n -ge 10) { return }
+    $testo = (Get-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Raw) + "`r`n`r`nCartella sul PC: " + $cart + "`r`nPer l assistenza: Diagnosi (4) > 4 sul PC, oppure l icona 'Blocchi cassa - file per assistenza'."
+    if (InviaEmail $cfg $cfg.Avvisi ('[BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto) $testo (Join-Path $cart 'schermo.jpg') 2) {
+        @($oggi, [string]($n + 1)) | Set-Content -LiteralPath $fc -Encoding ASCII
+    } else { RegScrivi ('Email del blocco non mandata: ' + $script:ErroreEmail) }
+}
+
+function Fine($cart, $testo, $inizio, $oggetto) {
+    if (-not $cart -or -not (Test-Path -LiteralPath $cart)) { return }
+    $righe = @('', '--- Cosa e successo alla cassa dopo (fino alla fine del blocco) ---')
+    $du = Attivita $inizio (Get-Date)
+    if ($du.Count) { $righe += $du } else { $righe += '  (niente registrato)' }
+    $righe += @('', ('FINE: ' + $testo))
+    Add-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Value $righe
+    MandaRapporto $cart $oggetto
+}
+
+function Guarda {
+    $m = New-Object System.Threading.Mutex($false, 'Global\RegistratoreBlocchiCassa')
+    if (-not $m.WaitOne(0)) { return }
+    RegScrivi ('Registratore avviato (soglia ' + $sogliaSec + ' s)')
+    AvviaOcchio
+    $null = ProcDump
+    Pulisci
+    $stato = @{}       # pid -> blocco in corso (Non risponde, finestra ferma, segnalato)
+    $cassa = @{}       # pid -> programma di cassa aperto (per sapere se viene chiuso a forza)
+    $vista = @{}       # pid -> ultima immagine della finestra e quando e cambiata
+    $giro = 0
+    while ($true) {
+        $giro++
+        $finestre = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 })
+        if ($env:REG_DEBUG) { RegScrivi ('debug: ' + (($finestre | ForEach-Object { $_.ProcessName + '/' + $_.Id + '=' + $_.Responding }) -join ' ')) }
+        $ora = Get-Date
+        foreach ($p in $finestre) {
+            $eCassa = ([string]$p.Path -match $cassaRx) -or ($p.ProcessName -match $cassaRx)
+            if ($eCassa -and -not $cassa.ContainsKey($p.Id)) { $null = $p.Handle; $cassa[$p.Id] = @{ P = $p; Nome = $p.ProcessName; Path = [string]$p.Path } }
+            # 1) Windows lo segna "Non risponde" (aspetta fino a 5 secondi la finestra)
+            if (-not $p.Responding) {
+                if (-not $stato.ContainsKey($p.Id)) { $stato[$p.Id] = @{ Inizio = $ora.AddSeconds(-5); Nome = $p.ProcessName; Cart = $null; Tipo = 'nr' } }
+                $s = $stato[$p.Id]
+                $sec = ((Get-Date) - $s.Inizio).TotalSeconds
+                if (-not $s.Cart -and $sec -ge $sogliaSec) { $s.Cart = Fotografa $p ([int]$sec) 'Windows lo segna "Non risponde"' }
+                continue
+            }
+            # 2) cassa che non cambia: si clicca/scrive ma la finestra resta uguale (bloccata senza "Non risponde")
+            if ($eCassa -and ([RegW]::Pid([RegW]::GetForegroundWindow()) -eq $p.Id)) {
+                $img = [RegW]::Impronta($p.MainWindowHandle)
+                if (-not $vista.ContainsKey($p.Id)) { $vista[$p.Id] = @{ Img = $img; Dal = $ora } }
+                $v = $vista[$p.Id]
+                if ($img -and [RegW]::Diverse($img, $v.Img) -gt 40) { $v.Img = $img; $v.Dal = $ora }
+                $ferma = ($ora - $v.Dal).TotalSeconds
+                $tocchi = [RegW]::Ingressi([uint32]$p.Id, $v.Dal.AddSeconds(1).Ticks)
+                if ($ferma -ge 15 -and $tocchi -ge 4 -and -not $stato.ContainsKey($p.Id)) {
+                    $stato[$p.Id] = @{ Inizio = $v.Dal; Nome = $p.ProcessName; Tipo = 'ferma'; Cart = $null }
+                    $stato[$p.Id].Cart = Fotografa $p ([int]$ferma) ('la finestra della cassa non cambia da ' + [int]$ferma + ' secondi anche se alla cassa hanno premuto ' + $tocchi + ' volte (bloccata, ma Windows non la segna "Non risponde")')
+                } elseif ($stato.ContainsKey($p.Id) -and $stato[$p.Id].Tipo -eq 'ferma' -and $ferma -lt 3) {
+                    $s = $stato[$p.Id]; $d = [int]($ora - $s.Inizio).TotalSeconds
+                    RegScrivi ('RIPARTITO: ' + $s.Nome + ' la finestra cambia di nuovo dopo circa ' + $d + ' secondi')
+                    Fine $s.Cart ('la finestra ha ripreso a cambiare dopo circa ' + $d + ' secondi (' + (Ora) + ')') $s.Inizio ($s.Nome + ' fermo ' + $d + ' s, poi ripartito')
+                    $stato.Remove($p.Id)
+                }
+            } elseif ($vista.ContainsKey($p.Id)) { $vista.Remove($p.Id) }
+            if ($stato.ContainsKey($p.Id) -and $stato[$p.Id].Tipo -eq 'nr') {
+                $s = $stato[$p.Id]
+                $d = [int]((Get-Date) - $s.Inizio).TotalSeconds
+                if ($s.Cart) { RegScrivi ('RIPARTITO: ' + $s.Nome + ' risponde di nuovo dopo circa ' + $d + ' secondi'); Fine $s.Cart ('il programma e ripartito da solo dopo circa ' + $d + ' secondi (' + (Ora) + ')') $s.Inizio ($s.Nome + ' bloccato ' + $d + ' s, poi ripartito') }
+                $stato.Remove($p.Id)
+            }
+        }
+        # 3) segnalato alla cassa: Ctrl+Alt+B o icona "Cassa bloccata"
+        $daIcona = Test-Path -LiteralPath $flagSegnala
+        if ([RegW]::Segnala -or $daIcona) {
+            [RegW]::Segnala = $false
+            Remove-Item -LiteralPath $flagSegnala -Force
+            $p = @($finestre | Where-Object { $cassa.ContainsKey($_.Id) }) | Select-Object -First 1
+            if (-not $p) { $p = Get-Process -Id ([RegW]::Pid([RegW]::GetForegroundWindow())) }
+            if ($p) {
+                $c = Fotografa $p 0 ('segnalato da chi era alla cassa (' + $(if ($daIcona) { 'icona "Cassa bloccata"' } else { 'Ctrl+Alt+B' }) + ')')
+                if (-not $stato.ContainsKey($p.Id)) { $stato[$p.Id] = @{ Inizio = Get-Date; Nome = $p.ProcessName; Tipo = 'segnalato'; Cart = $c } }
+                MandaRapporto $c ('segnalato alla cassa')
+            }
+            if (-not $daIcona -and $PSCommandPath) { Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'notasola') -WindowStyle Hidden }
+        }
+        # segnalato: dopo 5 minuti senza chiusura la segnalazione finisce
+        foreach ($id in @($stato.Keys)) { $s = $stato[$id]; if ($s.Tipo -eq 'segnalato' -and ((Get-Date) - $s.Inizio).TotalMinutes -ge 5) { Add-Content -LiteralPath (Join-Path $s.Cart 'RAPPORTO.txt') -Value @('', '--- Dopo la segnalazione (5 minuti) ---') + @(Attivita $s.Inizio (Get-Date)); $stato.Remove($id) } }
+        # 4) programmi chiusi: durante un blocco, o la cassa chiusa a forza (Task Manager / crash)
+        foreach ($id in @($stato.Keys)) {
+            if (-not (Get-Process -Id $id)) {
+                $s = $stato[$id]
+                $d = [int]((Get-Date) - $s.Inizio).TotalSeconds
+                if ($s.Cart) {
+                    RegScrivi ('CHIUSO: ' + $s.Nome + ' chiuso mentre era bloccato, dopo circa ' + $d + ' secondi (Task Manager o crash)')
+                    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002, 1026; StartTime = $s.Inizio } -MaxEvents 3 | ForEach-Object { ($_.Message -replace '\s+', ' ').Substring(0, [math]::Min(300, ($_.Message -replace '\s+', ' ').Length)) })
+                    $codice = ''; if ($cassa.ContainsKey($id)) { try { $codice = ' Codice di uscita ' + $cassa[$id].P.ExitCode + '.' } catch { } }
+                    Fine $s.Cart ('il programma e stato CHIUSO mentre era bloccato, dopo circa ' + $d + ' secondi (' + (Ora) + ').' + $codice + ' ' + ($ev -join ' | ')) $s.Inizio ($s.Nome + ' bloccato e chiuso dopo ' + $d + ' s')
+                }
+                $stato.Remove($id)
+                $cassa.Remove($id)
+            }
+        }
+        foreach ($id in @($cassa.Keys)) {
+            $c = $cassa[$id]
+            if (-not $c.P.HasExited) { continue }
+            $cassa.Remove($id); $vista.Remove($id)
+            $codice = $null; try { $codice = $c.P.ExitCode } catch { }
+            # chiusura normale (codice 0): non salvo niente
+            if ($null -eq $codice -or $codice -eq 0) { continue }
+            $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002, 1026; StartTime = (Get-Date).AddMinutes(-2) } -MaxEvents 3 | ForEach-Object { ($_.Message -replace '\s+', ' ').Substring(0, [math]::Min(300, ($_.Message -replace '\s+', ' ').Length)) })
+            $cart = Fotografa $null 0 ('programma di cassa CHIUSO A FORZA (Task Manager o crash), codice di uscita ' + $codice) @{ Nome = $c.Nome; Path = $c.Path }
+            if ($ev.Count) { Add-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Value @('', 'Eventi di Windows sulla chiusura:') + @($ev | ForEach-Object { '  ' + $_ }) }
+            MandaRapporto $cart ($c.Nome + ' chiuso a forza')
+        }
+        Start-Sleep -Seconds 2
+    }
+}
+
+switch ($modo) {
+    'nota' { Nota $false }
+    'notasola' { Nota $true }
+    'assistenza' { PerAssistenza }
+    default { Guarda }
+}
+#FINE_REGISTRATORE
+
+#INIZIO_REGINSTALLA
+# Installa il registratore blocchi cassa: parte all accesso di chiunque usi il PC (anche dopo l aggiornamento notturno)
+$dirB = Join-Path $env:LOGDIR 'blocchi'
+New-Item -ItemType Directory -Force -Path $dirB | Out-Null
+& icacls.exe $dirB /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+$nuovo = Join-Path $env:LOGDIR 'registratore_nuovo.ps1'
+$ps = Join-Path $env:LOGDIR 'registratore.ps1'
+$cambiato = (-not (Test-Path -LiteralPath $ps)) -or ((Get-FileHash -LiteralPath $nuovo).Hash -ne (Get-FileHash -LiteralPath $ps).Hash)
+if ($cambiato) { Move-Item -LiteralPath $nuovo -Destination $ps -Force } else { Remove-Item -LiteralPath $nuovo -Force }
+# versione a parte (registratore_blocchi.bat) usata prima: tolgo il suo script e le sue icone
+$vecchio = Join-Path $dirB 'registratore.ps1'
+if (Test-Path -LiteralPath $vecchio) { Remove-Item -LiteralPath $vecchio -Force; $cambiato = $true; Log 'Registratore blocchi: tolta la versione a parte, ora e dentro questo file' }
+Get-ChildItem -Path 'C:\Users\*\Desktop\*.lnk' | Where-Object { @('Cassa bloccata - scrivi cosa e successo.lnk', 'Blocchi cassa - file per assistenza.lnk') -contains $_.Name } | Remove-Item -Force
+$ok = $true
+try {
+    $gruppo = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')).Translate([System.Security.Principal.NTAccount]).Value
+    $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps + '"')
+    $t = New-ScheduledTaskTrigger -AtLogOn
+    $pr = New-ScheduledTaskPrincipal -GroupId $gruppo -RunLevel Highest
+    $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
+    Register-ScheduledTask -TaskName 'Registratore blocchi cassa' -Action $a -Trigger $t -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
+} catch { $ok = $false; Write-Host ('       ERRORE - attivita non creata: ' + $_.Exception.Message); Log ('Registratore blocchi: attivita non creata - ' + $_.Exception.Message) }
+# registro del firewall: solo i pacchetti bloccati (per vedere se blocca il POS)
+if (@(Get-NetFirewallProfile | Where-Object { $_.LogBlocked -ne 'True' }).Count) { Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 8192 }
+# icone sul desktop di tutti
+$w = New-Object -ComObject WScript.Shell
+$d = [Environment]::GetFolderPath('CommonDesktopDirectory')
+foreach ($x in @(@('Cassa bloccata - segnala (o Ctrl+Alt+B)', 'nota', 'C:\Windows\System32\imageres.dll,98'), @('Blocchi cassa - file per assistenza', 'assistenza', 'C:\Windows\System32\imageres.dll,165'))) {
+    $l = $w.CreateShortcut((Join-Path $d ($x[0] + '.lnk'))); $l.TargetPath = 'powershell.exe'
+    $l.Arguments = ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps + '" ' + $x[1]); $l.IconLocation = $x[2]; $l.Save()
+}
+# riavvio il registratore solo se e cambiato (o non gira)
+$gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
+if ($ok -and ($cambiato -or $gira.Count -eq 0)) {
+    foreach ($g in $gira) { Stop-Process -Id $g.ProcessId -Force }
+    Start-ScheduledTask -TaskName 'Registratore blocchi cassa'
+    Start-Sleep -Seconds 5
+    $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
+}
+if (-not $ok) { }
+elseif ($gira.Count) { Write-Host '       OK - acceso: quando la cassa si blocca salva cosa e successo (e manda una email)'; Log 'Registratore blocchi cassa acceso' }
+elseif (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Host '       OK - installato: parte quando qualcuno accede a Windows'; Log 'Registratore blocchi cassa installato (nessuno collegato a Windows)' }
+else { Write-Host '       NO - installato ma non e partito: riavvia il PC'; Log 'Registratore blocchi cassa installato ma non partito' }
+Write-Host '       Alla cassa: Ctrl+Alt+B (o l icona "Cassa bloccata") quando si blocca. Rapporti in C:\Manutenzione\blocchi'
+#FINE_REGINSTALLA
+
+#INIZIO_REGTOGLI
+# Toglie il registratore blocchi cassa (i rapporti restano in C:\Manutenzione\blocchi)
+Unregister-ScheduledTask -TaskName 'Registratore blocchi cassa' -Confirm:$false
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+$d = [Environment]::GetFolderPath('CommonDesktopDirectory')
+Remove-Item -LiteralPath (Join-Path $d 'Cassa bloccata - segnala (o Ctrl+Alt+B).lnk'), (Join-Path $d 'Blocchi cassa - file per assistenza.lnk') -Force
+Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'registratore.ps1') -Force
+Set-NetFirewallProfile -All -LogBlocked False
+Write-Host '       Registratore blocchi cassa tolto (i rapporti restano in C:\Manutenzione\blocchi)'
+Log 'Registratore blocchi cassa tolto'
+#FINE_REGTOGLI
 
 #INIZIO_IPFISSO
 # Impostazioni del negozio > 4: cambia SOLO l IP di questo PC (es. principale preparato in ufficio e portato al negozio)

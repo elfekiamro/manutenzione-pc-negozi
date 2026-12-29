@@ -1,18 +1,23 @@
-# Test registratore blocchi: programma finto che si blocca al clic di "Paga con bancomat"
+# Test registratore blocchi (dentro manutenzione_negozi.bat): cassa finta che si blocca in 3 modi
 $ErrorActionPreference = 'Continue'
 $root = (Get-Location).Path
 $env:REG_TEST = '1'
-$vuoto = Join-Path $env:TEMP 'vuoto.txt'; Set-Content $vuoto '' 
-function Bat($a) { $o = Join-Path $env:TEMP ('bat_' + $a + '.txt'); $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $root + '\registratore_blocchi.bat" ' + $a + '"') -RedirectStandardOutput $o -RedirectStandardInput $vuoto -PassThru -NoNewWindow; if (-not $p.WaitForExit(120000)) { Write-Host '   !!! bat non finito dopo 2 minuti'; Stop-Process -Id $p.Id -Force }; Get-Content $o | Write-Host }
+$vuoto = Join-Path $env:TEMP 'vuoto.txt'; Set-Content $vuoto ''
 function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
+function Bat($a) { $o = Join-Path $env:TEMP ('bat_' + $a + '.txt'); $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $root + '\manutenzione_negozi.bat" ' + $a + '"') -RedirectStandardOutput $o -RedirectStandardInput $vuoto -PassThru -NoNewWindow; if (-not $p.WaitForExit(300000)) { Write-Host '   !!! bat non finito dopo 5 minuti'; Stop-Process -Id $p.Id -Force }; Get-Content $o | Where-Object { $_.Trim() } | ForEach-Object { $_ -replace [char]12, '' } | Write-Host }
+function Registro { Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Where-Object { $_ -notmatch 'debug:' } | Select-Object -Last 12 | Write-Host }
 $finta = Join-Path $env:TEMP 'cassa_finta.ps1'
 @'
 Add-Type -AssemblyName System.Windows.Forms
-$f = New-Object System.Windows.Forms.Form; $f.Text = 'Cassa finta - prova blocco'; $f.Width = 600; $f.Height = 400; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
-$t = New-Object System.Windows.Forms.TextBox; $t.Left = 20; $t.Top = 20; $t.Width = 300; $f.Controls.Add($t)
-$b = New-Object System.Windows.Forms.Button; $b.Text = 'Paga con bancomat'; $b.Left = 20; $b.Top = 80; $b.Width = 300; $b.Height = 120
+$f = New-Object System.Windows.Forms.Form; $f.Text = 'Cassa finta - prova blocco'; $f.Width = 700; $f.Height = 500; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+$t = New-Object System.Windows.Forms.TextBox; $t.Left = 20; $t.Top = 60; $t.Width = 300; $f.Controls.Add($t)
+$b = New-Object System.Windows.Forms.Button; $b.Text = 'Paga con bancomat'; $b.Left = 20; $b.Top = 120; $b.Width = 300; $b.Height = 120
 $b.Add_Click({ $f.Text = 'Cassa finta - attesa POS'; [System.Threading.Thread]::Sleep([int]$env:BLOCCO_SEC * 1000) })
 $f.Controls.Add($b)
+# bloccata ma "viva": Windows non la segna Non risponde, ma non reagisce a niente
+$c = New-Object System.Windows.Forms.Button; $c.Text = 'Paga e aspetta (viva)'; $c.Left = 350; $c.Top = 120; $c.Width = 300; $c.Height = 120
+$c.Add_Click({ $f.Enabled = $false; $fine = (Get-Date).AddSeconds([int]$env:BLOCCO_SEC); while ((Get-Date) -lt $fine) { [System.Windows.Forms.Application]::DoEvents(); [System.Threading.Thread]::Sleep(100) }; $f.Enabled = $true; $t.Text = 'pagato' })
+$f.Controls.Add($c)
 $f.Add_Shown({ $t.Focus() })
 [void]$f.ShowDialog()
 '@ | Set-Content $finta -Encoding UTF8
@@ -24,8 +29,11 @@ public static class T { [DllImport("user32.dll")] public static extern bool SetC
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
 "@
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-function Tasto($k) { [T]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [T]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
-function Clic($x, $y) { [T]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 100; [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+function Giu($k) { [T]::keybd_event($k, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
+function Su($k) { [T]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
+function Tasto($k) { Giu $k; Su $k }
+function Clic($x, $y) { [void][T]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 100; [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
+function Pulsante($w, $nome) { $bt = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $nome))); $r = $bt.Current.BoundingRectangle; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
 function Finta($sec) {
     $env:BLOCCO_SEC = $sec
     $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $finta -PassThru
@@ -33,50 +41,58 @@ function Finta($sec) {
     Start-Sleep 2
     [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-    $bt = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Paga con bancomat')))
-    $r = $bt.Current.BoundingRectangle
-    Write-Host ('   finestra finta PID ' + $p.Id + ', pulsante a ' + $r)
-    @{ P = $p; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2) }
+    @{ P = $p; Bloc = (Pulsante $w 'Paga con bancomat'); Viva = (Pulsante $w 'Paga e aspetta (viva)') }
 }
 
-Titolo 'Installa (attivita pianificata + icone)'
-Bat installa
-Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('   attivita: ' + $_.State) }
-Write-Host ('   icone sul desktop: ' + ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter '*.lnk' | Where-Object { $_.Name -like '*locc*' -or $_.Name -like '*Cassa*' } | ForEach-Object { $_.Name }) -join ', '))
-# nei runner di GitHub l attivita "all accesso" non sempre parte: lo avvio io con il programma finto come cassa
+Titolo 'Installa con il file di manutenzione (27)'
+Bat 27
+Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('   attivita: ' + $_.State + ', gruppo ' + $_.Principal.GroupId + ', ' + $_.Principal.RunLevel) }
+Write-Host ('   icone sul desktop pubblico: ' + ((Get-ChildItem ([Environment]::GetFolderPath('CommonDesktopDirectory')) -Filter '*.lnk' | Where-Object { $_.Name -match 'locc' } | ForEach-Object { $_.Name }) -join ', '))
+Write-Host ('   registro firewall dei bloccati: ' + ((Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.LogBlocked }) -join ' '))
+Write-Host '   installo di nuovo (niente cambiato: non deve riavviarlo)'; Bat 27
+# nei runner l attivita "all accesso" puo non partire con l utente giusto: avvio io il registratore con la cassa finta
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-$env:REG_CASSA = 'powershell'; $env:REG_DEBUG = '1'
+$env:REG_CASSA = 'powershell'
 $env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'
-@('#Version: 1.5', '#Fields: date time action protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path', ((Get-Date).AddMinutes(-10).ToString('yyyy-MM-dd HH:mm:ss') + ' DROP TCP 192.168.35.99 192.168.35.10 50000 9999 52 S 0 0 0 - - - RECEIVE')) | Set-Content $env:REG_FWLOG -Encoding ASCII
-$reg = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\blocchi\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'reg_err.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'reg_out.txt') -PassThru
+@('#Version: 1.5', ((Get-Date).AddMinutes(-10).ToString('yyyy-MM-dd HH:mm:ss') + ' DROP TCP 192.168.35.99 192.168.35.10 50000 9999 52 S 0 0 0 - - - RECEIVE')) | Set-Content $env:REG_FWLOG -Encoding ASCII
+$reg = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'reg_err.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'reg_out.txt') -PassThru
 Start-Sleep 25
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
+Registro
 
-Titolo 'Blocco 1: scrivo, F2, clic su Paga con bancomat, il programma si blocca 30 s e riparte'
+Titolo 'A) Non risponde: scrivo, F2, Paga con bancomat (bloccato 30 s), poi riparte'
 $f = Finta 30
 foreach ($n in 1..3) { Add-Content $env:REG_FWLOG ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' DROP TCP 192.168.35.20 192.168.35.10 5012' + $n + ' 1470 52 S 0 0 0 - - - RECEIVE') }
 foreach ($k in 0x31, 0x32, 0x33, 0x34, 0x35) { Tasto $k }
-Start-Sleep 3
-Tasto 0x71
-Start-Sleep 1
-Clic $f.X $f.Y
-Start-Sleep 8
-$f.P.Refresh(); Write-Host ('   dopo il clic: titolo "' + $f.P.MainWindowTitle + '", risponde ' + $f.P.Responding + ', registratore vivo ' + (-not $reg.HasExited))
-Start-Sleep 4
-Clic $f.X $f.Y; Start-Sleep 1; Tasto 0x1B; Start-Sleep 1; Tasto 0x0D
-Start-Sleep 35
-foreach ($k in 0x39, 0x39) { Tasto $k }; Tasto 0x0D
-Start-Sleep 5
-$f.P | Stop-Process -Force
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
+Start-Sleep 2; Tasto 0x71; Start-Sleep 1
+Clic $f.Bloc[0] $f.Bloc[1]
+Start-Sleep 12
+Clic $f.Bloc[0] $f.Bloc[1]
+Start-Sleep 30
+$f.P.CloseMainWindow() | Out-Null; Start-Sleep 3; if (-not $f.P.HasExited) { $f.P | Stop-Process -Force }
+Registro
 
-Titolo 'Blocco 2: si blocca e la chiudo (come da Task Manager)'
-$f = Finta 120
-Clic $f.X $f.Y
+Titolo 'B) Bloccata ma viva (Windows non dice Non risponde): clic 5 volte, poi riparte'
+$f = Finta 40
+Clic $f.Viva[0] $f.Viva[1]
+foreach ($i in 1..6) { Start-Sleep 4; Clic $f.Viva[0] $f.Viva[1] }
 Start-Sleep 25
+Registro
+
+Titolo 'C) Ctrl+Alt+B alla cassa'
+[void][T]::SetForegroundWindow($f.P.MainWindowHandle)
+Giu 0x11; Giu 0x12; Tasto 0x42; Su 0x12; Su 0x11
+Start-Sleep 15
+Registro
+Write-Host ('   finestra della nota aperta: ' + [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*notasola*' }))
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*notasola*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+Titolo 'D) cassa chiusa a forza senza blocco (come Task Manager) e chiusa normale (non deve salvare)'
 Stop-Process -Id $f.P.Id -Force
-Start-Sleep 8
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
+Start-Sleep 12
+$f = Finta 30
+$f.P.CloseMainWindow() | Out-Null
+Start-Sleep 10
+Registro
 
 Titolo 'errori del registratore'
 Get-Content (Join-Path $env:TEMP 'reg_err.txt') -ErrorAction SilentlyContinue | Select-Object -First 40 | Write-Host
@@ -85,13 +101,15 @@ foreach ($b in Get-ChildItem 'C:\Manutenzione\blocchi' -Directory | Where-Object
     Write-Host ('##### ' + $b.Name + ': ' + ((Get-ChildItem $b.FullName | ForEach-Object { $_.Name + ' ' + [math]::Round($_.Length / 1KB) + 'KB' }) -join ', '))
     Get-Content (Join-Path $b.FullName 'RAPPORTO.txt') | ForEach-Object { '   | ' + $_ } | Write-Host
 }
-Titolo 'File per l assistenza'
-Bat assistenza
+Titolo 'File per l assistenza (29)'
+Bat 29
 $z = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'Blocchi_cassa_*.zip' | Select-Object -First 1
 Write-Host ('   zip: ' + $z.Name + ' ' + [math]::Round($z.Length / 1MB, 1) + ' MB')
-Titolo 'Togli'
-Bat togli
-Write-Host ('   attivita rimasta: ' + [bool](Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue) + ', processi rimasti: ' + @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' }).Count)
+Titolo 'Verifica (22)'
+Bat 22
+Titolo 'Togli (30)'
+Bat 30
+Write-Host ('   attivita rimasta: ' + [bool](Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue) + ', processi rimasti: ' + @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' }).Count + ', registro firewall: ' + ((Get-NetFirewallProfile | ForEach-Object { $_.LogBlocked }) -join ' '))
 New-Item -ItemType Directory -Force risultati | Out-Null
 Copy-Item 'C:\Manutenzione\blocchi' -Destination risultati -Recurse -Force
 exit 0
