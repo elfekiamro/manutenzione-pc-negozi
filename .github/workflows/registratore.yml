@@ -1,0 +1,18 @@
+name: Registratore blocchi cassa
+on:
+  workflow_dispatch:
+jobs:
+  registratore:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test registratore
+        shell: powershell
+        run: .\test\registratore.ps1
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-registratore
+          path: risultati
