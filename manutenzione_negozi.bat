@@ -5257,8 +5257,8 @@ function Chiudi($s, $esito, $fine, $testo) {
     RegScrivi ($tipo + ' ' + $sec + ' s, colpa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, colpa probabile ' + $v.Colpa)
     Pulisci
-    # email subito solo per i problemi veri; il resto arriva nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 15 -and $tipo -ne 'MESSAGGIO' -and $b.Tipo -eq 'nr')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - colpa probabile: ' + $v.Colpa) }
+    # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga); il resto nel riepilogo della notte
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 30 -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - colpa probabile: ' + $v.Colpa) }
 }
 
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi e 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
@@ -5279,7 +5279,7 @@ function Pulisci {
 
 # email con il rapporto (max 10 al giorno), se l email del negozio e impostata
 function MandaRapporto($cart, $oggetto) {
-    if ($env:REG_TEST -eq '1') { return }
+    if ($env:REG_TEST -eq '1' -and -not $env:REG_EMAIL) { return }
     Set-Content -LiteralPath (Join-Path $cart 'email.txt') -Value $oggetto -Encoding UTF8
     # in un altro processo: se Internet non va, il registratore non deve fermarsi ad aspettare
     Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'email', ('"' + $cart + '"')) -WindowStyle Hidden
@@ -5294,6 +5294,7 @@ function EmailRapporto($cart) {
     if ($c.Count -eq 2 -and $c[0] -eq $oggi) { $n = [int]$c[1] }
     if ($n -ge 10) { return }
     $testo = (Get-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Raw) + "`r`n`r`nCartella sul PC: " + $cart + "`r`nPer l assistenza: Diagnosi (4) > 4 sul PC, oppure l icona 'Blocchi cassa - file per assistenza'."
+    if ($env:REG_EMAIL) { @(('A: ' + $cfg.Avvisi), ('Oggetto: [BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto), $testo) | Add-Content -LiteralPath $env:REG_EMAIL -Encoding UTF8; return }   # solo per i test
     if (InviaEmail $cfg $cfg.Avvisi ('[BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto) $testo (Join-Path $cart 'schermo.jpg') 2) {
         @($oggi, [string]($n + 1)) | Set-Content -LiteralPath $fc -Encoding ASCII
     } else { RegScrivi ('Email del blocco non mandata: ' + $script:ErroreEmail) }

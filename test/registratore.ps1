@@ -82,6 +82,11 @@ Controlla 'registro firewall dei bloccati acceso' (@(Get-NetFirewallProfile | Wh
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'; Set-Content $env:REG_FWLOG '#Version: 1.5' -Encoding ASCII
 $env:REG_DEBUG = '1'
+# email impostata (finta): invece di mandarla il registratore la scrive in un file
+$env:REG_EMAIL = Join-Path $env:TEMP 'email_registratore.txt'; Remove-Item $env:REG_EMAIL -Force -ErrorAction SilentlyContinue
+Add-Type -AssemblyName System.Security
+Set-Content 'C:\Manutenzione\email.json' '{"Account":"prova@example.com","Avvisi":"avvisi@example.com","Negozio":"Negozio Prova"}' -Encoding UTF8
+Set-Content 'C:\Manutenzione\email.dat' ([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes('finta'), $null, 'LocalMachine'))) -Encoding ASCII
 function AvviaRegistratore($n) { Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP "reg_err$n.txt") -RedirectStandardOutput (Join-Path $env:TEMP "reg_out$n.txt") -PassThru }
 $reg = AvviaRegistratore ''
 Start-Sleep 35
@@ -193,6 +198,10 @@ Controlla 'Task Manager aperto' ([bool](Get-Process Taskmgr -ErrorAction Silentl
 $x = Atteso 'chiusura da Task Manager salvata' 90 'BLOCCO CHIUSO A MANO' 'TS RETAIL' '.'
 Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 22
 
+$em = [string](Get-Content $env:REG_EMAIL -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+Controlla 'email subito quando la chiudono, con il rapporto dentro' ($em -match 'Oggetto: \[BLOCCO CASSA\] Negozio Prova .*blocco chiuso a mano .*colpa probabile: TS RETAIL' -and $em -match 'COLPA PROBABILE: TS RETAIL')
+Controlla 'email subito quando segnalano, con la nota' ($em -match 'Oggetto: \[BLOCCO CASSA\] Negozio Prova .*segnalato' -and $em -match 'Chi era alla cassa dice')
+Controlla 'niente email per un blocco di 20 secondi' ($em -notmatch 'Oggetto: .* - blocco 2\d s')
 Titolo 'O) il programma va in errore da solo'
 $c = Cassa
 Clic $c.B['Va in errore']
