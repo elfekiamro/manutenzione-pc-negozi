@@ -120,7 +120,7 @@ echo ==================================================
 echo.
 echo    1 - FAI TUTTO  (installa o aggiorna tutto, 20-60 minuti)
 echo    2 - VERIFICA e stato del PC  (non cambia niente)
-echo    3 - Impostazioni del negozio: email, dispositivi in rete, Google
+echo    3 - Impostazioni del negozio: email, dispositivi in rete, Google, IP fisso
 echo    4 - Diagnosi rallentamenti  (avvia / risultati)
 echo    5 - Ripara i file di Windows  (DISM + SFC, 15-40 minuti)
 echo    6 - SQL Server: impostazioni, nuova versione, aggiornamenti
