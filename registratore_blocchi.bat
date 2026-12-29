@@ -168,6 +168,8 @@ public static class RegW {
   [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
   [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
   [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+  [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr h, UIntPtr id, uint ms, IntPtr f);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -183,12 +185,19 @@ public static class RegW {
   public static void Avvia() { var t = new Thread(Giro); t.IsBackground = true; t.Start(); }
   static void Giro() {
     mp = Mouse; kp = Tasti; wp = Finestra;
+    Aggancia();
+    SetWinEventHook(3, 3, IntPtr.Zero, wp, 0, 0, 0);
+    Pronto = hm != IntPtr.Zero;
+    // Windows toglie un aggancio se una volta risponde tardi: lo rimetto ogni 30 secondi
+    SetTimer(IntPtr.Zero, UIntPtr.Zero, 30000, IntPtr.Zero);
+    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { if (m.m == 0x113 && m.h == IntPtr.Zero) { Aggancia(); continue; } TranslateMessage(ref m); DispatchMessage(ref m); }
+  }
+  static void Aggancia() {
+    if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
+    if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
     IntPtr mod = GetModuleHandle("user32.dll");
     hm = SetWindowsHookEx(14, mp, mod, 0);
     hk = SetWindowsHookEx(13, kp, mod, 0);
-    SetWinEventHook(3, 3, IntPtr.Zero, wp, 0, 0, 0);
-    Pronto = hm != IntPtr.Zero;
-    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
   }
   // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano
   static IntPtr Mouse(int n, IntPtr w, IntPtr l) {

@@ -60,8 +60,10 @@ Clic $f.X $f.Y
 Start-Sleep 8
 $f.P.Refresh(); Write-Host ('   dopo il clic: titolo "' + $f.P.MainWindowTitle + '", risponde ' + $f.P.Responding + ', registratore vivo ' + (-not $reg.HasExited))
 Start-Sleep 4
-Clic $f.X $f.Y; Start-Sleep 1; Tasto 0x1B
-Start-Sleep 40
+Clic $f.X $f.Y; Start-Sleep 1; Tasto 0x1B; Start-Sleep 1; Tasto 0x0D
+Start-Sleep 35
+foreach ($k in 0x39, 0x39) { Tasto $k }; Tasto 0x0D
+Start-Sleep 5
 $f.P | Stop-Process -Force
 Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
 
