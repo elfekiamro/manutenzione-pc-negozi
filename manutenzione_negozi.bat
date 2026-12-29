@@ -1321,7 +1321,7 @@ function RapportoDiagnosi($finale) {
             if ($senza) { Write-Host '     - CPU e disco NON MISURATI: i contatori delle prestazioni di Windows non funzionavano. Il controllo di ogni notte prova a ripararli da solo: rifai la diagnosi (opzione 4) tra un giorno. Solo la RAM e misurata.'; $v = $true }
             if (-not $v) { Write-Host '     - Risorse del PC OK. Se la cassa si blocca, la causa e probabilmente rete, stampante o il programma stesso.' }
             $pb = @(LeggiProblemi $f.CreationTime)
-            if ($pb.Count) { Write-Host ''; Write-Host '   Problemi della cassa registrati nello stesso periodo:'; foreach ($x in @(RiassuntoProblemi $pb)) { Write-Host ('     ' + $x) } }
+            if ($pb.Count) { Write-Host ''; Write-Host '   Problemi della cassa registrati nello stesso periodo:'; foreach ($x in @(@(RiassuntoProblemi $pb) + @(RigheAttese $f.CreationTime))) { Write-Host ('     ' + $x) } }
         }
     }
 
@@ -1382,7 +1382,7 @@ function RiepilogoProblemi {
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $fu) | Out-Null
     Set-Content -LiteralPath $fu -Value $a.ToString('yyyy-MM-dd HH:mm:ss') -Encoding ASCII
-    $tutti = @(LeggiProblemi $da $a); $seri = @($tutti | Where-Object { $_.Tipo -ne 'ATTESA' } | Sort-Object Quando)
+    $seri = @(LeggiProblemi $da $a | Sort-Object Quando)
     if ($seri.Count -eq 0) { Log 'Problemi della cassa: nessuno'; return }
     Log ('Problemi della cassa dall ultimo riepilogo: ' + $seri.Count)
     if (LeggiGoogle) {
@@ -1397,7 +1397,7 @@ function RiepilogoProblemi {
     $cfg = LeggiEmail
     if (-not $cfg -or -not $cfg.Avvisi) { return }
     $nl = "`r`n"
-    $corpo = 'Problemi della cassa registrati dal ' + $da.ToString('dd/MM HH:mm') + ' al ' + $a.ToString('dd/MM HH:mm') + ' - negozio ' + $cfg.Negozio + ', PC ' + $env:COMPUTERNAME + $nl + $nl + (@(RiassuntoProblemi $tutti) -join $nl) + $nl + $nl + 'Elenco (tra [ ] la colpa probabile):' + $nl +
+    $corpo = 'Problemi della cassa registrati dal ' + $da.ToString('dd/MM HH:mm') + ' al ' + $a.ToString('dd/MM HH:mm') + ' - negozio ' + $cfg.Negozio + ', PC ' + $env:COMPUTERNAME + $nl + $nl + ((@(RiassuntoProblemi $seri) + @(RigheAttese $da $a)) -join $nl) + $nl + $nl + 'Elenco (tra [ ] la colpa probabile):' + $nl +
         (@($seri | Select-Object -First 60 | ForEach-Object { '  ' + (RigaProblema $_) }) -join $nl) + $nl + $nl + 'Rapporti completi con le foto: sul PC, opzione 4 poi 4 (file zip per l assistenza) oppure C:\Manutenzione\blocchi'
     if (InviaEmail $cfg $cfg.Avvisi ('[CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - problemi registrati: ' + $seri.Count) $corpo $null 2) { Log 'Riepilogo dei problemi della cassa inviato' } else { Log ('Riepilogo dei problemi della cassa NON inviato: ' + $script:ErroreEmail) }
 }
@@ -2293,7 +2293,7 @@ function Verifica {
     if ($mal.Count -gt 0) { V 'NO' 'Salute dischi' ((@($mal | ForEach-Object { [string]$_.FriendlyName + ' ' + [string]$_.HealthStatus })) -join ', ') } else { V 'OK' 'Salute dischi' 'tutti sani' }
     if (ContatoriOk) { V 'OK' 'Contatori prestazioni' 'funzionano (servono alla diagnosi)' } else { V 'NO' 'Contatori prestazioni' 'non funzionano: il controllo notturno prova a ripararli (o FAI TUTTO)' }
     $tr = Get-ScheduledTask -TaskName 'Registratore blocchi cassa'
-    $pb = @(LeggiProblemi (Get-Date).AddDays(-7) | Where-Object { $_.Tipo -ne 'ATTESA' })
+    $pb = @(LeggiProblemi (Get-Date).AddDays(-7))
     if ($pb.Count) { V '--' 'Problemi della cassa (7 giorni)' ([string]$pb.Count + ': ' + (@($pb | Group-Object Colpa | Sort-Object Count -Descending | Select-Object -First 4 | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', ') + '. Elenco: opzione 4, poi 5') }
     elseif ($tr) { V 'OK' 'Problemi della cassa (7 giorni)' 'nessuno registrato' }
     if (-not $tr) { V '--' 'Registratore blocchi cassa' 'non ancora installato (FAI TUTTO)' }
@@ -2442,17 +2442,28 @@ function LeggiProblemi($da, $a) {
         if ($q -ge $da -and $q -le $a) { [pscustomobject]@{ Quando = $q; Tipo = [string]$r.Tipo; Sec = [int]$r.Sec; Colpa = [string]$r.Colpa; Testo = [string]$r.Testo; Cartella = [string]$r.Cartella } }
     }
 }
-# le attese normali (il POS che aspetta il cliente) si contano a parte
-function RiassuntoProblemi($lista) {
-    $seri = @($lista | Where-Object { $_.Tipo -ne 'ATTESA' })
-    $att = @($lista | Where-Object { $_.Tipo -eq 'ATTESA' })
-    $r = @()
-    foreach ($g in @($seri | Group-Object Tipo | Sort-Object Count -Descending)) {
-        $colpe = @($g.Group | Group-Object Colpa | Sort-Object Count -Descending | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', '
-        $r += ($g.Name + ': ' + $g.Count + '   (' + $colpe + ')')
+# attese normali (TS Retail fermo mentre il cliente paga): non sono problemi, solo un conto per giorno (Giorno;Chi;Volte;Secondi;Max)
+function ContaAttesa($quando, $chi, $sec) {
+    $f = Join-Path (Split-Path (FileProblemi)) 'attese.csv'; $g = $quando.ToString('yyyy-MM-dd')
+    $v = @(if (Test-Path -LiteralPath $f) { Import-Csv -LiteralPath $f -Delimiter ';' }); $x = @($v | Where-Object { $_.Giorno -eq $g -and $_.Chi -eq $chi }) | Select-Object -First 1
+    if ($x) { $x.Volte = [int]$x.Volte + 1; $x.Secondi = [int]$x.Secondi + $sec; $x.Max = [math]::Max([int]$x.Max, $sec) } else { $v += [pscustomobject]@{ Giorno = $g; Chi = $chi; Volte = 1; Secondi = $sec; Max = $sec } }
+    @('Giorno;Chi;Volte;Secondi;Max') + @($v | Select-Object -Last 200 | ForEach-Object { @($_.Giorno, $_.Chi, $_.Volte, $_.Secondi, $_.Max) -join ';' }) | Set-Content -LiteralPath $f -Encoding ASCII
+}
+function RigheAttese($da, $a) {
+    $f = Join-Path (Split-Path (FileProblemi)) 'attese.csv'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    if (-not $a) { $a = (Get-Date).AddDays(1) }
+    $v = @(Import-Csv -LiteralPath $f -Delimiter ';' | Where-Object { $_.Giorno -ge $da.ToString('yyyy-MM-dd') -and $_.Giorno -le $a.ToString('yyyy-MM-dd') })
+    foreach ($g in @($v | Group-Object Chi)) {
+        $n = ($g.Group | Measure-Object Volte -Sum).Sum; $s = ($g.Group | Measure-Object Secondi -Sum).Sum; $m = ($g.Group | ForEach-Object { [int]$_.Max } | Measure-Object -Maximum).Maximum
+        if ($n) { 'Attese normali di ' + $g.Name + ' (TS Retail resta fermo mentre il cliente paga): ' + $n + ', in media ' + [math]::Round($s / $n) + ' s, la piu lunga ' + $m + ' s' }
     }
-    if ($att.Count) { $m = $att | Measure-Object Sec -Average -Maximum; $r += ('Attese normali (TS Retail fermo mentre il cliente paga): ' + $att.Count + ', in media ' + [int]$m.Average + ' s, la piu lunga ' + [int]$m.Maximum + ' s') }
-    $r
+}
+function RiassuntoProblemi($lista) {
+    foreach ($g in @($lista | Group-Object Tipo | Sort-Object Count -Descending)) {
+        $colpe = @($g.Group | Group-Object Colpa | Sort-Object Count -Descending | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', '
+        $g.Name + ': ' + $g.Count + '   (' + $colpe + ')'
+    }
 }
 function RigaProblema($p) { $p.Quando.ToString('dd/MM HH:mm:ss') + '  ' + $p.Tipo + $(if ($p.Sec -gt 0) { ' ' + $p.Sec + ' s' } else { '' }) + '  [' + $p.Colpa + ']  ' + $p.Testo }
 # --- Firewall: regole che bloccano la cassa e dispositivi del negozio ---
@@ -4018,7 +4029,7 @@ function Nota($soloNota) {
     RegScrivi ('NOTA di chi era alla cassa: ' + $t)
     # la nota va nell ultimo rapporto (il registratore lo ha appena aperto)
     Start-Sleep -Seconds 2
-    $u = Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object Name | Select-Object -Last 1
+    $u = Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object CreationTime | Select-Object -Last 1
     if ($u -and ((Get-Date) - $u.CreationTime).TotalMinutes -lt 60) {
         Set-Content -LiteralPath (Join-Path $u.FullName 'nota.txt') -Value ((Ora) + ' ' + $t) -Encoding UTF8
         # se il rapporto e gia finito la aggiungo adesso, se no la mette il registratore quando lo chiude
@@ -4041,7 +4052,7 @@ function PerAssistenza {
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
     # prima pagina: quanti problemi e di chi e la colpa, negli ultimi 30 giorni
     $pr = @(LeggiProblemi (Get-Date).AddDays(-30))
-    @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '') + @(RiassuntoProblemi $pr) + @('', 'Elenco:') + @($pr | Where-Object { $_.Tipo -ne 'ATTESA' } | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
+    @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '') + @(RiassuntoProblemi $pr) + @(RigheAttese (Get-Date).AddDays(-30)) + @('', 'Elenco:') + @($pr | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
     [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
     Remove-Item -LiteralPath $tmp -Recurse -Force
     RegScrivi ('Preparato il file per l assistenza: ' + $z + ' (' + $blocchi.Count + ' rapporti)')
@@ -4096,6 +4107,14 @@ function Bloccati($fl, $da, $a) {
     } catch { return @('registro non leggibile: ' + $_.Exception.Message) }
     foreach ($k in $conta.Keys) { $k + '  x' + $conta[$k] }
 }
+# un apparecchio della cassa ha provato a collegarsi a questo PC (TCP) durante il problema e il firewall lo ha scartato
+function FirewallAdesso($b) {
+    $fl = FileFirewall
+    if (-not $fl -or -not (Test-Path -LiteralPath $fl)) { return }
+    $b.Fw = @(Bloccati $fl $b.Inizio.AddMinutes(-3) (Get-Date))
+    $ora = @(Bloccati $fl $b.Inizio.AddSeconds($(if ($b.Tipo -in 'nr', 'ferma') { -15 } else { -90 })) (Get-Date) | Where-Object { $_ -match '\(TCP\)' }); $b.FwDisp = ''
+    foreach ($k in @([RegNet]::Nomi.Keys)) { $z = @($ora | Where-Object { $_ -like ($k + ' ->*') }) | Select-Object -First 1; if ($z) { $b.FwDisp = '"' + [RegNet]::Nomi[$k] + '" (' + $z + ')'; break } }
+}
 
 function Schermo($file) {
     try {
@@ -4115,7 +4134,7 @@ $attivita = [System.Collections.ArrayList]::Synchronized((New-Object System.Coll
 function AvviaOcchio {
     # clic e tasti presi da Windows prima che arrivino al programma: funziona anche quando il programma e bloccato
     Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
-using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.Net; using System.Net.NetworkInformation; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.Net; using System.Net.NetworkInformation; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public static class RegW {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
   [StructLayout(LayoutKind.Sequential)] public struct MSLL { public PT pt; public uint data; public uint flags; public uint time; public IntPtr extra; }
@@ -4304,10 +4323,52 @@ public static class RegFin {
     return new string[] { s, string.Join(" ", puls.ToArray()) };
   }
 }
+// Come sta il PC, ogni 2 secondi (ultimi 12 minuti, solo in memoria): processore, memoria libera, disco occupato
+public static class RegPc {
+  [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long fermo, out long sistema, out long utente);
+  [StructLayout(LayoutKind.Sequential)] class Mem { public uint Dim = 64, Uso; public ulong Tot, Lib, PagTot, PagLib, VirTot, VirLib, Est; }
+  [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] Mem m);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint acc, uint cond, IntPtr s, uint c, uint f, IntPtr m);
+  [DllImport("kernel32.dll")] static extern bool DeviceIoControl(IntPtr h, uint c, IntPtr i, int ni, byte[] o, int no, out int letti, IntPtr ov);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint acc, bool er, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long nato, out long fine, out long sistema, out long utente);
+  [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr h, IntPtr min, IntPtr max);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public class Dato { public DateTime T; public int Cpu, Disco, RamMB; }
+  static List<Dato> dati = new List<Dato>(); public static int RamTot = 0;
+  public static void Avvia() { var t = new Thread(Giro); t.IsBackground = true; t.Start(); }
+  static void Giro() {
+    long f0 = 0, l0 = 0, i0 = 0, q0 = 0; IntPtr d = CreateFileW(@"\\.\PhysicalDrive0", 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); byte[] b = new byte[96];
+    while (true) {
+      try {
+        var x = new Dato { T = DateTime.Now, Cpu = -1, Disco = -1 };
+        long f, k, u; if (GetSystemTimes(out f, out k, out u)) { long l = k + u; if (l0 > 0 && l > l0) x.Cpu = (int)Math.Max(0, Math.Min(100, 100 - (f - f0) * 100 / (l - l0))); f0 = f; l0 = l; }
+        var m = new Mem(); if (GlobalMemoryStatusEx(m)) { x.RamMB = (int)(m.Lib >> 20); RamTot = (int)(m.Tot >> 20); }
+        int n; if (d != new IntPtr(-1) && DeviceIoControl(d, 0x70020, IntPtr.Zero, 0, b, 96, out n, IntPtr.Zero)) {
+          long i = BitConverter.ToInt64(b, 32), q = BitConverter.ToInt64(b, 56); if (q0 > 0 && q > q0) x.Disco = (int)Math.Max(0, Math.Min(100, 100 - (i - i0) * 100 / (q - q0))); i0 = i; q0 = q; }
+        lock (dati) { dati.Add(x); if (dati.Count > 400) dati.RemoveRange(0, 40); }
+      } catch { }
+      Thread.Sleep(2000);
+    }
+  }
+  // [processore medio, massimo, disco medio, massimo, memoria libera minima, quanti dati]
+  public static int[] Media(DateTime da, DateTime a) {
+    long c = 0, d = 0; int nc = 0, nd = 0, mc = -1, md = -1, r = int.MaxValue, n = 0;
+    lock (dati) foreach (var x in dati) { if (x.T < da || x.T > a.AddSeconds(2)) continue; n++; if (x.Cpu >= 0) { c += x.Cpu; nc++; if (x.Cpu > mc) mc = x.Cpu; } if (x.Disco >= 0) { d += x.Disco; nd++; if (x.Disco > md) md = x.Disco; } if (x.RamMB < r) r = x.RamMB; }
+    return new int[] { nc > 0 ? (int)(c / nc) : -1, mc, nd > 0 ? (int)(d / nd) : -1, md, n > 0 ? r : -1, n };
+  }
+  // secondi di processore usati da un programma dall avvio
+  public static double CpuSec(uint pid) {
+    IntPtr h = OpenProcess(0x1000, false, pid); if (h == IntPtr.Zero) return -1;
+    try { long n, f, k, u; return GetProcessTimes(h, out n, out f, out k, out u) ? (k + u) / 1e7 : -1; } finally { CloseHandle(h); }
+  }
+  public static void LiberaMemoria() { GC.Collect(); SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); }
+}
 // La finestra del programma di cassa risponde? Lo chiedo ogni mezzo secondo, cosi l inizio e la fine di un blocco sono precisi
 public static class RegVita {
-  public class V { public uint Pid; public IntPtr H; public DateTime UltOk, BloccoDal; public bool Bloccata; }
-  public class Blocco { public uint Pid; public DateTime Dal, Al; }
+  public class V { public uint Pid; public IntPtr H; public DateTime UltOk, BloccoDal; public bool Bloccata; public double CpuOk; public int Cpu() { double c = RegPc.CpuSec(Pid), s = (DateTime.Now - UltOk).TotalSeconds; return c < 0 || CpuOk < 0 || s < 1 ? -1 : (int)Math.Round((c - CpuOk) / s * 100); } }
+  public class Blocco { public uint Pid; public DateTime Dal, Al; public int Cpu; }   // Cpu: quanto ha lavorato il programma durante il blocco, in % di un processore
   public static volatile HashSet<uint> Pids = new HashSet<uint>();
   public static volatile int Soglia = 5;
   public static ConcurrentQueue<Blocco> Finiti = new ConcurrentQueue<Blocco>();
@@ -4318,10 +4379,10 @@ public static class RegVita {
     var princ = RegFin.Principali();
     foreach (uint p in pids) {
       IntPtr h; if (!princ.TryGetValue(p, out h)) { lock (v) v.Remove(p); continue; }
-      V x; lock (v) { if (!v.TryGetValue(p, out x)) { x = new V { Pid = p, UltOk = DateTime.Now }; v[p] = x; } }
+      V x; lock (v) { if (!v.TryGetValue(p, out x)) { x = new V { Pid = p, UltOk = DateTime.Now, CpuOk = RegPc.CpuSec(p) }; v[p] = x; } }
       x.H = h;
       bool ok = RegFin.Risponde(h, 400); DateTime ora = DateTime.Now;
-      if (ok) { if (x.Bloccata) { x.Bloccata = false; Finiti.Enqueue(new Blocco { Pid = p, Dal = x.BloccoDal, Al = ora }); } x.UltOk = ora; }
+      if (ok) { if (x.Bloccata) { x.Bloccata = false; Finiti.Enqueue(new Blocco { Pid = p, Dal = x.BloccoDal, Al = ora, Cpu = x.Cpu() }); } x.CpuOk = RegPc.CpuSec(p); x.UltOk = ora; }
       else if (!x.Bloccata && (ora - x.UltOk).TotalSeconds >= Soglia) { x.BloccoDal = x.UltOk; x.Bloccata = true; }
     }
     lock (v) { var via = new List<uint>(); foreach (uint k in v.Keys) if (!pids.Contains(k)) via.Add(k); foreach (uint k in via) v.Remove(k); }
@@ -4372,28 +4433,57 @@ public static class RegNet {
   [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Riga r, int type, byte[] rw, uint ver, uint size, uint off);
   [DllImport("iphlpapi.dll")] static extern uint GetPerTcpConnectionEStats(ref Riga r, int type, IntPtr rw, uint rwv, uint rws, IntPtr ros, uint rosv, uint ross, byte[] rod, uint rodv, uint rods);
   [DllImport("iphlpapi.dll")] static extern int SendARP(uint ip, uint src, byte[] mac, ref int len);
-  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata, Misura; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta; public int UltRisposta; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
-  public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta; public long Out, In; public string Testo; }
+  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa; internal bool Misura, Riprova; internal long MisOut, MisIn; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
+  public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
   public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
   public static volatile Dictionary<string, string> Nomi = new Dictionary<string, string>();  // IP -> nome del dispositivo
+  static volatile HashSet<uint> dispU = new HashSet<uint>();   // gli stessi IP come numeri (confronto veloce)
+  public static void Dispositivi(Dictionary<string, string> n) { var s = new HashSet<uint>(); foreach (string ip in n.Keys) s.Add(BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0)); dispU = s; Nomi = n; }
+  public static bool Esatto { get { return RegEtw.Attivo; } }   // true: vedo ogni invio con l ora esatta; false: guardo i contatori ogni 300 ms
   public static volatile Bers[] Bersagli = new Bers[0];
   public static volatile bool Veloce = false;
-  public static volatile bool Negato = false;
+  public static volatile bool Negato = false, SoloTabella = false;   // SoloTabella: per i test, come un utente non amministratore
   public static ConcurrentQueue<string[]> Novita = new ConcurrentQueue<string[]>();  // tipo, nome, ip, secondi, testo
   static Dictionary<int, uint> ascolto = new Dictionary<int, uint>();
   static Dictionary<string, Coll> coll = new Dictionary<string, Coll>();
-  static List<Fatto> fatti = new List<Fatto>();
+  static List<Fatto> fatti = new List<Fatto>(), altri = new List<Fatto>();   // apparecchi della cassa; tutto il resto (database, Internet, programmi locali)
   static byte[] acceso = new byte[] { 1 };
   static int dim = 65536; static IntPtr buf = Marshal.AllocHGlobal(65536); static uint giro = 0;
   static int Pt(int v) { return ((v & 255) << 8) | ((v >> 8) & 255); }
   static string Ipt(uint a) { return (a & 255) + "." + ((a >> 8) & 255) + "." + ((a >> 16) & 255) + "." + (a >> 24); }
   public static void Avvia() {
-    var a = new Thread(() => { while (true) { try { Passo(); } catch { } Thread.Sleep(300); } }); a.IsBackground = true; a.Start();
+    var a = new Thread(() => { while (true) { try { Passo(); } catch { } Thread.Sleep(Esatto && !Veloce ? 700 : 300); } }); a.IsBackground = true; a.Start();
     var b = new Thread(Battito); b.IsBackground = true; b.Start();
   }
-  static void Metti(Fatto f) { lock (fatti) { fatti.Add(f); if (fatti.Count > 3000 || (fatti.Count > 50 && fatti[0].A < DateTime.Now.AddMinutes(-12))) fatti.RemoveRange(0, fatti.Count > 3000 ? 500 : 25); } }
-  static void Stato(Coll c, DateTime ora, string t) { c.Ult = null; Metti(new Fatto { Da = ora, A = ora, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Testo = t }); }
+  static readonly DateTime VIVA = DateTime.MinValue;
+  static void Metti(Fatto f) { var l = Nomi.ContainsKey(f.Ip) || f.Porta == 0 ? fatti : altri; lock (fatti) { l.Add(f); if (l.Count > 3000 || (l.Count > 50 && l[0].A < DateTime.Now.AddMinutes(-12))) l.RemoveRange(0, l.Count > 3000 ? 500 : 25); } }
+  static void Stato(Coll c, DateTime ora, string t) { c.Ult = null; Metti(new Fatto { Da = ora, A = ora, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Testo = t }); }
+  static string Chiave(uint la, int lp, uint ra, int rp) { return la + ":" + lp + ":" + ra + ":" + rp; }
+  // un evento di rete di Windows (arriva da RegEtw, 1-3 secondi dopo ma con l ora esatta): 10 mandati, 11 ricevuti, 12 collegato, 15 ha chiamato l apparecchio, 13 chiuso, 14 ripetuto, 16 riprova a collegarsi
+  public static void Evento(int id, uint pid, uint dim, uint ra, int rp, uint la, int lp, DateTime t) {
+    bool disp = dispU.Contains(ra); if ((!disp && !Pids.Contains(pid)) || (id <= 11 && dim == 0)) return;
+    string k = Chiave(la, lp, ra, rp);
+    lock (coll) {
+      Coll c; if (!coll.TryGetValue(k, out c)) { c = new Coll { Pid = pid, Ip = Ipt(ra), Porta = rp, Locale = lp, Stato = 5, Nato = t, Chiusa = DateTime.Now, Visto = giro }; coll[k] = c; }
+      if (id == 10) Scambio(c, t, dim, 0, disp, 0.1); else if (id == 11) Scambio(c, t, 0, dim, disp, 0.1);
+      else if (id == 12) Stato(c, t, "collegato"); else if (id == 15) { c.Entrata = true; Stato(c, t, "collegato (chiama lui questo PC)"); }
+      else if (id == 13) Stato(c, t, c.Riprova && c.In == 0 ? "collegamento NON riuscito" : "collegamento chiuso");
+      else if (id == 16) { if (!c.Riprova) Stato(c, t, "rifiuta il collegamento, il programma riprova"); c.Riprova = true; }
+      else if (id == 14 && disp) { var u = c.Ult; if (u != null && u.Testo != null && (t - u.A).TotalSeconds < 30) u.A = t; else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Testo = "dati persi per strada e rimandati (rete disturbata: cavo, switch, Wi-Fi?)" }; c.Ult = u; Metti(u); } }
+    }
+  }
+  static void Scambio(Coll c, DateTime t, long o, long i, bool disp, double unisci) {
+    c.Out += o; c.In += i; if (o <= 1 && i <= 1) return;   // un byte = solo controllo che il collegamento sia vivo
+    DateTime ti = o > 0 ? t.AddMilliseconds(1) : t;
+    if (o > 0 && t > c.UltOut) c.UltOut = t; if (i > 0 && ti > c.UltIn) c.UltIn = ti;
+    if (!disp) unisci = 1.5;
+    var u = c.Ult; bool stesso = u != null && u.Testo == null && Math.Abs((t - u.A).TotalSeconds) <= unisci && (!disp || ((o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0)));
+    if (stesso) { if (t > u.A) u.A = t; u.Out += o; u.In += i; } else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Out = o, In = i }; c.Ult = u; Metti(u); }
+    if (i > u.Max) u.Max = (int)Math.Min(i, 1000000000);
+    if (o >= 10 && t > c.Richiesta) c.Richiesta = t;
+    if (i >= 40 && ti > c.Risposta) c.Risposta = ti;
+  }
   static void Passo() {
     DateTime ora = DateTime.Now; int size = dim;
     uint e = GetExtendedTcpTable(buf, ref size, false, 2, 5, 0);
@@ -4404,47 +4494,50 @@ public static class RegNet {
     var asc = new Dictionary<int, uint>();
     for (int i = 0; i < n; i++) { var p = new IntPtr(b0 + 24L * i); if (Marshal.ReadInt32(p) == 2) asc[Pt(Marshal.ReadInt32(p, 8))] = (uint)Marshal.ReadInt32(p, 20); }
     ascolto = asc;
-    var pids = Pids; var nomi = Nomi;
+    var pids = Pids; var nomi = Nomi; bool esatto = Esatto;
     lock (coll) {
       for (int i = 0; i < n; i++) {
         var p = new IntPtr(b0 + 24L * i); int st = Marshal.ReadInt32(p); if (st == 2) continue;
         var r = (Riga)Marshal.PtrToStructure(p, typeof(Riga)); uint pid = (uint)Marshal.ReadInt32(p, 20);
-        bool mio = pids.Contains(pid); string ip = null;
-        if (!mio) { ip = Ipt(r.ra); mio = nomi.ContainsKey(ip); if (!mio && (pid != 0 || coll.Count == 0)) continue; }
-        string k = r.la + ":" + r.lp + ":" + r.ra + ":" + r.rp; Coll c;
+        bool mio = pids.Contains(pid) || dispU.Contains(r.ra); if (!mio && (pid != 0 || coll.Count == 0)) continue;
+        string k = Chiave(r.la, Pt((int)r.lp), r.ra, Pt((int)r.rp)); Coll c; bool finita = st == 11 || st == 12 || st == 1;
         if (!coll.TryGetValue(k, out c)) {
-          if (!mio || st == 1 || st == 11 || st == 12) continue;
-          c = new Coll { Pid = pid, Ip = ip ?? Ipt(r.ra), Porta = Pt((int)r.rp), Locale = Pt((int)r.lp), Stato = st, Nato = ora };
+          if (!mio || finita) continue;
+          c = new Coll { Pid = pid, Ip = Ipt(r.ra), Porta = Pt((int)r.rp), Locale = Pt((int)r.lp), Stato = st, Nato = ora };
           c.Entrata = asc.ContainsKey(c.Locale); coll[k] = c;
-          Stato(c, ora, st == 3 ? "prova a collegarsi" : (c.Entrata ? "collegato (chiama lui questo PC)" : "collegato"));
-        } else if (c.Stato != st) {
+          if (st == 3) Stato(c, ora, "prova a collegarsi"); else if (!esatto) Stato(c, ora, c.Entrata ? "collegato (chiama lui questo PC)" : "collegato");
+        } else if (c.Stato != st && c.Chiusa == VIVA) {
           string t = null;
-          if (st == 5) t = "collegato"; else if (st == 8) t = "l apparecchio ha chiuso il collegamento, il programma non ancora"; else if (st >= 6 && c.Stato < 6) t = "collegamento chiuso";
+          if (st == 5) t = esatto ? null : "collegato"; else if (st == 8) t = "l apparecchio ha chiuso il collegamento, il programma non ancora"; else if (st >= 6 && c.Stato < 6 && !esatto) t = "collegamento chiuso";
           c.Stato = st; if (t != null) Stato(c, ora, t);
         }
-        if (st == 11 || st == 12 || st == 1) { coll.Remove(k); continue; }
-        c.Visto = giro; if (st >= 5 && st <= 8) Dati(c, ref r, ora, nomi.ContainsKey(c.Ip));
+        if (finita) { if (c.Chiusa == VIVA) c.Chiusa = ora; continue; }
+        c.Stato = st; c.Chiusa = VIVA; c.Visto = giro;
+        if (!esatto && st >= 5 && st <= 8) Dati(c, ref r, ora, dispU.Contains(r.ra));
       }
       List<string> via = null;
-      foreach (var kv in coll) if (kv.Value.Visto != giro) { if (via == null) via = new List<string>(); via.Add(kv.Key); }
-      if (via != null) foreach (var k in via) { var c = coll[k]; if (c.Stato == 3) Stato(c, ora, "collegamento NON riuscito (nessuna risposta)"); else if (c.Stato == 5 || c.Stato == 8) Stato(c, ora, "collegamento chiuso"); coll.Remove(k); }
+      foreach (var kv in coll) {
+        var c = kv.Value; if (c.Visto == giro) continue;
+        if (c.Chiusa == VIVA) { c.Chiusa = ora; if (c.Stato == 3) { if (!c.Riprova) Stato(c, ora, "collegamento NON riuscito (nessuna risposta)"); } else if (!esatto && (c.Stato == 5 || c.Stato == 8)) Stato(c, ora, "collegamento chiuso"); }
+        else if ((ora - c.Chiusa).TotalSeconds > 10) { if (via == null) via = new List<string>(); via.Add(kv.Key); }   // resta 10 secondi: gli ultimi eventi arrivano dopo
+      }
+      if (via != null) foreach (var k in via) coll.Remove(k);
     }
   }
   static void Dati(Coll c, ref Riga r, DateTime ora, bool disp) {
+    if (SoloTabella) { Negato = true; return; }
     if (!c.Misura) { uint e = SetPerTcpConnectionEStats(ref r, 1, acceso, 0, 1, 0); if (e == 5) Negato = true; if (e != 0) return; c.Misura = true; }
     byte[] d = new byte[96]; if (GetPerTcpConnectionEStats(ref r, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, d, 0, 96) != 0) return;
-    long o = BitConverter.ToInt64(d, 0) - c.Out, i = BitConverter.ToInt64(d, 16) - c.In;
+    long o = BitConverter.ToInt64(d, 0) - c.MisOut, i = BitConverter.ToInt64(d, 16) - c.MisIn;
     if (o <= 0 && i <= 0) return;
-    c.Out += o; c.In += i; if (o == 1 && i <= 1) return;  // un byte = solo controllo che il collegamento sia vivo
-    if (o > 0) c.UltOut = ora; if (i > 0) { c.UltIn = o > 0 ? ora.AddMilliseconds(1) : ora; }
-    var u = c.Ult; bool stesso = u != null && (ora - u.A).TotalSeconds <= 1.5 && (!disp || (o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0));
-    if (stesso) { u.A = ora; u.Out += o; u.In += i; } else { u = new Fatto { Da = ora, A = ora, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Out = o, In = i }; c.Ult = u; Metti(u); }
-    if (o >= 10) c.Richiesta = ora;
-    if (u.In >= 50 && i > 0) { c.Risposta = o > 0 ? ora.AddMilliseconds(1) : ora; c.UltRisposta = (int)u.In; }
+    c.MisOut += o; c.MisIn += i; Scambio(c, ora, o, i, disp, 1.5);
   }
-  public static Coll[] Situazione() { lock (coll) { var l = new List<Coll>(); foreach (var c in coll.Values) l.Add(c.Copia()); return l.ToArray(); } }
+  public static Coll[] Situazione() { lock (coll) { var l = new List<Coll>(); foreach (var c in coll.Values) if (c.Chiusa == VIVA) l.Add(c.Copia()); return l.ToArray(); } }
   public static uint ChiAscolta(int porta) { uint p; return ascolto.TryGetValue(porta, out p) ? p : 0; }
-  public static Fatto[] Fatti(DateTime da, DateTime a) { lock (fatti) { var l = new List<Fatto>(); foreach (var f in fatti) if (f.A >= da && f.Da <= a) l.Add(f); return l.ToArray(); } }
+  public static Fatto[] Fatti(DateTime da, DateTime a) {
+    var l = new List<Fatto>(); lock (fatti) { foreach (var e in new[] { fatti, altri }) foreach (var f in e) if (f.A >= da && f.Da <= a) l.Add(f); }
+    l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
+  }
   static void Battito() {
     var pg = new Ping(); int g = 0;
     while (true) {
@@ -4471,6 +4564,71 @@ public static class RegNet {
     string s = BitConverter.ToString(m, 0, 6); if (s == "00-00-00-00-00-00") return;
     if (b.Mac != null && b.Mac != s) { b.MacPrima = b.Mac; Metti(new Fatto { Da = ora, A = ora, Ip = b.Ip, Testo = "a questo indirizzo adesso risponde un ALTRO apparecchio (scheda " + s + ", prima " + b.Mac + ")" }); Novita.Enqueue(new string[] { "mac", b.Nome, b.Ip, "0", b.Mac + " -> " + s }); }
     b.Mac = s;
+  }
+}
+// Ogni invio e ogni ricezione dei programmi di cassa con l ora esatta: sono gli eventi di rete di Windows, gli stessi che usa "Monitoraggio risorse".
+// Non dicono il contenuto, solo chi, quando e quanti byte. Se non si puo (utente non amministratore) RegNet guarda i contatori dei collegamenti.
+public static class RegEtw {
+  [StructLayout(LayoutKind.Sequential)] struct Prop {
+    public uint Dim, Prov; public ulong Storia; public long Ora; public Guid Id; public uint Orologio, Flag;
+    public uint DimBuf, MinBuf, MaxBuf, MaxFile, Modo, Svuota, Attiva; public int Eta; public uint Num, Liberi, Persi, Scritti, PersiLog, PersiRt; public IntPtr Thread; public uint OffFile, OffNome; }
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern uint StartTraceW(out ulong h, string nome, IntPtr p);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern uint ControlTraceW(ulong h, string nome, IntPtr p, uint cosa);
+  [DllImport("advapi32.dll")] static extern uint EnableTraceEx2(ulong h, ref Guid prov, uint cosa, byte livello, ulong uno, ulong tutti, uint attesa, IntPtr par);
+  [DllImport("advapi32.dll")] static extern ulong OpenTraceW(IntPtr f);
+  [DllImport("advapi32.dll")] static extern uint ProcessTrace(ulong[] h, uint n, IntPtr da, IntPtr a);
+  [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate void Richiamo(IntPtr r);
+  public const string Nome = "Negozio rete cassa";
+  public static volatile bool Attivo = false; public static uint Errore = 0;
+  static Richiamo richiamo = new Richiamo(Evento); static volatile bool aperta = false; static volatile int visti = 0;
+  static readonly uint io = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+  // sta sempre attento che gli eventi arrivino davvero; se la sessione si ferma la riaccende
+  public static void Avvia() {
+    var t = new Thread(() => {
+      int no = 0;
+      while (true) {
+        try { if (!aperta) Accendi(); Attivo = aperta && Aspetta(8000); if (!Attivo) { no++; Ferma(); } else no = 0; } catch { Attivo = false; }
+        if (Errore == 5) return;   // non amministratore
+        Thread.Sleep(Attivo ? 300000 : Math.Min(300000, 5000 + no * 20000));
+      }
+    }); t.IsBackground = true; t.Start();
+  }
+  static IntPtr Prepara() {
+    int n = Marshal.SizeOf(typeof(Prop)), tot = n + 2048; IntPtr p = Marshal.AllocHGlobal(tot); for (int i = 0; i < tot; i++) Marshal.WriteByte(p, i, 0);
+    var x = new Prop(); x.Dim = (uint)tot; x.Flag = 0x20000; x.Orologio = 1; x.DimBuf = 64; x.MinBuf = 4; x.MaxBuf = 32; x.Modo = 0x100; x.Svuota = 1; x.OffNome = (uint)n; x.OffFile = (uint)n + 1024;
+    Marshal.StructureToPtr(x, p, false); return p;
+  }
+  static uint Comando(uint cosa) { IntPtr p = Prepara(); uint e = ControlTraceW(0, Nome, p, cosa); Marshal.FreeHGlobal(p); return e; }
+  public static void Ferma() { Attivo = false; Comando(1); }
+  static void Accendi() {
+    if (IntPtr.Size != 8) { Errore = 5; return; }
+    Comando(1); ulong s;
+    IntPtr p = Prepara(); Errore = StartTraceW(out s, Nome, p); Marshal.FreeHGlobal(p); if (Errore != 0) return;
+    var g = new Guid("7dd42a49-5329-4832-8dfd-43d979153a88");
+    Errore = EnableTraceEx2(s, ref g, 1, 4, 0x30, 0, 0, IntPtr.Zero); if (Errore != 0) { Comando(1); return; }
+    // EVENT_TRACE_LOGFILEW a 64 bit: nome della sessione a 8, modo a 28, funzione da chiamare a 424
+    IntPtr f = Marshal.AllocHGlobal(448); for (int i = 0; i < 448; i++) Marshal.WriteByte(f, i, 0);
+    Marshal.WriteIntPtr(f, 8, Marshal.StringToHGlobalUni(Nome)); Marshal.WriteInt32(f, 28, 0x10000100); Marshal.WriteIntPtr(f, 424, Marshal.GetFunctionPointerForDelegate(richiamo));
+    ulong h = OpenTraceW(f); if (h == ulong.MaxValue) { Errore = 1; Comando(1); return; }
+    aperta = true;
+    var t = new Thread(() => { ProcessTrace(new ulong[] { h }, 1, IntPtr.Zero, IntPtr.Zero); aperta = false; Attivo = false; }); t.IsBackground = true; t.Start();
+  }
+  // gli eventi arrivano con 1-3 secondi di ritardo: mi collego con me stesso, e quando vedo il mio evento tutto quello che e successo prima e gia arrivato
+  public static bool Aspetta(int maxMs) {
+    if (!aperta) return false; int prima = visti;
+    try { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); using (var c = new TcpClient()) { c.Connect((IPEndPoint)l.LocalEndpoint); c.GetStream().Write(new byte[7], 0, 7); } l.Stop(); } catch { return false; }
+    Comando(3);
+    for (int i = 0; i < maxMs / 50; i++) { if (visti != prima) { Thread.Sleep(200); return true; } Thread.Sleep(50); }
+    return false;
+  }
+  static int Pt(IntPtr d, int o) { return (Marshal.ReadByte(d, o) << 8) | Marshal.ReadByte(d, o + 1); }
+  static void Evento(IntPtr r) {
+    try {
+      int id = (ushort)Marshal.ReadInt16(r, 40); if (id < 10 || id > 16) return;
+      if ((ushort)Marshal.ReadInt16(r, 86) < 20) return; IntPtr d = Marshal.ReadIntPtr(r, 96);
+      uint pid = (uint)Marshal.ReadInt32(d); if (pid == io) { visti++; return; }
+      RegNet.Evento(id, pid, (uint)Marshal.ReadInt32(d, 4), (uint)Marshal.ReadInt32(d, 8), Pt(d, 16), (uint)Marshal.ReadInt32(d, 12), Pt(d, 18), DateTime.FromFileTime(Marshal.ReadInt64(r, 16)));
+    } catch { }
   }
 }
 '@
@@ -4557,7 +4715,7 @@ function AggiornaRete {
         if (-not $bersagli.ContainsKey($e[1])) { $b = New-Object RegNet+Bers; $b.Ip = $e[1]; $bersagli[$e[1]] = $b }
         $bersagli[$e[1]].Nome = $e[0]; if (-not $l.Contains($bersagli[$e[1]])) { [void]$l.Add($bersagli[$e[1]]) }
     }
-    [RegNet]::Nomi = $nomi
+    [RegNet]::Dispositivi($nomi)
     [RegNet]::Bersagli = [RegNet+Bers[]]@($l.ToArray())
 }
 function ChiE($ip, $porta) {
@@ -4597,6 +4755,10 @@ function Attese {
     foreach ($c in [RegNet]::Situazione()) {
         $dal = $null; $cosa = 'risposta'; $q = $null; $min = 1
         if ($c.Stato -eq 3) { $dal = $c.Nato; $cosa = 'collegamento'; $q = ChiE $c.Ip $c.Porta }
+        elseif ($c.Stato -eq 5 -and [RegNet]::Negato -and -not [RegNet]::Esatto) {
+            # utente non amministratore: vedo solo che il collegamento e aperto
+            $q = ChiE $c.Ip $c.Porta; if ($q.Tipo -in 'POS', 'PAYPOD') { $dal = $c.Nato }
+        }
         elseif ($c.Stato -eq 5 -and $c.Out -gt 0) {
             $q = ChiE $c.Ip $c.Porta
             # il POS risponde subito "ricevuto" (pochi byte) e solo dopo manda l esito: conta l esito. Un apparecchio non in elenco puo essere il POS
@@ -4610,50 +4772,81 @@ $ORDINE = @{ POS = 1; SQL = 2; STAMPANTE = 3; PAYPOD = 3; ALTRO = 4; RETE = 4; L
 # quale attesa ha a che fare con il blocco cominciato alle $t0 (la richiesta parte poco prima che la finestra si fermi).
 # $largo: quando l inizio vero non si sa (segnalato, Task Manager) guardo piu indietro
 function AttesaDelBlocco($lista, $t0, $largo) {
-    @($lista | Where-Object { $_.Dal -le $t0.AddSeconds(8) -and $_.Dal -ge $t0.AddSeconds($(if ($_.Tipo -in 'POS', 'PAYPOD') { -120 } elseif ($largo -and $_.Tipo -notin 'INTERNET', 'LOCALE') { -90 } else { -10 })) } |
+    @($lista | Where-Object { $_ -and $_.Dal -le $t0.AddSeconds(8) -and $_.Dal -ge $t0.AddSeconds($(if ($_.Tipo -in 'POS', 'PAYPOD') { -120 } elseif ($largo -and $_.Tipo -notin 'INTERNET', 'LOCALE') { -90 } else { -10 })) } |
         Sort-Object { $ORDINE[$_.Tipo] }, { [math]::Abs(($_.Dal - $t0).TotalSeconds) }) | Select-Object -First 1
 }
-# ha risposto, intanto?
+# ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     if (-not $b.Attesa) { $b.Attesa = AttesaDelBlocco @(Attese) $b.Inizio ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
-    if (-not $a -or $a.Risposta) { return }
-    $min = $a.Min; if ($a.Tipo -eq 'POS') { $min = 40 }
-    if ([RegNet]::Nomi.ContainsKey($a.Ip) -or $min -gt 1) {
-        foreach ($f in [RegNet]::Fatti($a.Dal, (Get-Date))) {
-            if ($f.Ip -ne $a.Ip -or $f.Porta -ne $a.Porta) { continue }
-            if ($a.Cosa -eq 'collegamento' -and $f.Testo -eq 'collegato' -and $f.Da -ge $a.Dal) { $a.Cosa = 'risposta' }
-            if ($f.In -ge $min -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) { $a.Risposta = $f.A; $a.Byte = $f.In; return }
-            if ($f.Testo -like '*chiuso*' -and $f.Da -gt $a.Dal) { $a.Chiuso = $f.Da }
+    if (-not $a) { return }
+    $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
+    if ([RegNet]::Nomi.ContainsKey($a.Ip) -or $a.Min -gt 1) {
+        $min = $a.Min; if ($a.Tipo -eq 'POS') { $min = 40 }
+        foreach ($f in [RegNet]::Fatti($a.Dal, $fine)) {
+            if ($f.Ip -ne $a.Ip -or ($f.Porta -and $f.Porta -ne $a.Porta)) { continue }
+            if ($f.Testo) {
+                if ($a.Cosa -eq 'collegamento' -and $f.Testo -like 'collegato*' -and $f.Da -ge $a.Dal) { $a.Cosa = 'risposta' }
+                if ($f.Testo -like 'collegamento*' -and $f.Da -gt $a.Dal -and -not $a.Chiuso) { $a.Chiuso = $f.Da }
+            } elseif ($f.Max -ge $min -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) { if (-not $a.Risposta -or $f.A -gt $a.Risposta) { $a.Risposta = $f.A; $a.Byte = $f.In } }
         }
-    } else {
+    } elseif (-not $a.Risposta) {
         $c = @([RegNet]::Situazione() | Where-Object { $_.Ip -eq $a.Ip -and $_.Porta -eq $a.Porta -and $_.Locale -eq $a.Locale }) | Select-Object -First 1
-        if (-not $c) { if (-not $a.Chiuso) { $a.Chiuso = Get-Date } }
-        elseif ($c.UltIn -gt $a.Dal) { $a.Risposta = $c.UltIn; $a.Byte = $c.In }
-        elseif ($c.Stato -eq 5 -and $a.Cosa -eq 'collegamento') { $a.Cosa = 'risposta' }
+        if ($c) { if ($c.UltIn -gt $a.Dal) { $a.Risposta = $c.UltIn; $a.Byte = $c.In } elseif ($c.Stato -eq 5 -and $a.Cosa -eq 'collegamento') { $a.Cosa = 'risposta' } }
+        elseif (-not $a.Chiuso) {
+            $x = @([RegNet]::Fatti($a.Dal, $fine) | Where-Object { -not $_.Testo -and $_.Ip -eq $a.Ip -and $_.Porta -eq $a.Porta -and $_.Locale -eq $a.Locale -and $_.In -gt 0 -and $_.A -gt $a.Dal }) | Select-Object -Last 1
+            if ($x) { $a.Risposta = $x.A; $a.Byte = $x.In } else { $a.Chiuso = $(if ($fine -lt (Get-Date)) { $fine } else { Get-Date }) }
+        }
     }
+    # senza gli eventi esatti l esito puo sfuggire: TS Retail chiude il collegamento subito dopo averlo ricevuto
+    if (-not [RegNet]::Esatto -and $a.Tipo -eq 'POS' -and $a.Chiuso -and -not $a.Risposta) { $a.Risposta = $a.Chiuso; $a.Byte = -1 }
+}
+# domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
+function Dialogo($da, $a) {
+    $x = @([RegNet]::Fatti($da.AddSeconds(-2), $a.AddSeconds(1)) | Where-Object { -not $_.Testo -and [RegNet]::Nomi.ContainsKey($_.Ip) })
+    foreach ($g in @($x | Group-Object Ip | Sort-Object Count -Descending)) {
+        $f = @($g.Group); if ($f.Count -lt 6) { continue }
+        $buco = 0; $u = $da; foreach ($y in $f) { $buco = [math]::Max($buco, ($y.Da - $u).TotalSeconds); if ($y.A -gt $u) { $u = $y.A } }
+        $buco = [math]::Max($buco, ($a - $u).TotalSeconds)
+        if ($buco -le 6 -and @($f | Where-Object { $_.In -gt 0 }).Count -ge 3) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $f.Count } }
+    }
+}
+# TS Retail aspetta il POS o la cassa automatica e nessuno ha ancora risposto: di solito e il cliente che paga
+function AttesaCliente($b) {
+    $a = $b.Attesa
+    if ($a) { return ($a.Cosa -eq 'risposta' -and -not $a.Risposta -and -not $a.Chiuso -and ($a.Tipo -in 'POS', 'PAYPOD' -or $a.Min -gt 1)) }
+    $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
 # --- COLPA PROBABILE: una riga che dice dove guardare, e perche ---
-function H($t) { $t.ToString('HH:mm:ss') }
+function OraDi($t) { ([datetime]$t).ToString('HH:mm:ss') }
 # SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
 function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
+# il PC era al limite durante il blocco? Processore, disco e memoria sono misurati ogni 2 secondi
+function PcLento($b, $fine) {
+    $m = [RegPc]::Media($b.Inizio, $fine); $l = @()
+    if ($m[5] -eq 0) { return '' }
+    if ($m[0] -ge 90 -and $b.Cpu -lt 50) { $l += 'processore al ' + $m[0] + '%' + $(if ($b.TopCpu) { ', lo usava di piu ' + $b.TopCpu } else { '' }) }
+    if ($m[2] -ge 90) { $l += 'disco occupato al ' + $m[2] + '%' + $(if ($b.TopDisco) { ', lo usava di piu ' + $b.TopDisco } else { '' }) }
+    if ($m[4] -ge 0 -and ($m[4] -lt 250 -or $m[4] / [math]::Max(1, [RegPc]::RamTot) -lt 0.03)) { $l += 'memoria quasi finita (liberi ' + $m[4] + ' MB su ' + [RegPc]::RamTot + ')' }
+    if ($l.Count) { 'il PC era al limite: ' + ($l -join '; ') + '.' } else { '' }
+}
 function Verdetto($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
     # ultimo esito del POS (anche poco prima del blocco) e se dopo TS Retail ha parlato con la stampante
     $pos = $null; $st = $null
-    foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds(-60), $fine)) {
+    foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds($(if ($b.Tipo -in 'nr', 'ferma') { -60 } else { -300 })), $fine)) {
         if ($f.Testo) { continue }
-        if ($f.In -ge 40 -and (ChiE $f.Ip $f.Porta).Tipo -eq 'POS') { $pos = $f; $st = $null }
+        if ($f.Max -ge 40 -and (ChiE $f.Ip $f.Porta).Tipo -eq 'POS') { $pos = $f; $st = $null }
         elseif ($pos -and -not $st -and $f.Out -ge 5 -and $f.Da -ge $pos.Da -and (ChiE $f.Ip $f.Porta).Tipo -eq 'STAMPANTE') { $st = $f }
     }
     $conPos = ''
     if ($pos) {
-        $conPos = ' Il POS aveva mandato l esito alle ' + (H $pos.A) + ' (' + $pos.In + ' byte)'
-        if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (H $st.Da) + '.' }
-        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { $conPos += '.' }
+        $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'
+        if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (OraDi $st.Da) + '.' }
+        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
@@ -4665,22 +4858,24 @@ function Verdetto($s, $b) {
         $r.Colpa = $(if ($nomi[$a.Tipo]) { $nomi[$a.Tipo] } else { 'APPARECCHIO ' + $a.Ip })
         if ($spento -or $a.Cosa -eq 'collegamento') {
             $r.Colpa = 'RETE / ' + $r.Colpa
-            $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (H $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $conPos
+            $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (OraDi $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $conPos
             return $r
         }
         switch ($a.Tipo) {
-            'POS' { $r.Perche = $prog + ' ha mandato l importo al POS alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' + $(if ($bs -and $bs.HaRisposto) { ' (il POS e acceso e in rete)' } else { '' }) + '. O il cliente stava ancora pagando, o il POS si e fermato.' }
+            'POS' {
+                $r.Perche = $prog + ' ha mandato l importo al POS alle ' + (OraDi $a.Dal) + $(if ($a.Chiuso) { ', poi alle ' + (OraDi $a.Chiuso) + ' (dopo ' + $da + ' secondi) il collegamento si e chiuso e il POS non ha mandato l esito' } else { ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' }) + $(if ($bs -and $bs.HaRisposto) { ' (il POS e acceso e in rete)' } else { '' }) + '. O il cliente non ha finito di pagare, o il POS si e fermato.'
+            }
             'SQL' {
-                $r.Perche = $prog + ' ha chiesto qualcosa al ' + $a.Nome + ' alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.'
+                $r.Perche = $prog + ' ha chiesto qualcosa al ' + $a.Nome + ' alle ' + (OraDi $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.'
                 $bl = SqlDiQui $b
                 if ($bl) { $r.Perche += ' ' + $bl } elseif (-not $sqlQui) { $r.Perche += ' Guarda se nello stesso momento un altra cassa era bloccata, e i problemi del PC principale (4 > 5).' }
             }
-            default { $r.Perche = $prog + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (H $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' + $(if ($a.Tipo -eq 'RETE') { ' E il POS? Mettilo in elenco: opzione 3, poi 2.' } else { '' }) }
+            default { $r.Perche = $prog + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (OraDi $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' + $(if ($a.Tipo -eq 'RETE') { ' E il POS? Mettilo in elenco: opzione 3, poi 2.' } else { '' }) }
         }
         $r.Perche += $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
         return $r
     }
-    if ($a -and $a.Risposta) {
+    if ($a -and $a.Risposta -and ($a.Tipo -notin 'SQL', 'INTERNET', 'LOCALE' -or ($a.Risposta - $a.Dal).TotalSeconds -ge 3)) {
         $dopo = ($fine - $a.Risposta).TotalSeconds; $att = [int]($a.Risposta - $a.Dal).TotalSeconds
         $max = @{ POS = 300; PAYPOD = 600; STAMPANTE = 20; ALTRO = 120; RETE = 120 }[$a.Tipo]
         if ($b.Esito -eq 'ripartito' -and $dopo -le 6 -and $max -and $att -le $max) {
@@ -4689,13 +4884,23 @@ function Verdetto($s, $b) {
             return $r
         }
         if ($b.Esito -eq 'ripartito' -and $dopo -le 6) {
-            $r.Colpa = $(if ($a.Tipo -eq 'SQL') { 'DATABASE' } else { [string]$a.Tipo }); $r.Perche = $prog + ' ha aspettato ' + $att + ' secondi la risposta di "' + $a.Nome + '", poi e ripartito.'
+            $r.Colpa = $(if ($a.Tipo -eq 'SQL') { 'DATABASE' } elseif ($a.Tipo -eq 'LOCALE') { 'PROGRAMMA LOCALE' } elseif ($a.Tipo -in 'ALTRO', 'RETE') { 'APPARECCHIO ' + $a.Ip } else { [string]$a.Tipo }); $r.Perche = $prog + ' ha aspettato ' + $att + ' secondi la risposta di "' + $a.Nome + '", poi e ripartito.'
             $bl = SqlDiQui $b; if ($bl) { $r.Perche += ' ' + $bl }
             return $r
         }
-        $r.Perche = '"' + $a.Nome + '" ha risposto alle ' + (H $a.Risposta) + ' (' + $a.Byte + ' byte), ma ' + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
-        if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (H $st.Da) + '.' } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
+        $r.Perche = '"' + $a.Nome + $(if ($a.Byte -lt 0) { '" ha chiuso il collegamento alle ' + (OraDi $a.Risposta) + ' (di solito succede dopo l esito, ' + $att + ' secondi dopo la richiesta), ma ' } else { '" ha risposto alle ' + (OraDi $a.Risposta) + ' (' + $a.Byte + ' byte, dopo ' + $att + ' secondi), ma ' }) + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
+        if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (OraDi $st.Da) + '.' } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
         return $r
+    }
+    # parlava di continuo con un apparecchio fino alla fine
+    if ($b.Tipo -in 'nr', 'ferma') {
+        $d = Dialogo $b.Inizio $fine
+        if ($d) {
+            $sec = [int]($fine - $b.Inizio).TotalSeconds; $max = @{ POS = 300; PAYPOD = 600; STAMPANTE = 20; ALTRO = 60 }[$d.Tipo]
+            $r.Colpa = $(if ($d.Tipo -eq 'ALTRO') { 'APPARECCHIO ' + $d.Ip } else { $d.Tipo }); $r.Normale = ($b.Esito -eq 'ripartito' -and $sec -le $max)
+            $r.Perche = $prog + ' e rimasto fermo ' + $sec + ' secondi mentre parlava di continuo con "' + $d.Nome + '" (' + $d.Volte + ' scambi)' + $(if ($d.Tipo -eq 'PAYPOD') { ': aspettava che il cliente finisse di pagare' } elseif ($d.Tipo -eq 'STAMPANTE') { ': la stampante e lenta' } else { '' }) + '.'
+            return $r
+        }
     }
     $bl = SqlDiQui $b
     if ($bl) { $r.Colpa = 'DATABASE'; $r.Perche = $prog + ' aspettava il database: ' + $bl + $conPos; return $r }
@@ -4708,7 +4913,7 @@ function Verdetto($s, $b) {
         if ($b.Tipo -eq 'segnalato') { $r.Colpa = 'DA VEDERE'; $r.Perche = $come + ' Guarda la foto e la cronologia qui sotto.' + $conPos; return $r }
         $r.Perche = $come + ' Non aspettava POS, stampante, Paypod ne database.' + $conPos; return $r
     }
-    $pc = $b.PcLento
+    $pc = PcLento $b $fine
     if ($pc -and $b.Cpu -lt 50) { $r.Colpa = 'PC LENTO'; $r.Perche = $pc + $conPos; return $r }
     if ($b.Cpu -ge 60) { $r.Perche = $prog + ' stava lavorando da solo (usava il ' + $b.Cpu + '% di un processore), senza aspettare nessuno: calcolo troppo lungo o ciclo infinito.' + $conPos; return $r }
     if ($b.Cpu -ge 0) { $r.Perche = $prog + ' era fermo da solo: non aspettava POS, stampante, Paypod ne database (CPU ' + $b.Cpu + '%). Il blocco e dentro il programma.' + $conPos }
@@ -4739,30 +4944,22 @@ function LogProgramma($b) {
     if ($out.Count) { Set-Content -LiteralPath (Join-Path $b.Cart 'log_programma.txt') -Value $out -Encoding UTF8 }
     $b.Log = @($file | ForEach-Object { $_.Name + ' (' + $_.LastWriteTime.ToString('HH:mm:ss') + ')' })
 }
-# CPU, memoria e disco del PC, e quanto lavora il programma, in 2 secondi
+# chi usa processore e disco adesso (2 secondi), e come stava il PC durante il blocco
 function FotoPc($s, $b) {
-    $d0 = Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
     $t0 = Get-Date; $prima = @{}; foreach ($q in Get-Process) { $prima[$q.Id] = $q.TotalProcessorTime.TotalMilliseconds }
+    $io0 = @{}; foreach ($q in Get-CimInstance Win32_Process -Property ProcessId, ReadTransferCount, WriteTransferCount) { $io0[[int]$q.ProcessId] = [double]$q.ReadTransferCount + [double]$q.WriteTransferCount }
     Start-Sleep -Seconds 2
     $dopo = @(Get-Process); $ms = ((Get-Date) - $t0).TotalMilliseconds; $n = [Environment]::ProcessorCount
-    $d1 = Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
-    $u = @(foreach ($q in $dopo) { if ($prima.ContainsKey($q.Id)) { [pscustomobject]@{ Id = $q.Id; Nome = $q.ProcessName; Cpu = [math]::Round(($q.TotalProcessorTime.TotalMilliseconds - $prima[$q.Id]) / $ms / $n * 100, 1); Ram = [math]::Round($q.WorkingSet64 / 1MB) } } })
-    $tot = [math]::Min(100, [math]::Round(($u | Measure-Object Cpu -Sum).Sum))
-    $mio = @($u | Where-Object { $_.Id -eq $s.P.Id }) | Select-Object -First 1
-    if ($mio) { $b.Cpu = [math]::Round($mio.Cpu * $n) }
-    $os = Get-CimInstance Win32_OperatingSystem
-    $lib = [math]::Round($os.FreePhysicalMemory / 1KB); $ram = [math]::Round($os.TotalVisibleMemorySize / 1KB)
-    $disco = -1; $ib = [double]$d1.PercentIdleTime_Base - [double]$d0.PercentIdleTime_Base
-    if ($d0 -and $d1 -and $ib -gt 0) { $disco = [math]::Max(0, [math]::Min(100, [math]::Round(100 - (([double]$d1.PercentIdleTime - [double]$d0.PercentIdleTime) / $ib * 100)))) }
-    $top = @($u | Sort-Object Cpu -Descending | Select-Object -First 5)
-    $altro = @($top | Where-Object { $_.Id -ne $s.P.Id }) | Select-Object -First 1
-    $lento = @()
-    if ($tot -ge 92 -and $altro -and $altro.Cpu -ge 25) { $lento += 'processore al ' + $tot + '%, il programma che lo usa di piu e ' + $altro.Nome + ' (' + $altro.Cpu + '%)' }
-    if ($lib -lt 300 -or $lib / $ram -lt 0.04) { $lento += 'memoria quasi finita (liberi ' + $lib + ' MB su ' + $ram + ')' }
-    if ($disco -ge 97) { $lento += 'disco occupato al ' + $disco + '%' }
-    if ($lento.Count) { $b.PcLento = 'il PC era al limite: ' + ($lento -join '; ') + '.' }
-    $b.Pc = @(('CPU totale ' + $tot + '%, RAM libera ' + $lib + ' MB su ' + $ram + ' MB' + $(if ($disco -ge 0) { ', disco occupato ' + $disco + '%' } else { '' }) + ', C libero ' + [math]::Round((Get-PSDrive C).Free / 1GB, 1) + ' GB'),
-        ('Programmi che usano piu CPU: ' + (@($top | ForEach-Object { $_.Nome + ' ' + $_.Cpu + '%' }) -join ', ')))
+    $u = @(foreach ($q in $dopo) { if ($prima.ContainsKey($q.Id)) { [pscustomobject]@{ Id = $q.Id; Nome = $q.ProcessName; Cpu = [math]::Round(($q.TotalProcessorTime.TotalMilliseconds - $prima[$q.Id]) / $ms / $n * 100, 1) } } })
+    $io = @(foreach ($q in Get-CimInstance Win32_Process -Property ProcessId, Name, ReadTransferCount, WriteTransferCount) { if ($io0.ContainsKey([int]$q.ProcessId)) { [pscustomobject]@{ Id = [int]$q.ProcessId; Nome = $q.Name -replace '\.exe$'; MB = [math]::Round(([double]$q.ReadTransferCount + [double]$q.WriteTransferCount - $io0[[int]$q.ProcessId]) / 1MB / ($ms / 1000), 1) } } })
+    $top = @($u | Sort-Object Cpu -Descending | Select-Object -First 5); $tio = @($io | Sort-Object MB -Descending | Where-Object { $_.MB -ge 0.1 } | Select-Object -First 4)
+    $x = @($top | Where-Object { $_.Id -ne $s.P.Id }) | Select-Object -First 1; if ($x -and $x.Cpu -ge 10) { $b.TopCpu = $x.Nome + ' (' + $x.Cpu + '%)' }
+    if ($tio.Count) { $b.TopDisco = $tio[0].Nome + ' (' + $tio[0].MB + ' MB al secondo)' }
+    $m = [RegPc]::Media($b.Inizio, (Get-Date)); $m0 = [RegPc]::Media($b.Inizio.AddMinutes(-10), $b.Inizio)
+    $b.Pc = @(('Durante il blocco: processore ' + $m[0] + '% in media (massimo ' + $m[1] + '%), disco occupato ' + $m[2] + '% (massimo ' + $m[3] + '%), memoria libera almeno ' + $m[4] + ' MB su ' + [RegPc]::RamTot + ' MB, C libero ' + [math]::Round((Get-PSDrive C).Free / 1GB, 1) + ' GB'),
+        ('Nei 10 minuti prima: processore ' + $m0[0] + '%, disco occupato ' + $m0[2] + '%, memoria libera almeno ' + $m0[4] + ' MB'),
+        ('Programmi che usano piu processore: ' + (@($top | ForEach-Object { $_.Nome + ' ' + $_.Cpu + '%' }) -join ', ')))
+    if ($tio.Count) { $b.Pc += 'Programmi che leggono e scrivono di piu: ' + (@($tio | ForEach-Object { $_.Nome + ' ' + $_.MB + ' MB/s' }) -join ', ') }
     $al = @(foreach ($e in ([RegFin]::Principali()).GetEnumerator()) { if ($e.Key -ne $s.P.Id -and [RegFin]::NonRisponde($e.Value)) { (Get-Process -Id $e.Key).ProcessName } })
     if ($al.Count) { $b.Pc += 'Altri programmi bloccati nello stesso momento: ' + ($al -join ', ') }
     $sq = @(Get-Service -Name 'MSSQL*' | ForEach-Object { $_.Name + ' ' + $_.Status }); if ($sq.Count) { $b.Pc += 'SQL su questo PC: ' + ($sq -join ', ') }
@@ -4776,6 +4973,7 @@ function SqlAdessoDaSystem {
     @()
 }
 function EventiWindows($s, $da) {
+    if ($s.Nato -and $s.Nato -gt $da) { $da = $s.Nato }
     # errori di Windows; quelli del programma di cassa interi (servono a chi lo ha scritto)
     $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2; StartTime = $da } -MaxEvents 12)
     foreach ($e in $ev) {
@@ -4806,9 +5004,12 @@ function Cronologia($s, $b, $fine) {
     $da = $b.Inizio.AddMinutes(-3); $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $v = New-Object System.Collections.Generic.List[object]
     foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($x.Elem) { '  -> ' + $x.Elem } else { '' }) }) }
-    $altri = 0
-    foreach ($f in [RegNet]::Fatti($da, $fine)) {
+    $altri = 0; $fatti = @([RegNet]::Fatti($da, $fine)); $quanti = @{}; $visti = @{}; $saltati = @{}
+    foreach ($f in $fatti) { if (-not $f.Testo) { $quanti[$f.Ip] = 1 + [int]$quanti[$f.Ip] } }
+    foreach ($f in $fatti) {
         $q = ChiE $f.Ip $f.Porta; $disp = [RegNet]::Nomi.ContainsKey($f.Ip)
+        # un apparecchio interrogato di continuo (es. Paypod ogni mezzo secondo): solo le prime 6 righe e le ultime 30
+        if ($disp -and -not $f.Testo) { $visti[$f.Ip] = 1 + [int]$visti[$f.Ip]; if ($quanti[$f.Ip] -gt 40 -and $visti[$f.Ip] -gt 6 -and $visti[$f.Ip] -le $quanti[$f.Ip] - 30) { if (-not $saltati[$f.Ip]) { $saltati[$f.Ip] = 1; $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ... domande e risposte continue con ' + $q.Nome + ' (' + ($quanti[$f.Ip] - 36) + ' righe saltate)' }) }; continue } }
         # database, Internet e programmi locali parlano di continuo: solo da 20 secondi prima del blocco, e non piu di 30 righe
         if (-not $disp -and -not ($f.Testo -match 'NON|ALTRO')) { if ($f.A -lt $b.Inizio.AddSeconds(-20)) { continue }; $altri++; if ($altri -gt 30) { continue } }
         $chi = $q.Nome + $(if ($f.Porta) { ' (' + $f.Ip + ':' + $f.Porta + ')' } else { ' (' + $f.Ip + ')' })
@@ -4817,7 +5018,7 @@ function Cronologia($s, $b, $fine) {
         elseif ($f.Out -gt 0 -and $f.In -gt 0) { $t = $chiParla + ' <-> ' + $chi + ': mandati ' + $f.Out + ', ricevuti ' + $f.In + ' byte' }
         elseif ($f.Out -gt 0) { $t = $chiParla + ' --> ' + $chi + ': ' + $f.Out + ' byte' }
         else { $t = $chi + ' --> ' + $chiParla + ': ' + $f.In + ' byte' }
-        if (($f.A - $f.Da).TotalSeconds -ge 3) { $t += ' (fino alle ' + (H $f.A) + ')' }
+        if (($f.A - $f.Da).TotalSeconds -ge 3) { $t += ' (fino alle ' + (OraDi $f.A) + ')' }
         $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ' + $t })
     }
     $v.Add([pscustomobject]@{ T = $b.Inizio; R = '******  ' + $b.Motivo })
@@ -4833,7 +5034,7 @@ function ScriviRapporto($s, $b) {
     $r.Add('')
     $r.Add('Negozio:      ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME + '    (utente ' + $env:USERNAME + ')')
     $r.Add('Cosa:         ' + $b.Motivo)
-    $r.Add('Quando:       dalle ' + $b.Inizio.ToString('dd/MM/yyyy HH:mm:ss') + $(if ($b.Fine) { ' alle ' + (H $b.Fine) + ' (' + [int]($b.Fine - $b.Inizio).TotalSeconds + ' secondi)' } else { ' (ancora in corso alle ' + (H $fine) + ')' }))
+    $r.Add('Quando:       dalle ' + $b.Inizio.ToString('dd/MM/yyyy HH:mm:ss') + $(if ($b.Fine) { ' alle ' + (OraDi $b.Fine) + ' (' + [int]($b.Fine - $b.Inizio).TotalSeconds + ' secondi)' } else { ' (ancora in corso alle ' + (OraDi $fine) + ')' }))
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
     $r.Add('Programma:    ' + $s.Nome + $(if ($s.Versione) { ' versione ' + $s.Versione } else { '' }) + '   ' + $s.Path)
     $r.Add('Aperto dalle: ' + $s.Avviato + '    Finestra: ' + $s.Titolo)
@@ -4844,10 +5045,10 @@ function ScriviRapporto($s, $b) {
     if ($b.Stato.Count) { foreach ($x in $b.Stato) { $r.Add($x) } } else { $r.Add('programma gia chiuso') }
     if ($b.Modale) { $r.Add('Finestra che aspetta una risposta: ' + $b.Modale) }
     if ($b.Fin.Count) { $r.Add('Finestre aperte:'); foreach ($x in $b.Fin) { $r.Add('  ' + $x) } }
-    if ($b.ListaAttese.Count) { $r.Add('Collegamenti che aspettavano una risposta:'); foreach ($x in $b.ListaAttese) { $r.Add('  ' + $x.Nome + ' (' + $x.Ip + ':' + $x.Porta + ') dalle ' + (H $x.Dal) + ', aspetta: ' + $x.Cosa) } }
+    if ($b.ListaAttese.Count) { $r.Add('Collegamenti che aspettavano una risposta:'); foreach ($x in $b.ListaAttese) { $r.Add('  ' + $x.Nome + ' (' + $x.Ip + ':' + $x.Porta + ') dalle ' + (OraDi $x.Dal) + ', aspetta: ' + $x.Cosa) } }
     $r.Add(''); $r.Add('--- Apparecchi della cassa in rete (ping) ---')
     if (-not $bersagli.Count) { $r.Add('  nessuno impostato: opzione 3 > 2') }
-    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (H $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' }) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' }) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
     if ($b.Fw.Count) { $r.Add(''); $r.Add('--- Bloccati dal firewall di Windows (da chi -> porta di questo PC) ---'); foreach ($x in $b.Fw) { $r.Add('  ' + $x) } }
     if ($b.Sql.Count) { $r.Add(''); $r.Add('--- Database (SQL su questo PC) in quel momento ---'); foreach ($x in $b.Sql) { $r.Add('  ' + $x) } }
     $r.Add(''); $r.Add('--- PC ---'); foreach ($x in $b.Pc) { $r.Add($x) }
@@ -4859,14 +5060,11 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    $cart = Join-Path $dir ('blocco_' + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') + '_' + $s.Nome)
-    New-Item -ItemType Directory -Force -Path $cart | Out-Null
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = $cart; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); PcLento = ''; Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false }
 }
-function Apri($s, $tipo, $motivo, $inizio) {
-    $b = NuovoBlocco $s $tipo $motivo $inizio
+function Apri($s, $tipo, $motivo, $inizio, $gia) {
+    $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
     $s.B = $b; [RegNet]::Veloce = $true
-    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg')
     $vivo = -not $s.P.HasExited
     $b.ListaAttese = @(Attese); if (-not $b.ListaAttese.Count -and -not $vivo) { $b.ListaAttese = @($s.UltAttese) }
     $b.Attesa = AttesaDelBlocco $b.ListaAttese $inizio ($tipo -ne 'nr')
@@ -4880,41 +5078,62 @@ function Apri($s, $tipo, $motivo, $inizio) {
             if ($f.Figlia -and $f.Abilitata -and $x -and $f.H -ne $x.H) { $pr = [RegFin]::Una($x.H); if (-not $pr.Abilitata) { $b.Modale = $riga } }
         }
     }
-    FotoPc $s $b
-    if ($vivo) {
-        $s.P.Refresh()
+    # aspetta il POS: succede a ogni pagamento, il PC non deve rallentare per questo. Le prove le raccolgo solo se dura troppo o se il POS ha gia risposto
+    if ($tipo -eq 'nr' -and (AttesaCliente $b)) { return }
+    Raccogli $s $b
+}
+# le prove: foto dello schermo, stato del PC, firewall, database, registri del programma, e il rapporto
+function CreaCartella($s, $b) {
+    if ($b.Cart) { return }
+    $c0 = 'blocco_' + $b.Inizio.ToString('yyyy-MM-dd_HH-mm-ss') + '_' + $s.Nome; $c = $c0; for ($i = 2; Test-Path -LiteralPath (Join-Path $dir $c); $i++) { $c = $c0 + '_' + $i }
+    $b.Cart = Join-Path $dir $c; New-Item -ItemType Directory -Force -Path $b.Cart | Out-Null
+    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg')
+}
+function Raccogli($s, $b) {
+    if ($b.Raccolto) { return }
+    $b.Raccolto = $true; CreaCartella $s $b
+    if ($b.Fine) { FirewallAdesso $b; LogProgramma $b; return }   # gia finito: il resto non serve piu
+    if (-not $s.P.HasExited) {
+        $s.P.Refresh(); $x = [RegVita]::Leggi([uint32]$s.P.Id)
+        if ($x -and $x.Bloccata) { $b.Cpu = $x.Cpu() }
+        FotoPc $s $b
         $b.Stato = @(('Windows lo vede: ' + $(if ([RegFin]::NonRisponde($(if ($x) { $x.H } else { [IntPtr]::Zero }))) { '"Non risponde"' } else { 'risponde (la finestra non e segnata "Non risponde")' })),
-            ('CPU: ' + $b.Cpu + '% di un processore ' + $(if ($b.Cpu -lt 5) { '(quasi zero: il programma aspetta qualcosa o e fermo)' } else { '(sta lavorando)' }) + ', memoria ' + [math]::Round($s.P.WorkingSet64 / 1MB) + ' MB, thread ' + $s.P.Threads.Count + ', handle ' + $s.P.HandleCount))
+            ($(if ($b.Cpu -ge 0) { 'CPU durante il blocco: ' + $b.Cpu + '% di un processore ' + $(if ($b.Cpu -lt 5) { '(quasi zero: il programma aspetta qualcosa o e fermo)' } else { '(sta lavorando)' }) + ', ' } else { '' }) + 'memoria ' + [math]::Round($s.P.WorkingSet64 / 1MB) + ' MB, thread ' + $s.P.Threads.Count + ', handle ' + $s.P.HandleCount))
     }
-    $fl = FileFirewall
-    if ($fl -and (Test-Path -LiteralPath $fl)) {
-        $b.Fw = @(Bloccati $fl $inizio.AddMinutes(-3) (Get-Date))
-        foreach ($k in @([RegNet]::Nomi.Keys)) { $z = @($b.Fw | Where-Object { $_ -like ($k + ' ->*') }) | Select-Object -First 1; if ($z) { $b.FwDisp = '"' + [RegNet]::Nomi[$k] + '" (' + $z + ')'; break } }
-    }
+    FirewallAdesso $b
     ScriviRapporto $s $b
-    if ($tipo -ne 'taskmgr') { $b.Sql = @(SqlAdessoDaSystem) }
+    $b.Sql = @(SqlAdessoDaSystem)
     LogProgramma $b
 }
-# durante il blocco: ha risposto chi doveva? serve la copia della memoria?
+# durante il blocco: ha risposto chi doveva? servono le prove, la copia della memoria?
 function Segui($s) {
     $b = $s.B; AggiornaAttesa $b
-    if ($b.Dump -or $b.Modale) { return }
     $sec = ((Get-Date) - $b.Inizio).TotalSeconds; $a = $b.Attesa
+    if (-not $b.Raccolto) {
+        if ((AttesaCliente $b) -and $sec -lt 60) { return }
+        if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 4) { return }
+        Raccogli $s $b; return
+    }
+    if ($b.Dump -or $b.Modale) { return }
     # mentre il cliente paga il blocco e normale: la copia solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo
     if ($a -and -not $a.Risposta -and $a.Tipo -ne 'SQL' -and $sec -lt 60) { return }
     if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 5) { return }
     AvviaDump $s $b
 }
-function Annulla($s) { FineDump $s.B; Remove-Item -LiteralPath $s.B.Cart -Recurse -Force; $s.B = $null }
+function Annulla($s) { FineDump $s.B; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }
 function Chiudi($s, $esito, $fine, $testo) {
     $b = $s.B; $b.Fine = $fine; $b.Esito = $esito; $b.FineTesto = $testo
+    if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) }   # gli ultimi dati di rete arrivano con 1-3 secondi di ritardo
     AggiornaAttesa $b
     $sec = [int]($fine - $b.Inizio).TotalSeconds
     $v = Verdetto $s $b
     if ($v.Normale -and -not $b.Segnalato) {
         # niente da salvare: aspettava il cliente che pagava, poi e andato avanti
-        RegScrivi ('attesa normale: ' + $v.Perche); ScriviProblema $b.Inizio 'ATTESA' $sec $v.Colpa $v.Perche ''; Annulla $s; return
+        ContaAttesa $b.Inizio $v.Colpa $(if ($b.Attesa -and $b.Attesa.Risposta) { [int]($b.Attesa.Risposta - $b.Attesa.Dal).TotalSeconds } else { $sec }); Annulla $s
+        if ($env:REG_DEBUG) { RegScrivi ('attesa normale: ' + $v.Perche) }
+        return
     }
+    if ($b.Raccolto) { FirewallAdesso $b } else { Raccogli $s $b }
     FineDump $b
     $b.Eventi = @(EventiWindows $s $b.Inizio.AddMinutes(-10))
     ScriviRapporto $s $b; $v = $b.Verd; $s.B = $null
@@ -4924,7 +5143,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, colpa probabile ' + $v.Colpa)
     Pulisci
     # email subito solo per i problemi veri; il resto arriva nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 15 -and $tipo -ne 'MESSAGGIO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - colpa probabile: ' + $v.Colpa) }
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 15 -and $tipo -ne 'MESSAGGIO' -and $b.Tipo -eq 'nr')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - colpa probabile: ' + $v.Colpa) }
 }
 
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi e 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
@@ -5030,7 +5249,7 @@ function Messaggi {
         $b = @{ Inizio = $m.Quando; Motivo = ('MESSAGGIO DI ERRORE: ' + $breve); Fine = $null; Cart = $cart }
         $r = @(('MESSAGGIO DI ERRORE sullo schermo della cassa: ' + $breve), ('Riguarda: ' + $colpa), '', ('Negozio:   ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME), ('Quando:    ' + $m.Quando.ToString('dd/MM/yyyy HH:mm:ss')), ('Programma: ' + $s.Nome + '   ' + $s.Path), ('Pulsanti:  ' + $m.Pulsanti), '', '--- Cosa e successo prima (3 minuti) ---')
         $r += @(Cronologia $s $b $m.Quando.AddSeconds(2)); $r += @('', '--- Apparecchi della cassa in rete (ping) ---')
-        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (H $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' })) }
+        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' })) }
         $ev = @(EventiWindows $s $m.Quando.AddMinutes(-5)); if ($ev.Count) { $r += @('', '--- Errori di Windows ---') + $ev }
         $r | Set-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Encoding UTF8
         LogProgramma $b
@@ -5063,7 +5282,9 @@ function NovitaRete($cassaAperta) {
 function Uscita($s, $tm) {
     $cod = $null; try { $cod = $s.P.ExitCode } catch { }
     $quando = Get-Date; try { $quando = $s.P.ExitTime } catch { }
-    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $quando.AddMinutes(-1) } | Where-Object { ([string]$_.Message + ' ' + (@($_.Properties | ForEach-Object { [string]$_.Value }) -join ' ')) -match [regex]::Escape($s.Nome) })
+    # solo gli errori di QUESTA apertura del programma, non quelli di prima
+    $da = $quando.AddMinutes(-1); if ($s.Nato -and $s.Nato -gt $da) { $da = $s.Nato }
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $da } | Where-Object { ([string]$_.Message + ' ' + (@($_.Properties | ForEach-Object { [string]$_.Value }) -join ' ')) -match [regex]::Escape($s.Nome) })
     $crash = ''
     if ($ev.Count) {
         $m = [string](@($ev | Where-Object { $_.Id -eq 1026 }) + $ev)[0].Message -replace '\s+', ' '
@@ -5085,11 +5306,12 @@ function Guarda {
     AvviaOcchio
     AggiornaRete
     [RegVita]::Soglia = $sogliaSec; [RegMsg]::Errore = New-Object System.Text.RegularExpressions.Regex $errRx
-    [RegNet]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia()
+    if ($env:REG_ETW -notin '0', 'tabella') { [RegEtw]::Avvia() }; [RegNet]::SoloTabella = ($env:REG_ETW -eq 'tabella')
+    [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia()
     $null = ProcDump
     Pulisci
     $aperte = @{}; $noti = @{}; $vista = @{}
-    $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''
+    $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''
     $escluse = [string]$PID
     while ($true) {
         # Windows si spegne: i programmi si chiudono per questo, non e un problema
@@ -5112,8 +5334,8 @@ function Guarda {
             if ($princ1.ContainsKey([uint32]$id)) {
                 [void]$conFin.Add([uint32]$id)
                 if (-not $aperte.ContainsKey($id)) {
-                    $null = $p.Handle; $av = ''; try { $av = $p.StartTime.ToString('dd/MM HH:mm:ss') } catch { }; $ve = ''; try { $ve = [string]$p.MainModule.FileVersionInfo.FileVersion } catch { }
-                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; B = $null; UltAttese = @() }
+                    $null = $p.Handle; $av = ''; $na = $null; try { $na = $p.StartTime; $av = $na.ToString('dd/MM HH:mm:ss') } catch { }; $ve = ''; try { $ve = [string]$p.MainModule.FileVersionInfo.FileVersion } catch { }
+                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; Nato = $na; B = $null; UltAttese = @() }
                 }
                 $ti = [RegFin]::Una($princ1[[uint32]$id]).Titolo; if ($ti) { $aperte[$id].Titolo = $ti }
             }
@@ -5124,7 +5346,7 @@ function Guarda {
         if ($tm) {
             if (-not $tmDal) {
                 $tmDal = $ora
-                foreach ($s in @($aperte.Values)) { if ($s.Etichetta -eq 'TS RETAIL') { if (-not $s.B) { Apri $s 'taskmgr' 'hanno aperto Task Manager per chiudere il programma' $ora }; if ($s.B) { AvviaDump $s $s.B } } }
+                foreach ($s in @($aperte.Values)) { if ($s.Etichetta -eq 'TS RETAIL') { if (-not $s.B) { Apri $s 'taskmgr' 'hanno aperto Task Manager per chiudere il programma' $ora }; if ($s.B) { Raccogli $s $s.B; AvviaDump $s $s.B } } }
             }
             $tmVisto = Get-Date
         } else { $tmDal = $null }
@@ -5140,7 +5362,8 @@ function Guarda {
         while ([RegVita]::Finiti.TryDequeue([ref]$f)) {
             $s = $aperte[[int]$f.Pid]; if (-not $s) { continue }
             $sec = [int]($f.Al - $f.Dal).TotalSeconds
-            if (-not $s.B) { $s.B = NuovoBlocco $s 'nr' 'la finestra del programma non risponde' $f.Dal; $s.B.Foto = Schermo (Join-Path $s.B.Cart 'schermo.jpg') }
+            if (-not $s.B) { $s.B = NuovoBlocco $s 'nr' 'la finestra del programma non risponde' $f.Dal }
+            if ($f.Cpu -ge 0) { $s.B.Cpu = $f.Cpu }
             if ($s.B.Tipo -in 'nr', 'taskmgr') { Chiudi $s 'ripartito' $f.Al ('il programma riparte da solo dopo ' + $sec + ' secondi') }
         }
         foreach ($s in @($aperte.Values)) {
@@ -5175,22 +5398,26 @@ function Guarda {
             $s = $aperte[$pf]; if (-not $s) { $s = @($aperte.Values | Sort-Object { $_.Etichetta -ne 'TS RETAIL' }) | Select-Object -First 1 }
             if (-not $s) { $pp = Get-Process -Id $pf; if ($pp) { $s = @{ P = $pp; Nome = $pp.ProcessName; Path = [string]$pp.Path; Etichetta = 'TS RETAIL'; Titolo = $pp.MainWindowTitle; Versione = ''; Avviato = ''; B = $null; UltAttese = @() }; $aperte[$pf] = $s } }
             if ($s) {
-                if (-not $s.B) { Apri $s 'segnalato' ('segnalato da chi e alla cassa (' + $come + ')') (Get-Date) }
-                $s.B.Segnalato = $true; $s.B.SegnalatoAlle = Get-Date
+                if (-not $s.B) { $s.B = NuovoBlocco $s 'segnalato' ('segnalato da chi e alla cassa (' + $come + ')') (Get-Date); $nuovo = $true } else { $nuovo = $false }
+                $s.B.Segnalato = $true; $s.B.SegnalatoAlle = Get-Date; CreaCartella $s $s.B
                 RegScrivi ('SEGNALATO alla cassa (' + $come + ')')
             } else { RegScrivi ('Segnalato alla cassa (' + $come + '), ma nessun programma di cassa aperto') }
             if (-not $daIcona -and $PSCommandPath) { Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'notasola') -WindowStyle Hidden }
+            # la finestra della nota si apre subito, il resto delle prove lo raccolgo intanto
+            if ($s) { if ($nuovo) { Apri $s 'segnalato' $s.B.Motivo $s.B.Inizio $s.B } else { Raccogli $s $s.B } }
         }
         foreach ($s in @($aperte.Values)) {
             if (-not $s.B) { continue }
             $da = ((Get-Date) - $s.B.Inizio).TotalSeconds
             # segnalato ma non bloccato: aspetto la nota (max 2 minuti), poi chiudo il rapporto
-            if ($s.B.Tipo -eq 'segnalato' -and ((Test-Path -LiteralPath (Join-Path $s.B.Cart 'nota.txt')) -or $da -ge 120)) { Chiudi $s 'segnalato' (Get-Date) 'segnalazione finita (il programma e ancora aperto)' }
+            if ($s.B.Tipo -eq 'segnalato' -and (($s.B.Cart -and (Test-Path -LiteralPath (Join-Path $s.B.Cart 'nota.txt'))) -or $da -ge 120)) { Chiudi $s 'segnalato' (Get-Date) 'segnalazione finita (il programma e ancora aperto)' }
             # Task Manager aperto ma la cassa non e stata chiusa: niente da salvare
             elseif ($s.B.Tipo -eq 'taskmgr' -and -not $s.B.Segnalato -and $da -ge 120) { Annulla $s }
             elseif ($s.B.Tipo -eq 'taskmgr' -and $da -ge 120) { Chiudi $s 'segnalato' (Get-Date) 'segnalazione finita (il programma e ancora aperto)' }
         }
         [RegNet]::Veloce = @($aperte.Values | Where-Object { $_.B }).Count -gt 0
+        # come vedo la rete: con l ora esatta di ogni invio, con i contatori, o solo i collegamenti (utente non amministratore)
+        if ($giro -ge 8) { $x = $(if ([RegNet]::Esatto) { 'ogni invio con l ora esatta' } elseif ([RegNet]::Negato) { 'solo i collegamenti (questo utente di Windows non e amministratore)' } else { 'contatori dei collegamenti (eventi di Windows non disponibili, errore ' + [RegEtw]::Errore + ')' }); if ($x -ne $comeRete) { $comeRete = $x; RegScrivi ('rete della cassa: vedo ' + $x) } }
         # 5) messaggi di errore, rete
         Messaggi
         NovitaRete ($aperte.Count -gt 0)
@@ -5199,6 +5426,7 @@ function Guarda {
             if ($x -ne $fileRete -or $giro % 150 -eq 0) { $fileRete = $x; AggiornaRete }
             ImparaRete
             if ($giro % 300 -eq 0) { foreach ($id in @($noti.Keys)) { if (-not $vivi.ContainsKey($id)) { $noti.Remove($id) } } }
+            if ($giro % 150 -eq 0 -or $giro -eq 15) { [RegPc]::LiberaMemoria() }
         }
         Start-Sleep -Milliseconds $(if ([RegNet]::Veloce) { 1000 } else { 2000 })
     }
@@ -5232,6 +5460,8 @@ try {
     $gruppo = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')).Translate([System.Security.Principal.NTAccount]).Value
     $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps + '"')
     $t = New-ScheduledTaskTrigger -AtLogOn
+    # se si ferma (memoria, antivirus) riparte da solo entro 10 minuti
+    $t.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)).Repetition
     $pr = New-ScheduledTaskPrincipal -GroupId $gruppo -RunLevel Highest
     $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
     Register-ScheduledTask -TaskName 'Registratore blocchi cassa' -Action $a -Trigger $t -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
@@ -5275,6 +5505,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:LOGDIR 'dispositivi.txt'))) { W
 Unregister-ScheduledTask -TaskName 'Registratore blocchi cassa' -Confirm:$false
 Unregister-ScheduledTask -TaskName 'Problemi SQL cassa' -Confirm:$false
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+# eventi di rete di Windows che leggeva il registratore
+& logman.exe stop 'Negozio rete cassa' -ets 2>&1 | Out-Null
 $d = [Environment]::GetFolderPath('CommonDesktopDirectory')
 Remove-Item -LiteralPath (Join-Path $d 'Cassa bloccata - segnala (o Ctrl+Alt+B).lnk'), (Join-Path $d 'Cassa bloccata - segnala.lnk'), (Join-Path $d 'Blocchi cassa - file per assistenza.lnk') -Force
 Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'registratore.ps1'), (Join-Path $env:LOGDIR 'problemi_sql.ps1') -Force
@@ -5307,16 +5539,14 @@ $pr = @(LeggiProblemi (Get-Date).AddDays(-30))
 Write-Host ''
 Write-Host ('--- Problemi della cassa registrati negli ultimi 30 giorni (' + (NomeNegozio) + ', ' + $env:COMPUTERNAME + ') ---')
 if ($pr.Count -eq 0) { Write-Host '   Nessuno.' }
-else {
+foreach ($x in @(RigheAttese (Get-Date).AddDays(-30))) { Write-Host ('   (' + $x + ')') }
+if ($pr.Count) {
     foreach ($x in @(RiassuntoProblemi $pr)) { Write-Host ('   ' + $x) }
-    $seri = @($pr | Where-Object { $_.Tipo -ne 'ATTESA' } | Sort-Object Quando -Descending)
-    if ($seri.Count) {
-        Write-Host ''
-        Write-Host ('   Gli ultimi ' + [math]::Min(40, $seri.Count) + ' (il piu recente per primo, tra [ ] la colpa probabile):')
-        foreach ($x in @($seri | Select-Object -First 40)) { Write-Host ('   ' + (RigaProblema $x)) }
-        Write-Host ''
-        Write-Host '   Rapporti completi con le foto: C:\Manutenzione\blocchi  (tutti insieme per l assistenza: opzione 4, poi 4)'
-    }
+    Write-Host ''
+    Write-Host ('   Gli ultimi ' + [math]::Min(40, $pr.Count) + ' (il piu recente per primo, tra [ ] la colpa probabile):')
+    foreach ($x in @($pr | Sort-Object Quando -Descending | Select-Object -First 40)) { Write-Host ('   ' + (RigaProblema $x)) }
+    Write-Host ''
+    Write-Host '   Rapporti completi con le foto: C:\Manutenzione\blocchi  (tutti insieme per l assistenza: opzione 4, poi 4)'
 }
 #FINE_PROBLEMI
 
@@ -6616,8 +6846,8 @@ function MandaReport {
     $crashTxt = 'nessuna'
     if ($crash.Count -gt 0) { $crashTxt = [string]$crash.Count + ' (ultima ' + $crash[0].TimeCreated.ToString('dd/MM HH:mm') + ')' }
     if ($crash.Count -ge 3) { $pr += [pscustomobject]@{ Chiave = 'TS Retail si chiude per errore'; Testo = ('Negli ultimi 7 giorni TS Retail (RunPortal) si e chiuso per errore ' + $crash.Count + ' volte. Guarda il Visualizzatore eventi (Registri di Windows > Applicazione) e, se continua, segnalalo a TeamSystem.') } }
-    $pb = @(LeggiProblemi (Get-Date).AddDays(-7)); $pbSeri = @($pb | Where-Object { $_.Tipo -ne 'ATTESA' })
-    if ($pbSeri.Count) { $pr += [pscustomobject]@{ Chiave = 'Problemi della cassa'; Testo = ([string]$pbSeri.Count + ' in 7 giorni, colpa probabile: ' + (@($pbSeri | Group-Object Colpa | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', ') + '. Elenco sul PC: opzione 4, poi 5; per TeamSystem: opzione 4, poi 4') } }
+    $pb = @(LeggiProblemi (Get-Date).AddDays(-7))
+    if ($pb.Count) { $pr += [pscustomobject]@{ Chiave = 'Problemi della cassa'; Testo = ([string]$pb.Count + ' in 7 giorni, colpa probabile: ' + (@($pb | Group-Object Colpa | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', ') + '. Elenco sul PC: opzione 4, poi 5; per TeamSystem: opzione 4, poi 4') } }
     $notti = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1074; StartTime = (Get-Date).AddDays(-7) } | Where-Object { [string]$_.Properties[0].Value -match 'shutdown\.exe' } | ForEach-Object { $_.TimeCreated.Date } | Sort-Object -Unique).Count
     $aggTxt = 'nessuno'
     try {
@@ -6669,8 +6899,8 @@ function MandaReport {
         ('Notti con spegnimento automatico: ' + $notti + ' su 7'),
         ('Spegnimenti improvvisi (7 giorni): ' + $improvvisi),
         ('Chiusure per errore di TS Retail (7 giorni): ' + $crashTxt),
-        ('Problemi della cassa registrati (7 giorni): ' + $(if ($pb.Count) { [string]$pbSeri.Count } else { 'nessuno' }))
-    ) + @(RiassuntoProblemi $pb | ForEach-Object { '    ' + $_ }) + @(
+        ('Problemi della cassa registrati (7 giorni): ' + $(if ($pb.Count) { [string]$pb.Count } else { 'nessuno' }))
+    ) + @(@(RiassuntoProblemi $pb) + @(RigheAttese (Get-Date).AddDays(-7)) | ForEach-Object { '    ' + $_ }) + @(
         ('File di Windows (DISM + SFC, ogni settimana): ' + $rwTxt),
         ('Dispositivi in rete: ' + $udTxt),
         ('AnyDesk ID: ' + $(if ($idAd) { $idAd } else { 'non trovato' })),

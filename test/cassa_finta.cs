@@ -14,7 +14,7 @@ class Cassa : Form {
   }
   void Stampa() { var c = new TcpClient(); c.Connect("127.0.0.60", 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   Cassa() {
-    Text = "Cassa finta - vendita"; Width = 830; Height = 560; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
+    Text = "Cassa finta - vendita"; Width = 830; Height = 600; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
     t.SetBounds(20, 20, 400, 25); Controls.Add(t);
     P("Paga normale", () => { if (Pos("127.0.0.50", 60)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; BackColor = Color.LightGreen; } });
     P("Paga e si blocca", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita"; BackColor = Color.LightBlue; });
@@ -33,6 +33,8 @@ class Cassa : Form {
       var f = new Form(); f.Text = "Conferma chiusura cassa"; f.Width = 300; f.Height = 160; f.StartPosition = FormStartPosition.Manual; f.Location = new Point(0, 0); var l = new Label(); l.Text = "Vuoi chiudere la cassa?"; l.AutoSize = true; l.SetBounds(10, 10, 250, 30); f.Controls.Add(l);
       var b = new Button(); b.Text = "Si"; b.DialogResult = DialogResult.OK; b.SetBounds(10, 60, 80, 30); f.Controls.Add(b); f.ShowDialog(this);
     });
+    P("Stampa e si blocca", () => { if (Pos("127.0.0.50", 60)) { Stampa(); Thread.Sleep(sec * 1000); t.Text = "ripartita"; } });
+    P("Paypod lento", () => { using (var c = new TcpClient()) { c.Connect("127.0.0.70", 8080); var s = c.GetStream(); for (int i = 0; i < 24; i++) { s.Write(new byte[120], 0, 120); s.Read(new byte[500], 0, 500); Thread.Sleep(500); } } t.Text = "paypod ok"; BackColor = Color.LightPink; });
     P("Va in errore", () => { throw new InvalidOperationException("Riferimento a un oggetto non impostato (prova)"); });
     P("Esce con codice 3", () => { Environment.Exit(3); });
   }

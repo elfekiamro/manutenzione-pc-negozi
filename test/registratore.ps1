@@ -55,7 +55,7 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 30 -and -not $p.MainWindowHandle; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }
@@ -69,7 +69,7 @@ $scheda = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -n
 if (-not $scheda) { $scheda = (Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name }
 New-NetIPAddress -IPAddress 10.99.99.9 -PrefixLength 32 -InterfaceAlias $scheda -ErrorAction SilentlyContinue | Out-Null
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
-Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'POS dietro al firewall|192.168.35.20|')
+Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
 Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue; Update-MpSignature -ErrorAction SilentlyContinue
 $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue; Write-Host ('   Defender: tempo reale ' + $mp.RealTimeProtectionEnabled + ', definizioni ' + $mp.AntivirusSignatureLastUpdated)
 
@@ -82,17 +82,30 @@ Controlla 'registro firewall dei bloccati acceso' (@(Get-NetFirewallProfile | Wh
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'; Set-Content $env:REG_FWLOG '#Version: 1.5' -Encoding ASCII
 $env:REG_DEBUG = '1'
-$reg = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'reg_err.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'reg_out.txt') -PassThru
-Start-Sleep 25
+function AvviaRegistratore($n) { Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP "reg_err$n.txt") -RedirectStandardOutput (Join-Path $env:TEMP "reg_out$n.txt") -PassThru }
+$reg = AvviaRegistratore ''
+Start-Sleep 35
 Get-Content "$blocchi\registro_*.txt" | Select-Object -Last 5 | Write-Host
 
-Titolo 'A) pagamento normale: fermo 8 s mentre il cliente paga, poi riparte (niente da salvare, solo una riga)'
+Controlla 'vede ogni invio in rete con l ora esatta' ([bool](Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'ogni invio con l ora esatta' }))
+function Conto($chi) { $f = "$blocchi\attese.csv"; if (Test-Path $f) { $x = @(Import-Csv $f -Delimiter ';' | Where-Object { $_.Chi -eq $chi }); if ($x.Count) { return ($x | Measure-Object Volte -Sum).Sum } }; 0 }
+# pagamento normale: nessuna cartella, nemmeno per un attimo, nessun problema scritto, solo il conto delle attese
+function Normale($nome, $pulsante, $chi, $quanti) {
+    $c0 = Conto $chi; $q0 = @(Get-ChildItem $blocchi -Directory).Count; $max = $q0
+    foreach ($n in 1..$quanti) {
+        Clic $c.B[$pulsante]
+        for ($i = 0; $i -lt 22; $i++) { Start-Sleep 1; $q = @(Get-ChildItem $blocchi -Directory).Count; if ($q -gt $max) { $max = $q } }
+    }
+    Controlla ($nome + ': contato') ((Conto $chi) -eq $c0 + $quanti) ('erano ' + $c0 + ', adesso ' + (Conto $chi))
+    Controlla ($nome + ': nessuna cartella, nessun problema') ($max -eq $q0 -and @(Nuove 1).Count -eq 0)
+}
+Titolo 'A) pagamento normale: fermo 8 s mentre il cliente paga, stampa e riparte'
 $c = Cassa
-$q0 = @(Get-ChildItem $blocchi -Directory).Count
 foreach ($k in 0x31, 0x32, 0x33) { Tasto $k }
-Clic $c.B['Paga normale']
-$x = Atteso 'attesa normale del POS' 40 'ATTESA' 'POS' 'aspettare .POS carte., che poi ha risposto'
-Start-Sleep 3; Controlla 'nessuna cartella rimasta' (@(Get-ChildItem $blocchi -Directory).Count -eq $q0)
+Normale 'pagamento normale' 'Paga normale' 'POS' 2
+Titolo 'A2) Paypod interrogato di continuo per 12 s mentre il cliente mette i soldi'
+Normale 'pagamento con Paypod' 'Paypod lento' 'PAYPOD' 1
+Get-Content "$blocchi\attese.csv" | Write-Host
 
 Titolo 'B) il POS risponde ma TS Retail resta bloccato altri 20 s'
 Set-Content 'C:\TeamSystem\TSRetail\log\pos.log' @('11:32:01 invio importo 12,50', 'connessione Server=X;Password=segreto123;', 'carta 4532015112830366 autorizzata')
@@ -105,8 +118,11 @@ if ($x) {
     $l = [string](Get-Content "$d\log_programma.txt" -Raw -ErrorAction SilentlyContinue)
     Controlla 'registro di TS Retail copiato, senza password e numero di carta' ($l -match 'invio importo' -and $l -notmatch 'segreto123' -and $l -notmatch '4532015112830366')
     $r = [string](Get-Content "$d\RAPPORTO.txt" -Raw -Encoding UTF8)
-    Controlla 'cronologia: tocco, importo al POS, esito del POS' ($r -match 'clic sinistro.*Paga e si blocca' -and $r -match '--> POS carte|<-> POS carte' -and $r -match 'POS carte.*152|152 byte')
+    Controlla 'cronologia: tocco, importo al POS, esito del POS' ($r -match 'clic sinistro.*Paga e si blocca' -and $r -match 'CassaFinta --> POS carte .*: 62 byte|TS Retail --> POS carte .*: 62 byte' -and $r -match 'POS carte .* --> TS Retail: 152 byte')
 }
+Titolo 'B2) il POS risponde, TS Retail parla con la stampante e poi si blocca'
+Clic $c.B['Stampa e si blocca']
+$x = Atteso 'colpa a TS Retail, ma la stampante ha ricevuto' 70 'BLOCCO' 'TS RETAIL' 'Dopo ha parlato con la stampante alle'
 
 Titolo 'C) il POS non manda mai l esito'
 Clic $c.B['POS muto']
@@ -189,6 +205,17 @@ Remove-NetIPAddress -IPAddress 10.99.99.9 -Confirm:$false; Start-Sleep 40
 New-NetIPAddress -IPAddress 10.99.99.9 -PrefixLength 32 -InterfaceAlias $scheda | Out-Null
 $x = Atteso 'rete: Paypod sparito e tornato' 60 'RETE' 'Cassa automatica Paypod' 'non ha risposto in rete per'
 
+Titolo 'R) senza gli eventi di Windows (contatori), poi come utente non amministratore (solo collegamenti)'
+foreach ($m in '0', 'tabella') {
+    Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = $m; $reg = AvviaRegistratore $m; Start-Sleep 30
+    [void][T]::SetForegroundWindow($c.P.MainWindowHandle)
+    Normale ('pagamento normale, rete "' + $m + '"') 'Paga normale' 'POS' 1
+    Clic $c.B['Paga e si blocca']
+    $x = Atteso ('colpa a TS Retail, rete "' + $m + '"') 80 'BLOCCO' 'TS RETAIL' 'POS carte. ha (risposto|chiuso il collegamento) alle'
+}
+Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'rete della cassa' } | Write-Host
+Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = ''; $reg = AvviaRegistratore '3'; Start-Sleep 40
+
 Titolo 'Quanto pesa il registratore (cassa aperta, nessun problema)'
 $reg.Refresh(); $t1 = $reg.TotalProcessorTime.TotalSeconds; Start-Sleep 60; $reg.Refresh(); $t2 = $reg.TotalProcessorTime.TotalSeconds
 $cpu = [math]::Round(($t2 - $t1) / 60 * 100, 1)
@@ -197,7 +224,7 @@ $c.P.CloseMainWindow() | Out-Null; Start-Sleep 5
 
 Titolo 'Errori del registratore, Defender'
 Controlla 'registratore ancora acceso' (-not $reg.HasExited)
-$e = @(Get-Content (Join-Path $env:TEMP 'reg_err.txt') -ErrorAction SilentlyContinue); Controlla 'nessun errore' ($e.Count -eq 0); $e | Select-Object -First 40 | Write-Host
+$e = @(Get-Content (Join-Path $env:TEMP 'reg_err*.txt') -ErrorAction SilentlyContinue); Controlla 'nessun errore' ($e.Count -eq 0); $e | Select-Object -First 40 | Write-Host
 $min = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { [string]$_.Resources -match 'registratore|Manutenzione' }); Controlla 'Defender non segnala il registratore' ($min.Count -eq 0) ($min | ForEach-Object { [string]$_.Resources })
 $sc = Start-Process "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ArgumentList '-Scan', '-ScanType', '3', '-File', 'C:\Manutenzione\registratore.ps1', '-DisableRemediation' -Wait -PassThru -WindowStyle Hidden; Controlla 'controllo di Defender sul file del registratore' ($sc.ExitCode -eq 0) ('codice ' + $sc.ExitCode)
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -notmatch 'debug:' } | Write-Host
@@ -215,6 +242,7 @@ $v = Bat 22; $v | Write-Host
 Controlla 'verifica: problemi della cassa e firewall' ([bool]($v -match 'Problemi della cassa') -and [bool]($v -match 'Firewall'))
 Titolo 'Togli (30)'
 Bat 30 | Write-Host
+Controlla 'eventi di rete di Windows spenti' (-not (& logman.exe query -ets | Select-String 'Negozio rete cassa'))
 Controlla 'tolto' (-not (Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue) -and @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' }).Count -eq 0)
 New-Item -ItemType Directory -Force risultati | Out-Null
 Copy-Item $blocchi -Destination risultati -Recurse -Force; Get-ChildItem risultati -Recurse -Filter '*.dmp' | Remove-Item -Force; Get-ChildItem risultati -Recurse -Filter 'procdump*' | Remove-Item -Force
