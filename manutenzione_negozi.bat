@@ -171,7 +171,7 @@ echo    1 - AVVIA  (registra fino alle 22, il risultato arriva per email)
 echo    2 - RISULTATI
 echo    3 - Cassa bloccata ADESSO: fotografa e scrivi cosa e successo  (alla cassa: pulsante rosso "!")
 echo    4 - Blocchi della cassa: file per l assistenza  (zip sul desktop)
-echo    5 - ELENCO dei problemi della cassa registrati  (ultimi 30 giorni, con la colpa probabile)
+echo    5 - ELENCO dei problemi della cassa registrati  (ultimi 30 giorni, con la causa probabile)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_diagavvia
 if "%SCELTA%"=="2" goto op_diagrisultati
@@ -401,7 +401,7 @@ if not "%CASSA_OK%"=="1" goto fine_op
 set "EMAIL_SOLO_SE_MANCA=1"
 call :email
 if not "%AUTO%"=="1" if not exist "%LOGDIR%\google.txt" call :esegui_ps GOOGLE
-:: POS, stampante fiscale e Paypod di questa cassa: servono al controllo del mattino e per sapere di chi e la colpa quando si blocca
+:: POS, stampante fiscale e Paypod di questa cassa: servono al controllo del mattino e per sapere da dove viene il problema quando si blocca
 if not "%AUTO%"=="1" if not exist "%LOGDIR%\dispositivi.txt" call :esegui_ps DISPOSITIVI
 call :punto_ripristino
 echo.
@@ -517,7 +517,7 @@ goto fine_op
 
 :registratore
 echo.
-echo --- Registratore dei problemi della cassa (blocchi, errori, rete, database: con la colpa probabile) ---
+echo --- Registratore dei problemi della cassa (blocchi, errori, rete, database: con la causa probabile) ---
 call :scrivi_script REGISTRATORE "%LOGDIR%\registratore_nuovo.ps1"
 call :scrivi_script SQLADESSO "%LOGDIR%\problemi_sql.ps1"
 call :esegui_ps REGINSTALLA
@@ -1397,7 +1397,7 @@ function RiepilogoProblemi {
     $cfg = LeggiEmail
     if (-not $cfg -or -not $cfg.Avvisi) { return }
     $nl = "`r`n"
-    $corpo = 'Problemi della cassa registrati dal ' + $da.ToString('dd/MM HH:mm') + ' al ' + $a.ToString('dd/MM HH:mm') + ' - negozio ' + $cfg.Negozio + ', PC ' + $env:COMPUTERNAME + $nl + $nl + ((@(RiassuntoProblemi $seri) + @(RigheAttese $da $a)) -join $nl) + $nl + $nl + 'Elenco (tra [ ] la colpa probabile):' + $nl +
+    $corpo = 'Problemi della cassa registrati dal ' + $da.ToString('dd/MM HH:mm') + ' al ' + $a.ToString('dd/MM HH:mm') + ' - negozio ' + $cfg.Negozio + ', PC ' + $env:COMPUTERNAME + $nl + $nl + ((@(RiassuntoProblemi $seri) + @(RigheAttese $da $a)) -join $nl) + $nl + $nl + 'Elenco (tra [ ] la causa probabile):' + $nl +
         (@($seri | Select-Object -First 60 | ForEach-Object { '  ' + (RigaProblema $_) }) -join $nl) + $nl + $nl + 'Rapporti completi con le foto: sul PC, opzione 4 poi 4 (file zip per l assistenza) oppure C:\Manutenzione\blocchi'
     if (InviaEmail $cfg $cfg.Avvisi ('[CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - problemi registrati: ' + $seri.Count) $corpo $null 2) { Log 'Riepilogo dei problemi della cassa inviato' } else { Log ('Riepilogo dei problemi della cassa NON inviato: ' + $script:ErroreEmail) }
 }
@@ -3978,7 +3978,7 @@ Log ('Modello SQL salvato: ' + $j)
 #INIZIO_REGISTRATORE
 # Registratore problemi cassa (attivita "Registratore blocchi cassa", parte all accesso di chi usa la cassa).
 # Salva SOLO quando c e un problema: la cassa si blocca, viene chiusa a forza o va in errore, mostra un messaggio di errore,
-# un apparecchio (POS, stampante, Paypod, principale) sparisce dalla rete. Ogni rapporto comincia con la COLPA PROBABILE.
+# un apparecchio (POS, stampante, Paypod, principale) sparisce dalla rete. Ogni rapporto comincia con la CAUSA PROBABILE.
 # Il resto (tocchi, collegamenti di rete degli ultimi 10 minuti) sta solo in memoria. Non chiude e non cambia niente.
 $modo = [string]$args[0]
 $dir = Join-Path (CartellaManutenzione) 'blocchi'
@@ -4065,7 +4065,7 @@ function PerAssistenza {
     }
     Copy-Item -LiteralPath $log -Destination $tmp -Force
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
-    # prima pagina: quanti problemi e di chi e la colpa, negli ultimi 30 giorni
+    # prima pagina: quanti problemi e la causa, negli ultimi 30 giorni
     $pr = @(LeggiProblemi (Get-Date).AddDays(-30))
     $ver = ''; foreach ($b in @($blocchi | Where-Object { $_.Name -like 'blocco_*' } | Select-Object -Last 5)) { $x = @(Get-Content -LiteralPath (Join-Path $b.FullName 'RAPPORTO.txt') -Encoding UTF8 | Where-Object { $_ -like 'Programma:*' }) | Select-Object -First 1; if ($x) { $ver = $x } }
     $perChi = @('', 'PER L ASSISTENZA TEAMSYSTEM', 'Questo PC registra da solo i problemi di TS Retail, con l ora esatta. Ogni cartella e un problema:',
@@ -4906,7 +4906,7 @@ function AttesaCliente($b) {
     $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
-# --- COLPA PROBABILE: una riga che dice dove guardare, e perche ---
+# --- CAUSA PROBABILE: una riga che dice dove guardare, e perche ---
 function OraDi($t) { ([datetime]$t).ToString('HH:mm:ss') }
 # SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
 function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
@@ -5133,7 +5133,7 @@ function CosaFare($colpa) {
 function ScriviRapporto($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date }); $b.Verd = Verdetto $s $b
     $r = New-Object System.Collections.Generic.List[string]
-    $r.Add('COLPA PROBABILE: ' + $b.Verd.Colpa)
+    $r.Add('CAUSA PROBABILE: ' + $b.Verd.Colpa)
     $r.Add('Perche: ' + $b.Verd.Perche)
     $fn = Join-Path $b.Cart 'nota.txt'; if (Test-Path -LiteralPath $fn) { $r.Add('Chi era alla cassa dice: ' + ((@(Get-Content -LiteralPath $fn -Encoding UTF8)) -join ' ')) }
     $x = CosaFare $b.Verd.Colpa; if ($x) { $r.Add('Cosa fare: ' + $x) }
@@ -5254,11 +5254,11 @@ function Chiudi($s, $esito, $fine, $testo) {
     ScriviRapporto $s $b; $v = $b.Verd; $s.B = $null
     $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Segnalato) { 'SEGNALATO' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } else { 'BLOCCO' })
     ScriviProblema $b.Inizio $tipo $sec $v.Colpa $v.Perche (Split-Path $b.Cart -Leaf)
-    RegScrivi ($tipo + ' ' + $sec + ' s, colpa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
-    Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, colpa probabile ' + $v.Colpa)
+    RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
+    Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
     Pulisci
     # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga); il resto nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 30 -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - colpa probabile: ' + $v.Colpa) }
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 30 -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi e 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
@@ -5609,11 +5609,11 @@ if ($ok -and ($cambiato -or $gira.Count -eq 0)) {
     $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
 }
 if (-not $ok) { }
-elseif ($gira.Count) { Write-Host '       OK - acceso: quando c e un problema salva cosa e successo e di chi e la colpa probabile (e manda una email)'; Log 'Registratore blocchi cassa acceso' }
+elseif ($gira.Count) { Write-Host '       OK - acceso: quando c e un problema salva cosa e successo e qual e la causa probabile (e manda una email)'; Log 'Registratore blocchi cassa acceso' }
 elseif (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Host '       OK - installato: parte quando qualcuno accede a Windows'; Log 'Registratore blocchi cassa installato (nessuno collegato a Windows)' }
 else { Write-Host '       NO - installato ma non e partito: riavvia il PC'; Log 'Registratore blocchi cassa installato ma non partito' }
 Write-Host '       Alla cassa: quando qualcosa non va tocca il pulsante rosso "!" sul bordo dello schermo. Elenco dei problemi: opzione 4, poi 5'
-if (-not (Test-Path -LiteralPath (Join-Path $env:LOGDIR 'dispositivi.txt'))) { Write-Host '       IMPORTANTE: metti POS, stampante e Paypod di questa cassa con l opzione 3, poi 2: senza, non si puo dire di chi e la colpa' }
+if (-not (Test-Path -LiteralPath (Join-Path $env:LOGDIR 'dispositivi.txt'))) { Write-Host '       IMPORTANTE: metti POS, stampante e Paypod di questa cassa con l opzione 3, poi 2: senza, non si puo dire da dove viene il problema' }
 #FINE_REGINSTALLA
 
 #INIZIO_REGTOGLI
@@ -5659,7 +5659,7 @@ foreach ($x in @(RigheAttese (Get-Date).AddDays(-30))) { Write-Host ('   (' + $x
 if ($pr.Count) {
     foreach ($x in @(RiassuntoProblemi $pr)) { Write-Host ('   ' + $x) }
     Write-Host ''
-    Write-Host ('   Gli ultimi ' + [math]::Min(40, $pr.Count) + ' (il piu recente per primo, tra [ ] la colpa probabile):')
+    Write-Host ('   Gli ultimi ' + [math]::Min(40, $pr.Count) + ' (il piu recente per primo, tra [ ] la causa probabile):')
     foreach ($x in @($pr | Sort-Object Quando -Descending | Select-Object -First 40)) { Write-Host ('   ' + (RigaProblema $x)) }
     Write-Host ''
     Write-Host '   Rapporti completi con le foto: C:\Manutenzione\blocchi  (tutti insieme per l assistenza: opzione 4, poi 4)'
@@ -6622,7 +6622,7 @@ $manuale = ($env:AUTO -ne '1')
 if ($manuale) {
     Write-Host ''
     Write-Host '--- POS, stampante fiscale e Paypod di QUESTA cassa ---'
-    Write-Host '   Servono per il controllo di ogni mattina e per sapere di chi e la colpa quando la cassa si blocca.'
+    Write-Host '   Servono per il controllo di ogni mattina e per sapere da dove viene il problema quando la cassa si blocca.'
     Write-Host '   Serve solo l indirizzo IP di ognuno (e scritto nelle impostazioni di TS Retail).'
     # quelli che il registratore ha gia riconosciuto guardando con chi parla TS Retail: basta dire S
     foreach ($x in @(ApparecchiCassa | Where-Object { $_.Tipo })) {
@@ -6972,7 +6972,7 @@ function MandaReport {
     if ($crash.Count -gt 0) { $crashTxt = [string]$crash.Count + ' (ultima ' + $crash[0].TimeCreated.ToString('dd/MM HH:mm') + ')' }
     if ($crash.Count -ge 3) { $pr += [pscustomobject]@{ Chiave = 'TS Retail si chiude per errore'; Testo = ('Negli ultimi 7 giorni TS Retail (RunPortal) si e chiuso per errore ' + $crash.Count + ' volte. Guarda il Visualizzatore eventi (Registri di Windows > Applicazione) e, se continua, segnalalo a TeamSystem.') } }
     $pb = @(LeggiProblemi (Get-Date).AddDays(-7))
-    if ($pb.Count) { $pr += [pscustomobject]@{ Chiave = 'Problemi della cassa'; Testo = ([string]$pb.Count + ' in 7 giorni, colpa probabile: ' + (@($pb | Group-Object Colpa | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', ') + '. Elenco sul PC: opzione 4, poi 5; per TeamSystem: opzione 4, poi 4') } }
+    if ($pb.Count) { $pr += [pscustomobject]@{ Chiave = 'Problemi della cassa'; Testo = ([string]$pb.Count + ' in 7 giorni, causa probabile: ' + (@($pb | Group-Object Colpa | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', ') + '. Elenco sul PC: opzione 4, poi 5; per TeamSystem: opzione 4, poi 4') } }
     $notti = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1074; StartTime = (Get-Date).AddDays(-7) } | Where-Object { [string]$_.Properties[0].Value -match 'shutdown\.exe' } | ForEach-Object { $_.TimeCreated.Date } | Sort-Object -Unique).Count
     $aggTxt = 'nessuno'
     try {
