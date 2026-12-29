@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Continue'
 $root = (Get-Location).Path
 $env:REG_TEST = '1'
-function Bat($a) { $o = Join-Path $env:TEMP ('bat_' + $a + '.txt'); $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $root + '\registratore_blocchi.bat" ' + $a + '"') -RedirectStandardOutput $o -RedirectStandardInput 'NUL' -PassThru -NoNewWindow; if (-not $p.WaitForExit(120000)) { Write-Host '   !!! bat non finito dopo 2 minuti'; Stop-Process -Id $p.Id -Force }; Get-Content $o | Write-Host }
+$vuoto = Join-Path $env:TEMP 'vuoto.txt'; Set-Content $vuoto '' 
+function Bat($a) { $o = Join-Path $env:TEMP ('bat_' + $a + '.txt'); $p = Start-Process cmd.exe -ArgumentList '/c', ('""' + $root + '\registratore_blocchi.bat" ' + $a + '"') -RedirectStandardOutput $o -RedirectStandardInput $vuoto -PassThru -NoNewWindow; if (-not $p.WaitForExit(120000)) { Write-Host '   !!! bat non finito dopo 2 minuti'; Stop-Process -Id $p.Id -Force }; Get-Content $o | Write-Host }
 function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
 $finta = Join-Path $env:TEMP 'cassa_finta.ps1'
 @'
@@ -40,7 +41,7 @@ function Finta($sec) {
 
 Titolo 'Installa (attivita pianificata + icone)'
 Bat installa
-Get-ScheduledTask -TaskName 'Registratore blocchi cassa' | ForEach-Object { Write-Host ('   attivita: ' + $_.State) }
+Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('   attivita: ' + $_.State) }
 Write-Host ('   icone sul desktop: ' + ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter '*.lnk' | Where-Object { $_.Name -like '*locc*' -or $_.Name -like '*Cassa*' } | ForEach-Object { $_.Name }) -join ', '))
 # nei runner di GitHub l attivita "all accesso" non sempre parte: lo avvio io con il programma finto come cassa
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
