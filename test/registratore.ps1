@@ -52,7 +52,7 @@ function Centro($e) { $r = $e.Current.BoundingRectangle; @([int]($r.X + $r.Width
 $exe = 'C:\TeamSystem\TSRetail\CassaFinta.exe'
 function Cassa($sec = 20) {
     $p = Start-Process $exe -ArgumentList $sec -PassThru; $null = $p.Handle
-    for ($i = 0; $i -lt 30 -and -not $p.MainWindowHandle; $i++) { Start-Sleep 1; $p.Refresh() }
+    for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
     foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
@@ -118,6 +118,7 @@ if ($x) {
     $l = [string](Get-Content "$d\log_programma.txt" -Raw -ErrorAction SilentlyContinue)
     Controlla 'registro di TS Retail copiato, senza password e numero di carta' ($l -match 'invio importo' -and $l -notmatch 'segreto123' -and $l -notmatch '4532015112830366')
     $r = [string](Get-Content "$d\RAPPORTO.txt" -Raw -Encoding UTF8)
+    Controlla 'dice cosa fare' ($r -match 'Cosa fare: manda a TeamSystem')
     Controlla 'dice il nome del pulsante toccato prima del blocco' ($r -match 'Ultima cosa fatta alla cassa: .*Paga e si blocca.*cerchio rosso')
     Controlla 'cronologia: tocco, importo al POS, esito del POS' ($r -match 'clic sinistro.*Paga e si blocca' -and $r -match 'CassaFinta --> POS carte .*: 62 byte|TS Retail --> POS carte .*: 62 byte' -and $r -match 'POS carte .* --> TS Retail: 152 byte')
 }

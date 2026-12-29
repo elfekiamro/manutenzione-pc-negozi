@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=29/12/2026-4"
+set "VERSIONE=30/12/2026-1"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -5116,12 +5116,27 @@ function Cronologia($s, $b, $fine) {
     if ($b.Fine) { $v.Add([pscustomobject]@{ T = $b.Fine; R = '******  ' + $b.FineTesto }) }
     @($v | Sort-Object T | ForEach-Object { '  ' + $_.T.ToString('HH:mm:ss.f') + '  ' + $_.R })
 }
+# una riga per chi gestisce il negozio
+function CosaFare($colpa) {
+    if ($colpa -like 'TS RETAIL*') { return 'manda a TeamSystem il file che si crea con l opzione 4, poi 4: dentro c e l ora esatta e quello che serve a loro.' }
+    if ($colpa -like 'RETE*') { return 'guarda se l apparecchio e acceso e se il cavo di rete e attaccato, anche allo switch. Se ha cambiato IP correggilo: opzione 3, poi 2.' }
+    if ($colpa -like 'POS*') { return 'se succede con clienti che hanno finito di pagare, riavvia il POS; se si ripete chiama l assistenza del POS e di loro data e ora.' }
+    if ($colpa -like 'STAMPANTE*') { return 'guarda carta, coperchio e display della stampante fiscale; se si ripete chiama chi la segue.' }
+    if ($colpa -like 'PAYPOD*') { return 'guarda lo schermo e i lettori della cassa automatica; se si ripete chiama l assistenza Paypod con data e ora.' }
+    if ($colpa -like 'DATABASE*') { return 'sul PC principale guarda i problemi registrati (opzione 4, poi 5): dicono quale cassa blocca le altre. Poi manda a TeamSystem il file dell opzione 4, poi 4.' }
+    if ($colpa -like 'FIREWALL*') { return 'rilancia FAI TUTTO (opzione 1) su questo PC.' }
+    if ($colpa -like 'PC LENTO*') { return 'lancia la diagnosi (opzione 4, poi 1) con il negozio aperto: dice quale programma rallenta il PC.' }
+    if ($colpa -like 'MESSAGGIO*') { return 'niente, bastava rispondere alla finestra aperta.' }
+    if ($colpa -like 'INTERNET*') { return 'guarda se Internet e la VPN del negozio funzionano.' }
+    ''
+}
 function ScriviRapporto($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date }); $b.Verd = Verdetto $s $b
     $r = New-Object System.Collections.Generic.List[string]
     $r.Add('COLPA PROBABILE: ' + $b.Verd.Colpa)
     $r.Add('Perche: ' + $b.Verd.Perche)
     $fn = Join-Path $b.Cart 'nota.txt'; if (Test-Path -LiteralPath $fn) { $r.Add('Chi era alla cassa dice: ' + ((@(Get-Content -LiteralPath $fn -Encoding UTF8)) -join ' ')) }
+    $x = CosaFare $b.Verd.Colpa; if ($x) { $r.Add('Cosa fare: ' + $x) }
     $r.Add('')
     $r.Add('Negozio:      ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME + '    (utente ' + $env:USERNAME + ')')
     $r.Add('Cosa:         ' + $b.Motivo)
