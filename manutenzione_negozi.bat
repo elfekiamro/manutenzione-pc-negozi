@@ -4085,7 +4085,7 @@ function Guarda {
         if ($env:REG_DEBUG) { RegScrivi ('debug: ' + (($finestre | ForEach-Object { $_.ProcessName + '/' + $_.Id + '=' + $_.Responding }) -join ' ')) }
         $ora = Get-Date
         foreach ($p in $finestre) {
-            $eCassa = ([string]$p.Path -match $cassaRx) -or ($p.ProcessName -match $cassaRx)
+            $eCassa = (([string]$p.Path -match $cassaRx) -or ($p.ProcessName -match $cassaRx)) -and $p.MainWindowTitle -notlike 'Cassa bloccata: nota*'
             if ($eCassa -and -not $cassa.ContainsKey($p.Id)) { $null = $p.Handle; $cassa[$p.Id] = @{ P = $p; Nome = $p.ProcessName; Path = [string]$p.Path } }
             # 1) Windows lo segna "Non risponde" (aspetta fino a 5 secondi la finestra)
             if (-not $p.Responding) {
