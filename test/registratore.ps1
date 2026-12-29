@@ -118,6 +118,7 @@ if ($x) {
     $l = [string](Get-Content "$d\log_programma.txt" -Raw -ErrorAction SilentlyContinue)
     Controlla 'registro di TS Retail copiato, senza password e numero di carta' ($l -match 'invio importo' -and $l -notmatch 'segreto123' -and $l -notmatch '4532015112830366')
     $r = [string](Get-Content "$d\RAPPORTO.txt" -Raw -Encoding UTF8)
+    Controlla 'dice il nome del pulsante toccato prima del blocco' ($r -match 'Ultima cosa fatta alla cassa: .*Paga e si blocca.*cerchio rosso')
     Controlla 'cronologia: tocco, importo al POS, esito del POS' ($r -match 'clic sinistro.*Paga e si blocca' -and $r -match 'CassaFinta --> POS carte .*: 62 byte|TS Retail --> POS carte .*: 62 byte' -and $r -match 'POS carte .* --> TS Retail: 152 byte')
 }
 # il secondo clic di prima e finito sulla finestra "Non risponde": un clic a vuoto rimette a posto il mouse
@@ -180,7 +181,7 @@ if ($pul) {
     $nota = $null; for ($i = 0; $i -lt 40 -and -not $nota; $i++) { Start-Sleep 1; $nota = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Cassa bloccata: cosa e successo?' 'Children' }
     Controlla 'finestra della nota aperta' ([bool]$nota)
     if ($nota) { foreach ($n in 'Pagamento con bancomat: POS ok, scontrino NON stampato', 'SALVA') { $q = Centro (Trova $nota $n); Write-Host ('   tocco "' + $n + '": ' + [T]::Tocca($q[0], $q[1])); Start-Sleep 1 } }
-    $x = Atteso 'segnalazione salvata' 60 'SEGNALATO' 'TS RETAIL' '.'
+    $x = Atteso 'segnalazione salvata' 60 'SEGNALATO' 'DA VEDERE' '.'
     if ($x) { Controlla 'la nota e nel rapporto' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Chi era alla cassa dice:.*scontrino NON stampato') }
 }
 

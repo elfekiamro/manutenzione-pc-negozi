@@ -4059,7 +4059,14 @@ function PerAssistenza {
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
     # prima pagina: quanti problemi e di chi e la colpa, negli ultimi 30 giorni
     $pr = @(LeggiProblemi (Get-Date).AddDays(-30))
-    @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '') + @(RiassuntoProblemi $pr) + @(RigheAttese (Get-Date).AddDays(-30)) + @('', 'Elenco:') + @($pr | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
+    $ver = ''; foreach ($b in @($blocchi | Where-Object { $_.Name -like 'blocco_*' } | Select-Object -Last 5)) { $x = @(Get-Content -LiteralPath (Join-Path $b.FullName 'RAPPORTO.txt') -Encoding UTF8 | Where-Object { $_ -like 'Programma:*' }) | Select-Object -First 1; if ($x) { $ver = $x } }
+    $perChi = @('', 'PER L ASSISTENZA TEAMSYSTEM', 'Questo PC registra da solo i problemi di TS Retail, con l ora esatta. Ogni cartella e un problema:',
+        '  RAPPORTO.txt       prima riga la causa probabile, poi tutto in ordine di tempo: cosa e stato toccato, cosa e stato mandato e ricevuto da POS,',
+        '                     stampante fiscale, Paypod e database (ora, numero di byte), stato del programma e del PC',
+        '  schermo.jpg        lo schermo in quel momento',
+        '  log_programma.txt  le ultime righe dei registri di TS Retail in quel momento',
+        $(if ($dmp.Count) { '  La copia della memoria di TS Retail durante il blocco (per chi lo programma) e in un file a parte: chiedetela, e grande.' } else { '' }), $ver) | Where-Object { $_ -ne $null }
+    @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')) + $perChi + @('') + @(RiassuntoProblemi $pr) + @(RigheAttese (Get-Date).AddDays(-30)) + @('', 'Elenco:') + @($pr | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
     [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
     Remove-Item -LiteralPath $tmp -Recurse -Force
     if ($dmp.Count) { [IO.Compression.ZipFile]::CreateFromDirectory($tm, $zm, [IO.Compression.CompressionLevel]::Optimal, $false); Remove-Item -LiteralPath $tm -Recurse -Force }
@@ -4125,13 +4132,21 @@ function FirewallAdesso($b) {
     foreach ($k in @([RegNet]::Nomi.Keys)) { $z = @($ora | Where-Object { $_ -like ($k + ' ->*') }) | Select-Object -First 1; if ($z) { $b.FwDisp = '"' + [RegNet]::Nomi[$k] + '" (' + $z + ')'; break } }
 }
 
-function Schermo($file) {
+# foto dello schermo; $tocco = ultimo tocco prima del problema, con un cerchio rosso
+function Schermo($file, $tocco) {
     try {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
         $r = [System.Windows.Forms.SystemInformation]::VirtualScreen
         $bmp = New-Object System.Drawing.Bitmap $r.Width, $r.Height
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
+        if ($tocco) {
+            $x = $tocco.X - $r.Left; $y = $tocco.Y - $r.Top; $g.SmoothingMode = 'AntiAlias'
+            $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::Red, 5); $g.DrawEllipse($pen, ($x - 30), ($y - 30), 60, 60)
+            $fn = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold); $te = 'ultimo tocco ' + $tocco.T.ToString('HH:mm:ss'); $m = $g.MeasureString($te, $fn)
+            $tx = [math]::Max(0, [math]::Min($x - $m.Width / 2, $r.Width - $m.Width)); $ty = $(if ($y + 34 + $m.Height -lt $r.Height) { $y + 34 } else { $y - 36 - $m.Height })
+            $g.FillRectangle([System.Drawing.Brushes]::Red, $tx, $ty, $m.Width, $m.Height); $g.DrawString($te, $fn, [System.Drawing.Brushes]::White, $tx, $ty)
+        }
         $bmp.Save($file, [System.Drawing.Imaging.ImageFormat]::Jpeg)
         $g.Dispose(); $bmp.Dispose(); return $true
     } catch { return $false }
@@ -4143,7 +4158,7 @@ $attivita = [System.Collections.ArrayList]::Synchronized((New-Object System.Coll
 function AvviaOcchio {
     # clic e tasti presi da Windows prima che arrivino al programma: funziona anche quando il programma e bloccato
     Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
-using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.Net; using System.Net.NetworkInformation; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.Net; using System.Net.NetworkInformation; using System.Net.Sockets; using System.Reflection; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public static class RegW {
   [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
   [StructLayout(LayoutKind.Sequential)] public struct MSLL { public PT pt; public uint data; public uint flags; public uint time; public IntPtr extra; }
@@ -4224,7 +4239,7 @@ public static class RegW {
   }
   // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano, 5 = segnalazione, 6 = tocco sullo schermo
   static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
-    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); Coda.Enqueue(new long[] { DateTime.Now.Ticks, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); long q = DateTime.Now.Ticks; RegNome.Chiedi(q, d.pt); Coda.Enqueue(new long[] { q, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
     return CallNextHookEx(hm, n, w, l);
   }
   static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
@@ -4274,6 +4289,43 @@ public class PulsanteBlocco : System.Windows.Forms.Form {
   }
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override System.Windows.Forms.CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80 | 0x8; return cp; } }
+}
+// Nome del pulsante toccato. Lo chiedo a Windows nello stesso istante del tocco: un attimo dopo il programma puo essere gia bloccato e non rispondere piu
+public static class RegNome {
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(RegW.PT p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr h, StringBuilder s, int n);   // non chiede niente al programma: funziona anche se e bloccato
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  public static ConcurrentDictionary<long, string> Nomi = new ConcurrentDictionary<long, string>();
+  static BlockingCollection<long[]> coda = new BlockingCollection<long[]>(30);
+  static MethodInfo daPunto; static ConstructorInfo punto; static PropertyInfo attuale, nome, tipo; static bool pronto = false;
+  public static void Avvia() {
+    var t = new Thread(() => {
+      try {
+        const string v = ", Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35";
+        Type ae = Assembly.Load("UIAutomationClient" + v).GetType("System.Windows.Automation.AutomationElement"), pt = Assembly.Load("WindowsBase" + v).GetType("System.Windows.Point");
+        punto = pt.GetConstructor(new Type[] { typeof(double), typeof(double) }); daPunto = ae.GetMethod("FromPoint", new Type[] { pt }); attuale = ae.GetProperty("Current");
+        nome = attuale.PropertyType.GetProperty("Name"); tipo = attuale.PropertyType.GetProperty("LocalizedControlType");
+        try { Leggi(5, 5); } catch { }   // la prima volta e lenta: la faccio adesso
+        pronto = true;
+      } catch { return; }
+      for (int i = 0; i < 3; i++) { var l = new Thread(Lavora); l.IsBackground = true; l.Start(); }
+    }); t.IsBackground = true; t.Start();
+  }
+  static string Leggi(double x, double y) {
+    object c = attuale.GetValue(daPunto.Invoke(null, new object[] { punto.Invoke(new object[] { x, y }) }), null);
+    string n = ((string)nome.GetValue(c, null) ?? "").Replace("\r", " ").Replace("\n", " ").Trim(), t = (string)tipo.GetValue(c, null) ?? ""; if (n.Length > 80) n = n.Substring(0, 80) + "...";
+    return n.Length > 0 ? t + " \"" + n + "\"" : "";
+  }
+  static void Lavora() { foreach (var x in coda.GetConsumingEnumerable()) { try { string s = Leggi(x[1], x[2]); if (s.Length > 0) Nomi[x[0]] = s; } catch { } } }
+  // chiamato dal tocco: deve essere velocissimo
+  public static void Chiedi(long quando, RegW.PT p) {
+    try {
+      if (Nomi.Count > 800) Nomi.Clear();
+      IntPtr h = WindowFromPoint(p); var c = new StringBuilder(100); GetClassName(h, c, 100);
+      if (c.ToString().ToLower().Contains("button")) { var b = new StringBuilder(100); InternalGetWindowText(h, b, 100); string s = b.ToString().Replace("&", "").Trim(); if (s.Length > 0) Nomi[quando] = "pulsante \"" + s + "\""; }
+      if (pronto) coda.TryAdd(new long[] { quando, p.X, p.Y });
+    } catch { }
+  }
 }
 // Finestre del programma di cassa: quali sono aperte, testo dei messaggi, se la finestra risponde
 public static class RegFin {
@@ -4642,7 +4694,7 @@ public static class RegEtw {
 }
 '@
     [void][RegW]::SetProcessDPIAware()
-    [RegW]::Avvia()
+    [RegNome]::Avvia(); [RegW]::Avvia()
     # pulsante "!" sullo schermo (per toglierlo: file pulsante_no.txt nella cartella blocchi)
     if (-not (Test-Path -LiteralPath (Join-Path $dir 'pulsante_no.txt'))) { [PulsanteBlocco]::Avvia((Join-Path $dir 'pulsante_posizione.txt')) }
     $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)'; 18 = 'ALT'; 164 = 'ALT'; 165 = 'ALT GR'; 91 = 'WINDOWS' }
@@ -4650,10 +4702,8 @@ public static class RegEtw {
     $occhio = {
         param($att, $nomi)
         function Nome($procId) { try { (Get-Process -Id $procId).ProcessName } catch { '?' } }
-        function Metti($quando, $testo) { $e = [pscustomobject]@{ T = $quando; Testo = $testo; Elem = '' }; [void]$att.Add($e); while ($att.Count -gt 400) { $att.RemoveAt(0) }; $e }
+        function Metti($quando, $testo) { $e = [pscustomobject]@{ T = $quando; Testo = $testo; Elem = ''; X = -1; Y = -1; Id = 0 }; [void]$att.Add($e); while ($att.Count -gt 400) { $att.RemoveAt(0) }; $e }
         $car = 0; $carInizio = $null; $carUltimo = $null; $titolo = ''
-        $uia = $null
-        try { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase; $uia = $true } catch { }
         function Caratteri($quando, $conInvio) {
             if ($script:car -le 0) { return }
             $sec = ($script:carUltimo - $script:carInizio).TotalSeconds
@@ -4675,11 +4725,7 @@ public static class RegEtw {
                     $pt = New-Object RegW+PT; $pt.X = [int]$x[2]; $pt.Y = [int]$x[3]
                     $w = [RegW]::GetAncestor([RegW]::WindowFromPoint($pt), 2)
                     $e = Metti $quando ($(if ($tipo -eq 6) { 'tocco sullo schermo' } elseif ($tipo -eq 1) { 'clic sinistro' } else { 'clic destro' }) + ' su ' + (Nome ([RegW]::Pid($w))) + ' "' + [RegW]::Titolo($w) + '" (' + $pt.X + ',' + $pt.Y + ')')
-                    # nome del pulsante: lo chiedo a Windows in un altro thread (se il programma e bloccato non deve fermare questo)
-                    if ($uia) {
-                        $ps = [powershell]::Create().AddScript({ param($e, $x, $y) try { $el = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($x, $y))); $n = $el.Current.Name; $ty = $el.Current.LocalizedControlType; if ($n -or $ty) { $e.Elem = ($ty + ' "' + $n + '"').Trim() } } catch { } }).AddArgument($e).AddArgument($pt.X).AddArgument($pt.Y)
-                        [void]$ps.BeginInvoke()
-                    }
+                    $e.X = $pt.X; $e.Y = $pt.Y; $e.Id = [long]$x[0]   # il nome del pulsante lo cerca RegNome
                 } elseif ($tipo -eq 5) {
                     Caratteri $quando $false
                     $null = Metti $quando $(if ([int]$x[2] -eq 1) { 'SEGNALAZIONE: toccato il pulsante "!" sullo schermo (cassa bloccata)' } else { 'SEGNALAZIONE: premuto Ctrl+Alt+B (cassa bloccata)' })
@@ -4844,17 +4890,17 @@ function Verdetto($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
-    # ultimo esito del POS (anche poco prima del blocco) e se dopo TS Retail ha parlato con la stampante
-    $pos = $null; $st = $null
-    foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds($(if ($b.Tipo -in 'nr', 'ferma') { -60 } else { -300 })), $fine)) {
+    # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha parlato con la stampante e se lei ha risposto
+    $pos = $null; $st = $null; $stR = $null
+    foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })), $fine)) {
         if ($f.Testo) { continue }
-        if ($f.Max -ge 40 -and (ChiE $f.Ip $f.Porta).Tipo -eq 'POS') { $pos = $f; $st = $null }
-        elseif ($pos -and -not $st -and $f.Out -ge 5 -and $f.Da -ge $pos.Da -and (ChiE $f.Ip $f.Porta).Tipo -eq 'STAMPANTE') { $st = $f }
+        if ($f.Max -ge 40 -and (ChiE $f.Ip $f.Porta).Tipo -eq 'POS') { $pos = $f; $st = $null; $stR = $null }
+        elseif ($pos -and $f.Da -ge $pos.Da -and (ChiE $f.Ip $f.Porta).Tipo -eq 'STAMPANTE') { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } }
     }
     $conPos = ''
     if ($pos) {
         $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'
-        if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (OraDi $st.Da) + '.' }
+        if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (OraDi $st.Da) + $(if ($stR) { ', che ha risposto.' } elseif ([RegNet]::Esatto) { ', ma la stampante NON ha risposto.' } else { '.' }) }
         elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
@@ -4867,7 +4913,7 @@ function Verdetto($s, $b) {
         $r.Colpa = $(if ($nomi[$a.Tipo]) { $nomi[$a.Tipo] } else { 'APPARECCHIO ' + $a.Ip })
         if ($spento -or $a.Cosa -eq 'collegamento') {
             $r.Colpa = 'RETE / ' + $r.Colpa
-            $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (OraDi $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $conPos
+            $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (OraDi $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
             return $r
         }
         switch ($a.Tipo) {
@@ -4898,7 +4944,7 @@ function Verdetto($s, $b) {
             return $r
         }
         $r.Perche = '"' + $a.Nome + $(if ($a.Byte -lt 0) { '" ha chiuso il collegamento alle ' + (OraDi $a.Risposta) + ' (di solito succede dopo l esito, ' + $att + ' secondi dopo la richiesta), ma ' } else { '" ha risposto alle ' + (OraDi $a.Risposta) + ' (' + $a.Byte + ' byte, dopo ' + $att + ' secondi), ma ' }) + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
-        if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (OraDi $st.Da) + '.' } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
+        if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (OraDi $st.Da) + $(if ($stR) { ', che ha risposto.' } elseif ([RegNet]::Esatto) { ', ma la stampante NON ha risposto.' } else { '.' }) } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
         return $r
     }
     # parlava di continuo con un apparecchio fino alla fine
@@ -4918,7 +4964,8 @@ function Verdetto($s, $b) {
     if ($b.Tipo -ne 'nr' -and $b.Tipo -ne 'ferma') {
         $come = $(if ($b.Tipo -eq 'segnalato') { 'segnalato da chi era alla cassa, ma ' } else { 'chiuso da chi era alla cassa, ma per Windows ' }) + $prog + ' non era bloccato.'
         if ($pos -and -not $st -and $conPos -match 'NIENTE') { $r.Perche = $come + $conPos; return $r }
-        if ($pos -and $st) { $r.Colpa = 'STAMPANTE'; $r.Perche = $come + $conPos + ' Se lo scontrino non e uscito guarda la stampante: carta, coperchio, errore sul display.'; return $r }
+        if ($pos -and $st -and -not $stR -and [RegNet]::Esatto) { $r.Colpa = 'STAMPANTE'; $r.Perche = $come + $conPos + ' Guarda la stampante: accesa, carta, coperchio, errore sul display.'; return $r }
+        if ($pos -and $st) { $r.Colpa = 'DA VEDERE'; $r.Perche = $come + $conPos + ' Se lo scontrino non e uscito guarda la stampante: carta, coperchio, errore sul display.'; return $r }
         if ($b.Tipo -eq 'segnalato') { $r.Colpa = 'DA VEDERE'; $r.Perche = $come + ' Guarda la foto e la cronologia qui sotto.' + $conPos; return $r }
         $r.Perche = $come + ' Non aspettava POS, stampante, Paypod ne database.' + $conPos; return $r
     }
@@ -5014,7 +5061,7 @@ function FineDump($b) {
 function Cronologia($s, $b, $fine) {
     $da = $b.Inizio.AddMinutes(-3); $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $v = New-Object System.Collections.Generic.List[object]
-    foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($x.Elem) { '  -> ' + $x.Elem } else { '' }) }) }
+    foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($n = NomeTocco $x) { '  -> ' + $n } else { '' }) }) }
     $altri = 0; $fatti = @([RegNet]::Fatti($da, $fine)); $quanti = @{}; $visti = @{}; $saltati = @{}
     foreach ($f in $fatti) { if (-not $f.Testo) { $quanti[$f.Ip] = 1 + [int]$quanti[$f.Ip] } }
     foreach ($f in $fatti) {
@@ -5047,6 +5094,8 @@ function ScriviRapporto($s, $b) {
     $r.Add('Cosa:         ' + $b.Motivo)
     $r.Add('Quando:       dalle ' + $b.Inizio.ToString('dd/MM/yyyy HH:mm:ss') + $(if ($b.Fine) { ' alle ' + (OraDi $b.Fine) + ' (' + [int]($b.Fine - $b.Inizio).TotalSeconds + ' secondi)' } else { ' (ancora in corso alle ' + (OraDi $fine) + ')' }))
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
+    $u = UltimaAzione $s $b.Inizio $false
+    if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto)' } else { '' })) }
     $r.Add('Programma:    ' + $s.Nome + $(if ($s.Versione) { ' versione ' + $s.Versione } else { '' }) + '   ' + $s.Path)
     $r.Add('Aperto dalle: ' + $s.Avviato + '    Finestra: ' + $s.Titolo)
     $r.Add(''); $r.Add('--- Cosa e successo, in ordine (3 minuti prima, fino alla fine) ---')
@@ -5071,7 +5120,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -5094,11 +5143,18 @@ function Apri($s, $tipo, $motivo, $inizio, $gia) {
     Raccogli $s $b
 }
 # le prove: foto dello schermo, stato del PC, firewall, database, registri del programma, e il rapporto
+# ultima cosa fatta alla cassa prima del problema (tocco, tasto, lettore di codici a barre)
+function UltimaAzione($s, $quando, $soloTocchi) {
+    $x = $null; foreach ($e in $attivita.ToArray()) { if ($e.T -gt $quando.AddSeconds(1.5)) { continue }; if ($e.Testo -match '^(clic|tocco)' -and $e.Testo -match (' su ' + [regex]::Escape($s.Nome) + ' ')) { $x = $e } elseif (-not $soloTocchi -and $e.Testo -match '^(tasto|scritti)') { $x = $e } }
+    $x
+}
+function NomeTocco($e) { if ($e.Elem) { return $e.Elem }; $n = ''; if ($e.Id -and [RegNome]::Nomi.TryGetValue([long]$e.Id, [ref]$n)) { $n } else { '' } }
 function CreaCartella($s, $b) {
     if ($b.Cart) { return }
     $c0 = 'blocco_' + $b.Inizio.ToString('yyyy-MM-dd_HH-mm-ss') + '_' + $s.Nome; $c = $c0; for ($i = 2; Test-Path -LiteralPath (Join-Path $dir $c); $i++) { $c = $c0 + '_' + $i }
     $b.Cart = Join-Path $dir $c; New-Item -ItemType Directory -Force -Path $b.Cart | Out-Null
-    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg')
+    $b.UltTocco = UltimaAzione $s $b.Inizio $true
+    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg') $b.UltTocco
 }
 function Raccogli($s, $b) {
     if ($b.Raccolto) { return }
