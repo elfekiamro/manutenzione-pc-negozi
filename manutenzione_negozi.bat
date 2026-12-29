@@ -2300,7 +2300,9 @@ function Verifica {
     else {
         $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' }).Count -gt 0
         $qualcuno = [bool](Get-CimInstance Win32_ComputerSystem).UserName
-        if ($gira) { V 'OK' 'Registratore blocchi cassa' 'acceso (salva solo quando c e un problema)' }
+        $vr = [string](@(Get-Content -LiteralPath (Join-Path $env:LOGDIR ('blocchi\registro_' + $env:COMPUTERNAME + '.txt')) | Where-Object { $_ -match 'rete della cassa: vedo' }) | Select-Object -Last 1)
+        if ($gira -and $vr -match 'non e amministratore') { V '--' 'Registratore blocchi cassa' 'acceso, ma chi usa questo PC non e amministratore di Windows: non vede quando rispondono POS e stampante' }
+        elseif ($gira) { V 'OK' 'Registratore blocchi cassa' 'acceso (salva solo quando c e un problema)' }
         elseif ($qualcuno) { V 'NO' 'Registratore blocchi cassa' 'installato ma spento: riavvia il PC o FAI TUTTO' }
         else { V '--' 'Registratore blocchi cassa' 'parte quando qualcuno accede a Windows' }
     }
@@ -4042,12 +4044,17 @@ function PerAssistenza {
     $blocchi = @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' -or $_.Name -like 'errore_*' } | Sort-Object Name)
     if ($blocchi.Count -eq 0) { Write-Host '   Nessun problema registrato finora.'; if (-not $env:REG_TEST) { Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Nessun problema registrato finora.', 'Blocchi cassa') }; return }
     $desk = [Environment]::GetFolderPath('Desktop')
-    Get-ChildItem -LiteralPath $desk -Filter 'Blocchi_cassa_*.zip' | Remove-Item -Force
-    $z = Join-Path $desk ('Blocchi_cassa_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.zip')
+    foreach ($che in 'Blocchi_cassa_*.zip', 'Memoria_cassa_*.zip') { Get-ChildItem -LiteralPath $desk -Filter $che | Remove-Item -Force }
+    $z = Join-Path $desk ('Blocchi_cassa_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.zip'); $zm = $z -replace 'Blocchi_cassa_', 'Memoria_cassa_'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $tmp = Join-Path $env:TEMP ('blocchi_' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-    foreach ($b in $blocchi) { Copy-Item -LiteralPath $b.FullName -Destination $tmp -Recurse -Force }
+    # le copie della memoria sono grandi: in un file a parte, cosi quello con i rapporti si puo mandare per email
+    $tm = $tmp + 'm'; $dmp = @()
+    foreach ($b in $blocchi) {
+        $c = Join-Path $tmp $b.Name; New-Item -ItemType Directory -Force -Path $c | Out-Null
+        foreach ($f in @(Get-ChildItem -LiteralPath $b.FullName -File)) { if ($f.Extension -eq '.dmp') { $dmp += $f; New-Item -ItemType Directory -Force -Path (Join-Path $tm $b.Name) | Out-Null; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $tm $b.Name) } else { Copy-Item -LiteralPath $f.FullName -Destination $c } }
+    }
     Copy-Item -LiteralPath $log -Destination $tmp -Force
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
     # prima pagina: quanti problemi e di chi e la colpa, negli ultimi 30 giorni
@@ -4055,9 +4062,11 @@ function PerAssistenza {
     @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm'), '') + @(RiassuntoProblemi $pr) + @(RigheAttese (Get-Date).AddDays(-30)) + @('', 'Elenco:') + @($pr | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
     [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
     Remove-Item -LiteralPath $tmp -Recurse -Force
+    if ($dmp.Count) { [IO.Compression.ZipFile]::CreateFromDirectory($tm, $zm, [IO.Compression.CompressionLevel]::Optimal, $false); Remove-Item -LiteralPath $tm -Recurse -Force }
     RegScrivi ('Preparato il file per l assistenza: ' + $z + ' (' + $blocchi.Count + ' rapporti)')
     if (-not $env:REG_TEST) { & explorer.exe ('/select,"' + $z + '"') }
-    Write-Host ('   File per l assistenza sul desktop: ' + (Split-Path $z -Leaf))
+    Write-Host ('   File per l assistenza sul desktop: ' + (Split-Path $z -Leaf) + ' (' + [math]::Round((Get-Item -LiteralPath $z).Length / 1MB, 1) + ' MB)')
+    if ($dmp.Count) { Write-Host ('   Se TeamSystem chiede la copia della memoria: ' + (Split-Path $zm -Leaf) + ' (' + [math]::Round((Get-Item -LiteralPath $zm).Length / 1MB) + ' MB, troppo grande per una email)') }
 }
 
 function ProcDump {
@@ -4916,8 +4925,9 @@ function Verdetto($s, $b) {
     $pc = PcLento $b $fine
     if ($pc -and $b.Cpu -lt 50) { $r.Colpa = 'PC LENTO'; $r.Perche = $pc + $conPos; return $r }
     if ($b.Cpu -ge 60) { $r.Perche = $prog + ' stava lavorando da solo (usava il ' + $b.Cpu + '% di un processore), senza aspettare nessuno: calcolo troppo lungo o ciclo infinito.' + $conPos; return $r }
-    if ($b.Cpu -ge 0) { $r.Perche = $prog + ' era fermo da solo: non aspettava POS, stampante, Paypod ne database (CPU ' + $b.Cpu + '%). Il blocco e dentro il programma.' + $conPos }
-    else { $r.Perche = $prog + ' non aspettava nessuno in rete.' + $conPos }
+    $fin = $(if ($b.Tipo -eq 'ferma') { ' (la finestra non cambiava piu anche se toccavano, ma per Windows rispondeva)' } else { '' })
+    if ($b.Cpu -ge 0) { $r.Perche = $prog + ' era fermo da solo' + $fin + ': non aspettava POS, stampante, Paypod ne database (CPU ' + $b.Cpu + '%). Il blocco e dentro il programma.' + $conPos }
+    else { $r.Perche = $prog + ' non aspettava nessuno in rete' + $fin + '.' + $conPos }
     if (@($b.Sql | Where-Object { $_ -match ('^' + [regex]::Escape($env:COMPUTERNAME) + ' .*transazione lasciata aperta') }).Count) { $r.Perche += ' Intanto tiene aperta una operazione nel database: puo fermare anche le altre casse.' }
     if (-not [RegNet]::Nomi.Count) { $r.Perche += ' (Su questo PC non sono impostati POS, stampante e Paypod: con l opzione 3 > 2 il verdetto e piu sicuro.)' }
     $r
@@ -4955,6 +4965,7 @@ function FotoPc($s, $b) {
     $top = @($u | Sort-Object Cpu -Descending | Select-Object -First 5); $tio = @($io | Sort-Object MB -Descending | Where-Object { $_.MB -ge 0.1 } | Select-Object -First 4)
     $x = @($top | Where-Object { $_.Id -ne $s.P.Id }) | Select-Object -First 1; if ($x -and $x.Cpu -ge 10) { $b.TopCpu = $x.Nome + ' (' + $x.Cpu + '%)' }
     if ($tio.Count) { $b.TopDisco = $tio[0].Nome + ' (' + $tio[0].MB + ' MB al secondo)' }
+    $mio = @($u | Where-Object { $_.Id -eq $s.P.Id }) | Select-Object -First 1; if ($mio -and $b.Cpu -lt 0) { $b.Cpu = [math]::Round($mio.Cpu * $n) }
     $m = [RegPc]::Media($b.Inizio, (Get-Date)); $m0 = [RegPc]::Media($b.Inizio.AddMinutes(-10), $b.Inizio)
     $b.Pc = @(('Durante il blocco: processore ' + $m[0] + '% in media (massimo ' + $m[1] + '%), disco occupato ' + $m[2] + '% (massimo ' + $m[3] + '%), memoria libera almeno ' + $m[4] + ' MB su ' + [RegPc]::RamTot + ' MB, C libero ' + [math]::Round((Get-PSDrive C).Free / 1GB, 1) + ' GB'),
         ('Nei 10 minuti prima: processore ' + $m0[0] + '%, disco occupato ' + $m0[2] + '%, memoria libera almeno ' + $m0[4] + ' MB'),
@@ -4997,7 +5008,7 @@ function AvviaDump($s, $b) {
 }
 function FineDump($b) {
     if ($b.DumpProc) { if (-not $b.DumpProc.WaitForExit(90000)) { Stop-Process -Id $b.DumpProc.Id -Force } }
-    if ($b.DumpFile) { $x = Get-Item -LiteralPath $b.DumpFile; $b.Dump = $(if ($x) { $x.Name + ' (' + [math]::Round($x.Length / 1MB) + ' MB, copia della memoria del programma durante il blocco: si apre con WinDbg o Visual Studio)' } else { 'non riuscita' }) }
+    if ($b.DumpFile) { $x = Get-Item -LiteralPath $b.DumpFile; $b.Dump = $(if ($x) { $x.Name + ' (' + [math]::Round($x.Length / 1MB) + ' MB, copia della memoria del programma durante il blocco: si apre con WinDbg o Visual Studio; nello zip per l assistenza sta nel file Memoria_cassa)' } else { 'non riuscita' }) }
 }
 # tutto in ordine di tempo: tocchi alla cassa, messaggi, dati scambiati con POS / stampante / Paypod / database
 function Cronologia($s, $b, $fine) {
@@ -5129,7 +5140,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     $v = Verdetto $s $b
     if ($v.Normale -and -not $b.Segnalato) {
         # niente da salvare: aspettava il cliente che pagava, poi e andato avanti
-        ContaAttesa $b.Inizio $v.Colpa $(if ($b.Attesa -and $b.Attesa.Risposta) { [int]($b.Attesa.Risposta - $b.Attesa.Dal).TotalSeconds } else { $sec }); Annulla $s
+        ContaAttesa $b.Inizio $v.Colpa $sec; Annulla $s
         if ($env:REG_DEBUG) { RegScrivi ('attesa normale: ' + $v.Perche) }
         return
     }
@@ -5386,7 +5397,7 @@ function Guarda {
             if ($img -and [RegW]::Diverse($img, $v.Img) -gt 40) { $v.Img = $img; $v.Dal = $ora }
             $ferma = ($ora - $v.Dal).TotalSeconds; $tocchi = [RegW]::Ingressi([uint32]$pf, $v.Dal.AddSeconds(1).Ticks)
             if (-not $s.B -and $ferma -ge 15 -and $tocchi -ge 4) { Apri $s 'ferma' ('la finestra non cambia da ' + [int]$ferma + ' secondi anche se hanno toccato ' + $tocchi + ' volte (Windows non la segna "Non risponde")') $v.Dal }
-            elseif ($s.B -and $s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
+            elseif ($s.B -and $s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { $v.Img = $img; $v.Dal = $ora; Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
             elseif ($s.B -and $ferma -lt 3) { Chiudi $s 'ripartito' $ora ('la finestra ha ripreso a cambiare dopo circa ' + [int]($ora - $s.B.Inizio).TotalSeconds + ' secondi') }
         }
         # 4) segnalato alla cassa: pulsante "!" sullo schermo, Ctrl+Alt+B o icona "Cassa bloccata"

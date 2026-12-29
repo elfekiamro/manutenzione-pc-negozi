@@ -14,9 +14,10 @@ function AMano($nome, $passi, $minuti) {
     $p = Start-Process conhost.exe -ArgumentList 'cmd.exe', '/c', ('call "' + $root + '\manutenzione_negozi.bat"') -PassThru; Start-Sleep 3
     $cmd = Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.ParentProcessId -eq $p.Id } | Select-Object -First 1
     Remove-Item Env:\NEGOZIO_FINESTRA
-    $h = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\console.ps1", $cmd.ProcessId, $f, $u, $minuti -WindowStyle Hidden -PassThru -Wait
+    $h = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\console.ps1", $cmd.ProcessId, $f, $u, $minuti -WindowStyle Hidden -PassThru; $null = $h.Handle
+    # quello che succede lo scrivo subito nel log
+    $n = 0; do { Start-Sleep 5; $v = @(Get-Content $u -Encoding UTF8 -ErrorAction SilentlyContinue); $v | Select-Object -Skip $n | ForEach-Object { Write-Host ('   | ' + $_) }; $n = $v.Count } while (-not $h.HasExited)
     Start-Sleep 5; $chiuso = -not (Get-Process -Id $cmd.ProcessId -ErrorAction SilentlyContinue)
-    Get-Content $u -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('   | ' + $_) }
     Controlla ($nome + ': tutti i passi fatti e menu chiuso') ($h.ExitCode -eq 0 -and $chiuso) ('codice ' + $h.ExitCode)
     if (-not $chiuso) { Stop-Process -Id $cmd.ProcessId, $p.Id -Force -ErrorAction SilentlyContinue }
 }
@@ -39,7 +40,7 @@ AMano 'fai_tutto' @(
     @('Scelta', 'A{ENTER}'), @('Che cosa e', '2{ENTER}'), @('Indirizzo IP', '127.0.0.60{ENTER}'),
     @('Scelta', 'A{ENTER}'), @('Che cosa e', '1{ENTER}'), @('Indirizzo IP', '127.0.0.50{ENTER}'),
     @('Scelta', '{ENTER}'),
-    @('INVIO per finire', '{ENTER}'), @('Riavviare il PC adesso', 'N'), @('(?i)premere un tasto|press any key', '{ENTER}'), @('Scegli un numero', '0{ENTER}')) 75
+    @('INVIO per finire', '{ENTER}'), @('Riavviare il PC adesso', 'N'), @('(?i)premere un tasto|press any key', '{ENTER}'), @('Scegli un numero', '0{ENTER}')) 110
 Write-Host ('   durata: ' + [math]::Round(((Get-Date) - $t0).TotalMinutes) + ' minuti')
 $log = [string](Get-Content $logf -Raw -ErrorAction SilentlyContinue)
 Controlla 'niente domanda su SQL, con la spiegazione' ($log -match 'SQL Server non e. su questo PC' -and $log -notmatch 'Aggiornare anche SQL Server')

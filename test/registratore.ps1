@@ -120,13 +120,15 @@ if ($x) {
     $r = [string](Get-Content "$d\RAPPORTO.txt" -Raw -Encoding UTF8)
     Controlla 'cronologia: tocco, importo al POS, esito del POS' ($r -match 'clic sinistro.*Paga e si blocca' -and $r -match 'CassaFinta --> POS carte .*: 62 byte|TS Retail --> POS carte .*: 62 byte' -and $r -match 'POS carte .* --> TS Retail: 152 byte')
 }
+# il secondo clic di prima e finito sulla finestra "Non risponde": un clic a vuoto rimette a posto il mouse
+Clic @($c.B['Paga normale'][0], ($c.B['Paga normale'][1] - 60)); Start-Sleep 1
 Titolo 'B2) il POS risponde, TS Retail parla con la stampante e poi si blocca'
 Clic $c.B['Stampa e si blocca']
 $x = Atteso 'colpa a TS Retail, ma la stampante ha ricevuto' 70 'BLOCCO' 'TS RETAIL' 'Dopo ha parlato con la stampante alle'
 
 Titolo 'C) il POS non manda mai l esito'
 Clic $c.B['POS muto']
-$x = Atteso 'colpa al POS' 70 'BLOCCO' 'POS' 'non ha ancora mandato l esito'
+$x = Atteso 'colpa al POS' 70 'BLOCCO' 'POS' 'il collegamento si e chiuso e il POS non ha mandato l esito'
 
 Titolo 'D) POS spento: TS Retail prova a collegarsi'
 Clic $c.B['POS spento']
@@ -160,7 +162,7 @@ Titolo 'I) bloccata ma viva (Windows non dice Non risponde), con il TOUCH'
 $n = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Segnala blocco cassa' 'Children'
 Write-Host ('   tocco: ' + [T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]))
 foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
-$x = Atteso 'finestra che non cambia' 60 'BLOCCO' 'TS RETAIL' '.'
+$x = Atteso 'finestra che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
 
 Titolo 'L) domanda aperta che nessuno vede: non e un blocco'
 Clic $c.B['Domanda nascosta']; Start-Sleep 2
@@ -235,7 +237,9 @@ Bat 31 | Write-Host
 Titolo 'File per l assistenza (29)'
 Bat 29 | Write-Host
 $z = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'Blocchi_cassa_*.zip' | Select-Object -First 1
-Controlla 'zip sul desktop' ([bool]$z) ($z.Name + ' ' + [math]::Round($z.Length / 1MB, 1) + ' MB')
+Controlla 'zip sul desktop, abbastanza piccolo per una email' ([bool]$z -and $z.Length -lt 20MB) ($z.Name + ' ' + [math]::Round($z.Length / 1MB, 1) + ' MB')
+$zm = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter 'Memoria_cassa_*.zip' | Select-Object -First 1
+Controlla 'copie della memoria in un file a parte' ([bool]$zm) ($zm.Name + ' ' + [math]::Round($zm.Length / 1MB) + ' MB')
 if ($z) { Add-Type -AssemblyName System.IO.Compression.FileSystem; $za = [IO.Compression.ZipFile]::OpenRead($z.FullName); $en = @($za.Entries | Where-Object { $_.Name -eq '0_LEGGIMI.txt' })[0]; Controlla 'prima pagina nello zip' ([bool]$en); if ($en) { $sr = New-Object IO.StreamReader($en.Open()); $sr.ReadToEnd() -split "`n" | Select-Object -First 14 | Write-Host; $sr.Close() }; $za.Dispose() }
 Titolo 'Verifica (22)'
 $v = Bat 22; $v | Write-Host

@@ -35,12 +35,14 @@ function Nota($t) { Add-Content -LiteralPath $uscita -Value ((Get-Date -Format '
 if (-not [Con]::AttachConsole([uint32]$pidDi)) { Nota ('non riesco ad attaccarmi alla console di ' + $pidDi); exit 2 }
 $p = Get-Process -Id $pidDi; $fine = (Get-Date).AddMinutes($minuti); $ult = ''
 foreach ($x in @(Get-Content -LiteralPath $passi -Raw | ConvertFrom-Json)) {
-    $ok = $false
+    $ok = $false; $dal = Get-Date
     while ((Get-Date) -lt $fine -and -not $p.HasExited) {
         $s = [Con]::Leggi(12)
         # la domanda deve essere nell ultima riga scritta (non in una vecchia)
         $u = @(([string]$s -split "`n") | Where-Object { $_.Trim() } | Select-Object -Last 1)[0]
         if ([string]$u -match $x[0]) { $ok = $true; break }
+        # ogni 5 minuti: cosa c e sullo schermo
+        if (((Get-Date) - $dal).TotalMinutes -ge 5) { $dal = Get-Date; Nota ('... aspetto "' + $x[0] + '", sullo schermo: ' + ((@(([string]$s -split "`n") | Where-Object { $_.Trim() } | Select-Object -Last 3) | ForEach-Object { $_.Trim() }) -join ' / ')) }
         Start-Sleep -Milliseconds 400
     }
     if (-not $ok) { Nota ('!!! non arriva: ' + $x[0] + ' (finita: ' + $p.HasExited + ')'); Nota ([Con]::Leggi(40)); exit 3 }

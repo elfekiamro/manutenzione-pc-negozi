@@ -147,3 +147,26 @@ jobs:
       - name: Firewall acceso, cassa da un altro computer
         shell: powershell
         run: .\test\firewall.ps1
+  problemi:
+    # registratore dei problemi della cassa (cassa, POS, stampante e Paypod finti), problemi visti da SQL,
+    # cassa secondaria senza SQL usata a mano dal menu
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { script: registratore, os: windows-2025 }
+          - { script: sql_problemi, os: windows-2022 }
+          - { script: cassa_secondaria, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Esegui
+        shell: powershell
+        run: .\test\${{ matrix.script }}.ps1
+      - name: Carica risultati
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risultati-${{ matrix.script }}
+          path: risultati
