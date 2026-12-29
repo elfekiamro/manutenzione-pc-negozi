@@ -14,6 +14,7 @@ public static class Con {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool ReadConsoleOutputCharacter(IntPtr h, StringBuilder s, uint n, XY c, out uint r);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "WriteConsoleInputW")] static extern bool WriteConsoleInput(IntPtr h, byte[] r, uint n, out uint w);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char c);
   public static string Leggi(int righe) {
     IntPtr h = CreateFile("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); INFO i; if (!GetConsoleScreenBufferInfo(h, out i)) { CloseHandle(h); return null; }
     int fine = i.cur.Y, da = Math.Max(0, fine - righe + 1); var o = new StringBuilder();
@@ -25,7 +26,7 @@ public static class Con {
   }
   public static void Scrivi(string t) {
     IntPtr h = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); t = t.Replace("{ENTER}", "\r");
-    foreach (char c in t) { ushort vk = c == '\r' ? (ushort)13 : (ushort)char.ToUpper(c); Tasto(h, c, vk, true); Tasto(h, c, vk, false); System.Threading.Thread.Sleep(30); }
+    foreach (char c in t) { short k = VkKeyScanW(c); ushort vk = c == '\r' ? (ushort)13 : (k == -1 ? (ushort)0 : (ushort)(k & 255)); Tasto(h, c, vk, true); Tasto(h, c, vk, false); System.Threading.Thread.Sleep(30); }
     CloseHandle(h);
   }
 }
@@ -33,6 +34,8 @@ public static class Con {
 function Nota($t) { Add-Content -LiteralPath $uscita -Value ((Get-Date -Format 'HH:mm:ss') + ' ' + $t) -Encoding UTF8 }
 [void][Con]::FreeConsole()
 if (-not [Con]::AttachConsole([uint32]$pidDi)) { Nota ('non riesco ad attaccarmi alla console di ' + $pidDi); exit 2 }
+# "leggi" = scrive solo quello che c e adesso sullo schermo
+if ($passi -eq 'leggi') { Set-Content -LiteralPath $uscita -Value ([Con]::Leggi($minuti)) -Encoding UTF8; exit 0 }
 $p = Get-Process -Id $pidDi; $fine = (Get-Date).AddMinutes($minuti); $ult = ''
 $elenco = Get-Content -LiteralPath $passi -Raw | ConvertFrom-Json   # (in una riga sola PowerShell 5 darebbe l elenco intero come un passo)
 foreach ($x in $elenco) {

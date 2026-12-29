@@ -6626,7 +6626,7 @@ if ($manuale) {
     Write-Host '   Serve solo l indirizzo IP di ognuno (e scritto nelle impostazioni di TS Retail).'
     # quelli che il registratore ha gia riconosciuto guardando con chi parla TS Retail: basta dire S
     foreach ($x in @(ApparecchiCassa | Where-Object { $_.Tipo })) {
-        if (([string](Read-Host ('   TS Retail parla con ' + $x.Ip + ' (porta ' + $x.Porta + '): sembra "' + $x.Tipo + '". Lo metto in elenco? (S/N)'))).Trim().ToUpper() -ne 'S') { continue }
+        if (([string](Read-Host ('   TS Retail parla con ' + $x.Ip + ' (porta ' + $x.Porta + '): sembra "' + $x.Tipo + '". E giusto? Lo metto in elenco? (S/N)'))).Trim().ToUpper() -ne 'S') { continue }
         $nome = $x.Tipo; $k = 2; while (@(LeggiDispositivi | Where-Object { $_.Nome -eq $nome }).Count) { $nome = $x.Tipo + ' ' + $k; $k++ }
         Add-Content -LiteralPath $f -Value ($nome + '|' + $x.Ip + '|' + $(if (RispondePing $x.Ip) { '' } else { $x.Porta }))
         Log ('Dispositivi in rete: aggiunto ' + $nome + ' (' + $x.Ip + '), riconosciuto dal registratore')
@@ -6919,6 +6919,8 @@ foreach ($x in $pr) {
     Avviso $x.Chiave $x.Testo
 }
 RiepilogoProblemi
+# cassa secondaria: il registratore ha riconosciuto il PC principale dopo FAI TUTTO, adesso il controllo del mattino serve
+if ((Principale) -and -not (Get-ScheduledTask -TaskName 'Avvio PC') -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'avvio.ps1'))) { Log ('Controllo del mattino: ' + (AttivitaAvvio)) }
 $null = OttimizzaNet
 ControllaAggiornamento
 #FINE_CONTROLLOJOB

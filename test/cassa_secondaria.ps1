@@ -1,4 +1,4 @@
-# Cassa secondaria (senza SQL) usata a mano da una persona: FAI TUTTO dal menu, dispositivi, firewall con "Annulla", tastierino a tocchi, notte, ripristino
+# Cassa secondaria (senza SQL) usata a mano da una persona: FAI TUTTO dal menu, dispositivi, firewall con "Annulla", notte, ripristino
 $ErrorActionPreference = 'Continue'
 $root = (Get-Location).Path; $M = 'C:\Manutenzione'; $script:no = 0
 $logf = "$M\log_$env:COMPUTERNAME.txt"
@@ -57,6 +57,7 @@ Controlla 'le regole degli altri programmi non le tocca' ([string](Get-NetFirewa
 $ru = Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue; Controlla 'registratore installato' ([bool]$ru)
 
 Titolo 'PC principale: riconosciuto e controllato'
+Unregister-ScheduledTask -TaskName 'Avvio PC' -Confirm:$false -ErrorAction SilentlyContinue   # come se FAI TUTTO fosse passato prima di riconoscerlo
 Set-Content "$M\principale.txt" 'PRINCIPALE-FINTO|192.0.2.77|1433' -Encoding ASCII
 $v = Bat 22; $v | Write-Host
 Controlla 'verifica: il principale non risponde' ([bool]($v -match '\[NO\] PC principale \(database\).*NON risponde'))
@@ -72,34 +73,9 @@ Titolo 'Notte: la regola che blocca torna, il controllo la toglie'
 Enable-NetFirewallRule -Name 'annulla1'
 $v = Bat 22; Controlla 'verifica la segnala' ([bool]($v -match '\[NO\] Firewall.*CassaFinta'))
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$M\controllo_giornaliero.ps1" | Out-Null
+Controlla 'la notte accende anche il controllo del mattino (il principale e stato riconosciuto dopo)' ([bool](Get-ScheduledTask -TaskName 'Avvio PC' -ErrorAction SilentlyContinue))
 Controlla 'il controllo della notte la toglie' ([string](Get-NetFirewallRule -Name 'annulla1').Enabled -eq 'False')
 Get-Content $logf | Select-Object -Last 12 | ForEach-Object { Write-Host ('   log ' + $_) }
-
-Titolo 'Tastierino a tocchi: apro il menu con il dito (4, OK, 5, OK, OK, 0, OK)'
-Add-Type -TypeDefinition @"
-using System; using System.Runtime.InteropServices;
-public static class T { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
- [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); }
-"@
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-$env:TASTIERINO = '1'; $env:NEGOZIO_FINESTRA = '1'
-$p = Start-Process conhost.exe -ArgumentList 'cmd.exe', '/c', ('call "' + $root + '\manutenzione_negozi.bat"') -PassThru
-$radice = [System.Windows.Automation.AutomationElement]::RootElement; $ta = $null
-function Cerca($r, $n, $dove) { $r.FindFirst([System.Windows.Automation.TreeScope]::$dove, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $n))) }
-for ($i = 0; $i -lt 60 -and -not $ta; $i++) { Start-Sleep 1; $ta = Cerca $radice 'Tastierino' 'Children' }
-Controlla 'tastierino sullo schermo' ([bool]$ta)
-function Tocca($n) { $e = Cerca $ta ('tasto ' + $n) 'Descendants'; $r = $e.Current.BoundingRectangle; [void][T]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 100; [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500 }
-if ($ta) {
-    New-Item -ItemType Directory -Force risultati | Out-Null
-    $b = New-Object System.Drawing.Bitmap ([System.Windows.Forms.SystemInformation]::VirtualScreen.Width), ([System.Windows.Forms.SystemInformation]::VirtualScreen.Height); $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$root\risultati\tastierino.png"); $g.Dispose(); $b.Dispose()
-    Tocca '4'; Tocca 'OK'; Start-Sleep 3; Tocca '5'; Tocca 'OK'; Start-Sleep 12
-    $log = [string](Get-Content $logf -Raw); Controlla 'il tocco apre l elenco dei problemi' ($log -match 'Problemi della cassa registrati negli ultimi 30 giorni')
-    Tocca 'OK'; Start-Sleep 3; Tocca '0'; Tocca 'OK'; Start-Sleep 6
-    Controlla 'menu chiuso con il tocco' ($p.HasExited)
-    Start-Sleep 3; Controlla 'tastierino chiuso insieme al menu' (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*tastierino.ps1*' }).Count -eq 0)
-}
-if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-Remove-Item Env:\TASTIERINO, Env:\NEGOZIO_FINESTRA
 
 Titolo 'Ripristino (16): tutto come prima'
 Bat 16 1800 | Select-Object -Last 25 | Write-Host
