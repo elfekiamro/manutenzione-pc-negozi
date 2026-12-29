@@ -5144,6 +5144,7 @@ function Guarda {
             if ($img -and [RegW]::Diverse($img, $v.Img) -gt 40) { $v.Img = $img; $v.Dal = $ora }
             $ferma = ($ora - $v.Dal).TotalSeconds; $tocchi = [RegW]::Ingressi([uint32]$pf, $v.Dal.AddSeconds(1).Ticks)
             if (-not $s.B -and $ferma -ge 15 -and $tocchi -ge 4) { Apri $s 'ferma' ('la finestra non cambia da ' + [int]$ferma + ' secondi anche se hanno toccato ' + $tocchi + ' volte (Windows non la segna "Non risponde")') $v.Dal }
+            elseif ($s.B -and $s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
             elseif ($s.B -and $ferma -lt 3) { Chiudi $s 'ripartito' $ora ('la finestra ha ripreso a cambiare dopo circa ' + [int]($ora - $s.B.Inizio).TotalSeconds + ' secondi') }
         }
         # 4) segnalato alla cassa: pulsante "!" sullo schermo, Ctrl+Alt+B o icona "Cassa bloccata"
