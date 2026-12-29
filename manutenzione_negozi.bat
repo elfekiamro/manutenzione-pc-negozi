@@ -1592,15 +1592,23 @@ function IpUsato($x) {
     try { if ((New-Object System.Net.NetworkInformation.Ping).Send($x, 800).Status -eq 'Success') { return $true } } catch { }
     [bool](Get-NetNeighbor -IPAddress $x -ErrorAction SilentlyContinue | Where-Object { @('Reachable', 'Stale', 'Delay', 'Probe') -contains [string]$_.State })
 }
+# schede di rete accese e collegate a un router, le vere prima delle virtuali
+# (non uso Get-NetIPConfiguration: si ferma se sul PC c e una scheda fantasma, es. una VPN tolta)
+function SchedeRouter {
+    @(foreach ($r in @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { [string]$_.NextHop -ne '0.0.0.0' })) {
+        $a = @(Get-NetAdapter -InterfaceIndex $r.InterfaceIndex) | Select-Object -First 1
+        $ip = @(Get-NetIPAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 | Sort-Object { [string]$_.IPAddress -like '169.254.*' }) | Select-Object -First 1
+        if ($a -and [string]$a.Status -eq 'Up' -and $ip) { [pscustomobject]@{ Idx = [int]$r.InterfaceIndex; Nome = [string]$a.Name; Gw = [string]$r.NextHop; Ip = [string]$ip.IPAddress; Pref = [int]$ip.PrefixLength; Virtuale = [bool]$a.Virtual; Costo = [int]$r.RouteMetric + [int]@(Get-NetIPInterface -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4)[0].InterfaceMetric } }
+    }) | Sort-Object Virtuale, Costo
+}
 # scheda di rete collegata al router: IP, router, DNS, automatico o fisso
 function InfoRete {
-    $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) | Select-Object -First 1
+    $cfg = @(SchedeRouter) | Select-Object -First 1
     if (-not $cfg) { return $null }
-    $idx = $cfg.InterfaceIndex
-    $gw = [string]@($cfg.IPv4DefaultGateway)[0].NextHop
+    $idx = $cfg.Idx; $gw = $cfg.Gw
     $dns = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
     if ($dns.Count -eq 0) { $dns = @($gw) }
-    [pscustomobject]@{ Idx = $idx; Nome = [string]$cfg.InterfaceAlias; Ip = [string]@($cfg.IPv4Address)[0].IPAddress; Pref = [int]@($cfg.IPv4Address)[0].PrefixLength; Gw = $gw; Dns = $dns
+    [pscustomobject]@{ Idx = $idx; Nome = $cfg.Nome; Ip = $cfg.Ip; Pref = $cfg.Pref; Gw = $gw; Dns = $dns
         Dhcp = ([string](Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4).Dhcp -eq 'Enabled') }
 }
 # il router (o Internet) risponde? Se no con un IP fisso, il PC e stato spostato in un altra rete
@@ -1689,10 +1697,9 @@ function DispositivoRisponde($d) {
 }
 # Cerca i dispositivi nella rete del negozio (ping veloce di tutta la rete del PC)
 function VicinidiRete {
-    $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Sort-Object { [bool]$_.NetAdapter.Virtual }) | Select-Object -First 1
+    $cfg = @(SchedeRouter) | Select-Object -First 1
     if (-not $cfg) { return }
-    $mio = [string](@($cfg.IPv4Address)[0].IPAddress)
-    $gw = [string](@($cfg.IPv4DefaultGateway)[0].NextHop)
+    $mio = $cfg.Ip; $gw = $cfg.Gw
     $base = $mio -replace '\.\d+$', '.'
     $ping = @{}
     foreach ($n in 1..254) { $ip = $base + $n; if ($ip -ne $mio) { $ping[$ip] = (New-Object System.Net.NetworkInformation.Ping).SendPingAsync($ip, 1000) } }
@@ -1701,7 +1708,6 @@ function VicinidiRete {
     $conta = @{}
     $nv = @(Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.IPAddress.StartsWith($base) -and ([string]$_.State) -in @('Reachable', 'Stale', 'Delay', 'Probe') -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' })
     foreach ($v in $nv) { $mac[$v.IPAddress] = $v.LinkLayerAddress; $conta[$v.LinkLayerAddress]++ }
-    $epson = '^(00-26-AB|64-EB-8C|AC-18-26|44-D2-44|38-1A-52|9C-AE-D3|A4-EE-57|B0-E8-92|DC-CD-2F|E0-BB-9E|F8-D0-27|00-00-48)'
     foreach ($ip in @(@($ping.Keys) + @($mac.Keys) | Sort-Object -Unique { [version]$_ })) {
         $t = $ping[$ip]
         $risp = ($t -and $t.Status -eq 'RanToCompletion' -and $t.Result.Status -eq 'Success')
@@ -1710,7 +1716,7 @@ function VicinidiRete {
         if (-not $risp -and $conta[$mac[$ip]] -gt 3) { continue }
         $nota = @()
         if ($ip -eq $gw) { $nota += 'router' }
-        if ($mac[$ip] -match $epson) { $nota += 'EPSON' }
+        if (MacEpson $mac[$ip]) { $nota += 'EPSON' }
         if (-not $risp) { $nota += 'non risponde al ping' }
         [pscustomobject]@{ Ip = $ip; Mac = [string]$mac[$ip]; Nota = ($nota -join ', ') }
     }
@@ -2371,6 +2377,7 @@ function TipoDispositivo($nome) {
     if ($nome -match 'principale|database|\bsql\b|server') { return 'SQL' }
     'ALTRO'
 }
+function MacEpson($mac) { [string]$mac -match '^(00-26-AB|64-EB-8C|AC-18-26|44-D2-44|38-1A-52|9C-AE-D3|A4-EE-57|B0-E8-92|DC-CD-2F|E0-BB-9E|F8-D0-27|00-00-48)' }
 function IpMiei { @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { [string]$_.IPAddress }) }
 function IpLocale($ip) { $ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)' }
 # SQL Server Browser risponde con le istanze SQL di un PC e la loro porta (anche se la porta non e 1433)
@@ -2410,16 +2417,17 @@ function SalvaPrincipale($nome, $ip, $porta) {
     Set-Content -LiteralPath $f -Value $r -Encoding ASCII
     if ($?) { Log ('PC principale (database): ' + $nome + ' ' + $ip + ' porta ' + $porta) }
 }
-# apparecchi della rete con cui parla adesso TS Retail (o visti dal registratore) e non ancora in elenco: aiuta a trovare l IP di POS, stampante, Paypod
+# apparecchi della rete con cui parla adesso TS Retail (o visti dal registratore) e non ancora in elenco: aiuta a trovare l IP di POS, stampante, Paypod.
+# Tipo = che cosa sembra, se il registratore lo ha riconosciuto (POS carte, Stampante fiscale)
 function ApparecchiCassa {
     $noti = @(LeggiDispositivi | ForEach-Object { $_.Ip }) + @(IpMiei)
     $pr = Principale; if ($pr) { $noti += $pr.Ip }
-    $v = [ordered]@{}
+    $v = [ordered]@{}; $tipi = @{}
     $pids = @(Get-Process | Where-Object { [string]$_.Path -match 'TeamSystem|TSRetail|TS Retail|Paypod' -and [string]$_.Path -notmatch 'Microsoft SQL Server' } | ForEach-Object { $_.Id })
     foreach ($c in @(Get-NetTCPConnection -State Established, SynSent, CloseWait | Where-Object { $pids -contains $_.OwningProcess })) { $v[[string]$c.RemoteAddress] = [string]$c.RemotePort }
     $f = Join-Path (CartellaManutenzione) 'blocchi\apparecchi.txt'
-    if (Test-Path -LiteralPath $f) { foreach ($r in @(Get-Content -LiteralPath $f)) { $p = @($r -split '\|'); if ($p.Count -ge 2 -and -not $v.Contains($p[0])) { $v[$p[0]] = $p[1] } } }
-    foreach ($ip in @($v.Keys)) { if ((IpLocale $ip) -and $noti -notcontains $ip -and $v[$ip] -ne '1433') { [pscustomobject]@{ Ip = $ip; Porta = $v[$ip] } } }
+    if (Test-Path -LiteralPath $f) { foreach ($r in @(Get-Content -LiteralPath $f)) { $p = @($r -split '\|'); if ($p.Count -ge 4 -and $p[3]) { $tipi[$p[0]] = $p[3]; $v[$p[0]] = $p[1] }; if ($p.Count -ge 2 -and -not $v.Contains($p[0])) { $v[$p[0]] = $p[1] } } }
+    foreach ($ip in @($v.Keys)) { if ((IpLocale $ip) -and $noti -notcontains $ip -and $v[$ip] -ne '1433') { [pscustomobject]@{ Ip = $ip; Porta = $v[$ip]; Tipo = [string]$tipi[$ip] } } }
 }
 
 # --- Problemi della cassa registrati (C:\Manutenzione\blocchi\problemi.csv): blocchi, chiusure, errori, rete, SQL ---
@@ -4619,10 +4627,13 @@ public static class RegNet {
       Thread.Sleep(Veloce || dubbio ? 1000 : 10000);
     }
   }
+  public static string ChiediMac(string ip) {
+    IPAddress a; if (!IPAddress.TryParse(ip, out a)) return "";
+    byte[] m = new byte[8]; int len = 6; if (SendARP(BitConverter.ToUInt32(a.GetAddressBytes(), 0), 0, m, ref len) != 0 || len < 6) return "";
+    string s = BitConverter.ToString(m, 0, 6); return s == "00-00-00-00-00-00" ? "" : s;
+  }
   static void Mac(Bers b, DateTime ora) {
-    IPAddress a; if (!IPAddress.TryParse(b.Ip, out a)) return;
-    byte[] m = new byte[8]; int len = 6; if (SendARP(BitConverter.ToUInt32(a.GetAddressBytes(), 0), 0, m, ref len) != 0 || len < 6) return;
-    string s = BitConverter.ToString(m, 0, 6); if (s == "00-00-00-00-00-00") return;
+    string s = ChiediMac(b.Ip); if (s.Length == 0) return;
     if (b.Mac != null && b.Mac != s) { b.MacPrima = b.Mac; Metti(new Fatto { Da = ora, A = ora, Ip = b.Ip, Testo = "a questo indirizzo adesso risponde un ALTRO apparecchio (scheda " + s + ", prima " + b.Mac + ")" }); Novita.Enqueue(new string[] { "mac", b.Nome, b.Ip, "0", b.Mac + " -> " + s }); }
     b.Mac = s;
   }
@@ -4750,7 +4761,9 @@ public static class RegEtw {
 function Attivita($da, $a) { @($attivita.ToArray() | Where-Object { $_.T -ge $da -and $_.T -le $a }) }
 
 # --- rete della cassa: chi c e dietro un indirizzo ---
-$ioSono = @(); $princ = $null; $sqlQui = $false; $bersagli = @{}; $visti = @{}; $giu = @{}
+$ioSono = @(); $princ = $null; $sqlQui = $false; $bersagli = @{}; $visti = @{}; $giu = @{}; $ricon = @{}
+$apparecchi = Join-Path $dir 'apparecchi.txt'   # IP|porta|quando|che cosa sembra
+foreach ($x in @(Get-Content -LiteralPath $apparecchi)) { $y = @($x -split '\|'); if ($y.Count -ge 4 -and $y[3]) { $ricon[$y[0]] = $y[3] } }
 function AggiornaRete {
     $script:ioSono = @(IpMiei)
     $script:sqlQui = @(Istanze).Count -gt 0
@@ -4762,6 +4775,8 @@ function AggiornaRete {
         if (-not [System.Net.IPAddress]::TryParse($d.Ip, [ref]$x)) { continue }
         $nomi[$d.Ip] = $d.Nome; [void]$el.Add(@($d.Nome, $d.Ip))
     }
+    # riconosciuti dal registratore: li uso solo qui, in elenco li mette chi gestisce il negozio (opzione 3 > 2)
+    foreach ($ip in @($ricon.Keys)) { if (-not $nomi.ContainsKey($ip)) { $nomi[$ip] = $ricon[$ip] + ' (riconosciuto da solo)'; [void]$el.Add(@($nomi[$ip], $ip)) } }
     if ($princ -and $princ.Ip) { [void]$el.Add(@(('PC principale ' + $princ.Nome), $princ.Ip)) }
     $gw = [string](Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop
     if ($gw -and $gw -ne '0.0.0.0') { [void]$el.Add(@('router', $gw)) }
@@ -4787,22 +4802,38 @@ function ChiE($ip, $porta) {
     if (IpLocale $ip) { return @{ Tipo = 'RETE'; Nome = ('apparecchio ' + $ip + ' non in elenco') } }
     @{ Tipo = 'INTERNET'; Nome = ('server su Internet ' + $ip) }
 }
-# indirizzi con cui parla TS Retail e che non conosco: il PC principale (SQL) oppure un apparecchio da mettere in elenco
+function ScriviApparecchio($ip, $porta, $tipo) {
+    $v = @(Get-Content -LiteralPath $apparecchi | Where-Object { $_ -and $_ -notlike ($ip + '|' + $porta + '|*') } | Select-Object -Last 19) + @(@($ip, $porta, (Get-Date -Format 'dd/MM/yyyy HH:mm'), $tipo) -join '|')
+    Set-Content -LiteralPath $apparecchi -Value $v -Encoding ASCII
+}
+# che cosa e un apparecchio non in elenco? Stampante: scheda di rete Epson o porta delle stampanti.
+# POS: risponde subito con pochi byte ("ricevuto") e solo dopo, quando il cliente ha pagato, manda l esito
+function Riconosci($ip, $porta) {
+    if ($porta -in 9100, 515, 631 -or (MacEpson ([RegNet]::ChiediMac($ip)))) { return 'Stampante fiscale' }
+    $f = @([RegNet]::Fatti((Get-Date).AddMinutes(-12), (Get-Date)) | Where-Object { $_.Ip -eq $ip -and $_.Porta -eq $porta -and -not $_.Testo })
+    for ($i = 0; $i -lt $f.Count; $i++) { if ($f[$i].Out -ge 20 -and $f[$i].In -ge 1 -and $f[$i].In -le 6 -and @($f | Select-Object -Skip ($i + 1) | Where-Object { $_.Max -ge 40 -and $_.Da -gt $f[$i].A.AddSeconds(1) }).Count) { return 'POS carte' } }
+    ''
+}
+# indirizzi con cui parla TS Retail e che non conosco: il PC principale (SQL) oppure un apparecchio (da mettere in elenco)
 function ImparaRete {
     foreach ($c in [RegNet]::Situazione()) {
         if ($c.Stato -ne 5 -or -not (IpLocale $c.Ip) -or [RegNet]::Nomi.ContainsKey($c.Ip) -or $ioSono -contains $c.Ip) { continue }
         $k = $c.Ip + '|' + $c.Porta
         if ($visti.ContainsKey($k)) { continue }
-        $visti[$k] = 1
-        if ($princ -and $c.Ip -eq $princ.Ip) { continue }
+        $visti[$k] = ''
+        if ($princ -and $c.Ip -eq $princ.Ip) { $visti[$k] = 'no'; continue }
         if (-not $sqlQui) {
             $s = @(CercaSql $c.Ip | Where-Object { $_.Porta -eq [string]$c.Porta }) | Select-Object -First 1
-            if ($s) { SalvaPrincipale $s.Pc $c.Ip $c.Porta; AggiornaRete; continue }
-            if ($c.Porta -eq 1433) { SalvaPrincipale $c.Ip $c.Ip 1433; AggiornaRete; continue }
+            if ($s) { $visti[$k] = 'no'; SalvaPrincipale $s.Pc $c.Ip $c.Porta; AggiornaRete; continue }
+            if ($c.Porta -eq 1433) { $visti[$k] = 'no'; SalvaPrincipale $c.Ip $c.Ip 1433; AggiornaRete; continue }
         }
-        $f = Join-Path $dir 'apparecchi.txt'
-        $v = @(Get-Content -LiteralPath $f | Where-Object { $_ -and $_ -notlike ($k + '|*') } | Select-Object -Last 19) + @($k + '|' + (Get-Date -Format 'dd/MM/yyyy HH:mm'))
-        Set-Content -LiteralPath $f -Value $v -Encoding ASCII
+        ScriviApparecchio $c.Ip $c.Porta ''
+    }
+    foreach ($k in @($visti.Keys)) {
+        if ($visti[$k]) { continue }
+        $ip, $porta = $k -split '\|'; if ([RegNet]::Nomi.ContainsKey($ip)) { $visti[$k] = 'no'; continue }
+        $che = Riconosci $ip ([int]$porta); if (-not $che) { continue }
+        $visti[$k] = $che; $ricon[$ip] = $che; ScriviApparecchio $ip $porta $che; RegScrivi ('riconosciuto: ' + $ip + ' porta ' + $porta + ' e "' + $che + '"'); AggiornaRete
     }
 }
 # collegamenti che in questo momento aspettano una risposta
@@ -6575,6 +6606,13 @@ if ($manuale) {
     Write-Host '--- POS, stampante fiscale e Paypod di QUESTA cassa ---'
     Write-Host '   Servono per il controllo di ogni mattina e per sapere di chi e la colpa quando la cassa si blocca.'
     Write-Host '   Serve solo l indirizzo IP di ognuno (e scritto nelle impostazioni di TS Retail).'
+    # quelli che il registratore ha gia riconosciuto guardando con chi parla TS Retail: basta dire S
+    foreach ($x in @(ApparecchiCassa | Where-Object { $_.Tipo })) {
+        if (([string](Read-Host ('   TS Retail parla con ' + $x.Ip + ' (porta ' + $x.Porta + '): sembra "' + $x.Tipo + '". Lo metto in elenco? (S/N)'))).Trim().ToUpper() -ne 'S') { continue }
+        $nome = $x.Tipo; $k = 2; while (@(LeggiDispositivi | Where-Object { $_.Nome -eq $nome }).Count) { $nome = $x.Tipo + ' ' + $k; $k++ }
+        Add-Content -LiteralPath $f -Value ($nome + '|' + $x.Ip + '|' + $(if (RispondePing $x.Ip) { '' } else { $x.Porta }))
+        Log ('Dispositivi in rete: aggiunto ' + $nome + ' (' + $x.Ip + '), riconosciuto dal registratore')
+    }
 }
 if (-not $manuale) { [void](Mostra); Cerca }
 while ($manuale) {
@@ -6593,7 +6631,7 @@ while ($manuale) {
         $prop = @(ApparecchiCassa)
         if ($prop.Count) {
             Write-Host '     TS Retail parla con questi apparecchi, non ancora in elenco:'
-            for ($k = 0; $k -lt $prop.Count; $k++) { Write-Host ('       ' + ($k + 1) + ') ' + $prop[$k].Ip + '  porta ' + $prop[$k].Porta) }
+            for ($k = 0; $k -lt $prop.Count; $k++) { Write-Host ('       ' + ($k + 1) + ') ' + $prop[$k].Ip + '  porta ' + $prop[$k].Porta + $(if ($prop[$k].Tipo) { '  (sembra: ' + $prop[$k].Tipo + ')' } else { '' })) }
         }
         $ip = ([string](Read-Host ('     Indirizzo IP (es. 192.168.1.50)' + $(if ($prop.Count) { ' oppure il numero qui sopra' } else { '' })))).Trim()
         if ($ip -match '^\d{1,2}$' -and [int]$ip -ge 1 -and [int]$ip -le $prop.Count) { $ip = $prop[[int]$ip - 1].Ip }

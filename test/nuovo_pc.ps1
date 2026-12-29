@@ -138,9 +138,10 @@ Lancia 24 'risposte_salvate' @{ NUOVO_RIUSA = 'S'; NUOVO_SALTA_SSMS = '1' }
 & net use \\127.0.0.1\C /user:"$env:COMPUTERNAME\negozio" $pw 2>&1 | ForEach-Object { Write-Host ('     password ripresa dal file, la condivisione la accetta: ' + $_) }
 & net use \\127.0.0.1\C /delete /y 2>&1 | Out-Null
 Titolo 'IP FISSO sul principale'
-$cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' })[0]
-$ipOra = [string]@($cfg.IPv4Address)[0].IPAddress
-function StatoIp { $c = @(Get-NetIPConfiguration -InterfaceIndex $cfg.InterfaceIndex)[0]; Write-Host ('   IP ' + (@($c.IPv4Address)[0].IPAddress) + '/' + (@($c.IPv4Address)[0].PrefixLength) + ', router ' + (@($c.IPv4DefaultGateway)[0].NextHop) + ', DNS ' + ((Get-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).ServerAddresses -join ' ') + ', DHCP ' + (Get-NetIPInterface -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).Dhcp + ', Internet ' + [bool](Test-NetConnection www.google.com -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue)) }
+# (Get-NetIPConfiguration a volte si rompe sui runner: scheda virtuale appena sparita)
+$cfg = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { (Get-NetAdapter -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue).Status -eq 'Up' } | Sort-Object RouteMetric)[0]
+$ipOra = [string]@(Get-NetIPAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4)[0].IPAddress
+function StatoIp { $c = @(Get-NetIPAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue)[0]; Write-Host ('   IP ' + $c.IPAddress + '/' + $c.PrefixLength + ', router ' + (@(Get-NetRoute -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)[0].NextHop) + ', DNS ' + ((Get-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).ServerAddresses -join ' ') + ', DHCP ' + (Get-NetIPInterface -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4).Dhcp + ', Internet ' + [bool](Test-NetConnection www.google.com -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue)) }
 StatoIp
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = '10.255.255.10'
 Lancia 24 'ip_sbagliato' $p

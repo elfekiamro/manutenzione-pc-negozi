@@ -223,7 +223,7 @@ Set-Service W32Time -StartupType $avvioPrima
 if ($svc.Status -ne 'Running') { Stop-Service W32Time -Force -ErrorAction SilentlyContinue }
 
 Titolo 'DISPOSITIVI IN RETE: opzione 20 automatica (elenco + ricerca in rete + attivita del mattino)'
-$gw = [string](@(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway })[0].IPv4DefaultGateway[0].NextHop)
+$gw = [string]@(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric)[0].NextHop
 Set-Content "$M\dispositivi.txt" -Encoding ASCII -Value @('Questo PC|127.0.0.1|', 'SQL sulla porta 1433|127.0.0.1|1433', "Router|$gw", 'Stampante finta|10.255.255.1|')
 Esegui 20 '20_dispositivi'
 Attivita 'Avvio PC' | Write-Host
