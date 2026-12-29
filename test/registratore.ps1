@@ -45,10 +45,10 @@ Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyCo
 Write-Host ('   icone sul desktop: ' + ((Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Filter '*.lnk' | Where-Object { $_.Name -like '*locc*' -or $_.Name -like '*Cassa*' } | ForEach-Object { $_.Name }) -join ', '))
 # nei runner di GitHub l attivita "all accesso" non sempre parte: lo avvio io con il programma finto come cassa
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-$env:REG_CASSA = 'powershell'
-Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', 'C:\Manutenzione\blocchi\registratore.ps1' -WindowStyle Hidden
+$env:REG_CASSA = 'powershell'; $env:REG_DEBUG = '1'
+$reg = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Manutenzione\blocchi\registratore.ps1' -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP 'reg_err.txt') -RedirectStandardOutput (Join-Path $env:TEMP 'reg_out.txt') -PassThru
 Start-Sleep 25
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Write-Host
+Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
 
 Titolo 'Blocco 1: scrivo, F2, clic su Paga con bancomat, il programma si blocca 30 s e riparte'
 $f = Finta 30
@@ -57,11 +57,13 @@ Start-Sleep 3
 Tasto 0x71
 Start-Sleep 1
 Clic $f.X $f.Y
-Start-Sleep 12
+Start-Sleep 8
+$f.P.Refresh(); Write-Host ('   dopo il clic: titolo "' + $f.P.MainWindowTitle + '", risponde ' + $f.P.Responding + ', registratore vivo ' + (-not $reg.HasExited))
+Start-Sleep 4
 Clic $f.X $f.Y; Start-Sleep 1; Tasto 0x1B
 Start-Sleep 40
 $f.P | Stop-Process -Force
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Write-Host
+Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
 
 Titolo 'Blocco 2: si blocca e la chiudo (come da Task Manager)'
 $f = Finta 120
@@ -69,8 +71,10 @@ Clic $f.X $f.Y
 Start-Sleep 25
 Stop-Process -Id $f.P.Id -Force
 Start-Sleep 8
-Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Write-Host
+Get-Content 'C:\Manutenzione\blocchi\registro_*.txt' | Select-Object -Last 25 | Write-Host
 
+Titolo 'errori del registratore'
+Get-Content (Join-Path $env:TEMP 'reg_err.txt') -ErrorAction SilentlyContinue | Select-Object -First 40 | Write-Host
 Titolo 'RAPPORTI'
 foreach ($b in Get-ChildItem 'C:\Manutenzione\blocchi' -Directory | Where-Object { $_.Name -like 'blocco_*' }) {
     Write-Host ('##### ' + $b.Name + ': ' + ((Get-ChildItem $b.FullName | ForEach-Object { $_.Name + ' ' + [math]::Round($_.Length / 1KB) + 'KB' }) -join ', '))

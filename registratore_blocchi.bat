@@ -93,7 +93,7 @@ function Nota {
 
 function PerAssistenza {
     $blocchi = @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object Name)
-    if ($blocchi.Count -eq 0) { Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Nessun blocco registrato finora.', 'Blocchi cassa'); return }
+    if ($blocchi.Count -eq 0) { Write-Host '   Nessun blocco registrato finora.'; if (-not $env:REG_TEST) { Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Nessun blocco registrato finora.', 'Blocchi cassa') }; return }
     $z = Join-Path ([Environment]::GetFolderPath('Desktop')) ('Blocchi_cassa_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.zip')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $tmp = Join-Path $env:TEMP ('blocchi_' + [guid]::NewGuid().ToString('N'))
@@ -332,7 +332,9 @@ function Guarda {
     $null = ProcDump
     $stato = @{}
     while ($true) {
-        foreach ($p in @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 })) {
+        $finestre = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 })
+        if ($env:REG_DEBUG) { Scrivi ('debug: ' + (($finestre | ForEach-Object { $_.ProcessName + '/' + $_.Id + '=' + $_.Responding }) -join ' ')) }
+        foreach ($p in $finestre) {
             # Responding: Windows aspetta fino a 5 secondi la finestra
             if (-not $p.Responding) {
                 if (-not $stato.ContainsKey($p.Id)) { $stato[$p.Id] = @{ Inizio = (Get-Date).AddSeconds(-5); Nome = $p.ProcessName; Cart = $null } }
