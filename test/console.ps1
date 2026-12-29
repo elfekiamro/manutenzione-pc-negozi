@@ -34,7 +34,8 @@ function Nota($t) { Add-Content -LiteralPath $uscita -Value ((Get-Date -Format '
 [void][Con]::FreeConsole()
 if (-not [Con]::AttachConsole([uint32]$pidDi)) { Nota ('non riesco ad attaccarmi alla console di ' + $pidDi); exit 2 }
 $p = Get-Process -Id $pidDi; $fine = (Get-Date).AddMinutes($minuti); $ult = ''
-foreach ($x in @(Get-Content -LiteralPath $passi -Raw | ConvertFrom-Json)) {
+$elenco = Get-Content -LiteralPath $passi -Raw | ConvertFrom-Json   # (in una riga sola PowerShell 5 darebbe l elenco intero come un passo)
+foreach ($x in $elenco) {
     $ok = $false; $dal = Get-Date
     while ((Get-Date) -lt $fine -and -not $p.HasExited) {
         $s = [Con]::Leggi(12)
