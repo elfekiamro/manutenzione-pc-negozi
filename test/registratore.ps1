@@ -202,6 +202,7 @@ $em = [string](Get-Content $env:REG_EMAIL -Raw -Encoding UTF8 -ErrorAction Silen
 Controlla 'email subito quando la chiudono, con il rapporto dentro' ($em -match 'Oggetto: \[BLOCCO CASSA\] Negozio Prova .*blocco chiuso a mano .*colpa probabile: TS RETAIL' -and $em -match 'COLPA PROBABILE: TS RETAIL')
 Controlla 'email subito quando segnalano, con la nota' ($em -match 'Oggetto: \[BLOCCO CASSA\] Negozio Prova .*segnalato' -and $em -match 'Chi era alla cassa dice')
 Controlla 'niente email per un blocco di 20 secondi' ($em -notmatch 'Oggetto: .* - blocco 2\d s')
+Remove-Item 'C:\Manutenzione\email.json', 'C:\Manutenzione\email.dat' -Force   # da qui niente email (i prossimi passi del file proverebbero a mandarla davvero)
 Titolo 'O) il programma va in errore da solo'
 $c = Cassa
 Clic $c.B['Va in errore']
