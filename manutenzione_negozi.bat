@@ -4808,18 +4808,20 @@ function ScriviApparecchio($ip, $porta, $tipo) {
 }
 # che cosa e un apparecchio non in elenco? Stampante: scheda di rete Epson o porta delle stampanti.
 # POS: risponde subito con pochi byte ("ricevuto") e solo dopo, quando il cliente ha pagato, manda l esito
+$schede = @{}
 function Riconosci($ip, $porta) {
-    if ($porta -in 9100, 515, 631 -or (MacEpson ([RegNet]::ChiediMac($ip)))) { return 'Stampante fiscale' }
+    if (-not $schede.ContainsKey($ip)) { $schede[$ip] = [RegNet]::ChiediMac($ip) }
+    if ($porta -in 9100, 515, 631 -or (MacEpson $schede[$ip])) { return 'Stampante fiscale' }
     $f = @([RegNet]::Fatti((Get-Date).AddMinutes(-12), (Get-Date)) | Where-Object { $_.Ip -eq $ip -and $_.Porta -eq $porta -and -not $_.Testo })
     for ($i = 0; $i -lt $f.Count; $i++) { if ($f[$i].Out -ge 20 -and $f[$i].In -ge 1 -and $f[$i].In -le 6 -and @($f | Select-Object -Skip ($i + 1) | Where-Object { $_.Max -ge 40 -and $_.Da -gt $f[$i].A.AddSeconds(1) }).Count) { return 'POS carte' } }
     ''
 }
 # indirizzi con cui parla TS Retail e che non conosco: il PC principale (SQL) oppure un apparecchio (da mettere in elenco)
 function ImparaRete {
-    foreach ($c in [RegNet]::Situazione()) {
-        if ($c.Stato -ne 5 -or -not (IpLocale $c.Ip) -or [RegNet]::Nomi.ContainsKey($c.Ip) -or $ioSono -contains $c.Ip) { continue }
+    # anche i collegamenti che durano un attimo (la stampante): li trovo negli ultimi scambi. Non quelli in cui e l altro a chiamare questo PC
+    foreach ($c in @([RegNet]::Situazione() | Where-Object { $_.Stato -eq 5 }) + @([RegNet]::Fatti((Get-Date).AddSeconds(-60), (Get-Date)) | Where-Object { -not $_.Testo -and $_.Porta })) {
         $k = $c.Ip + '|' + $c.Porta
-        if ($visti.ContainsKey($k)) { continue }
+        if ($visti.ContainsKey($k) -or -not (IpLocale $c.Ip) -or [RegNet]::Nomi.ContainsKey($c.Ip) -or $ioSono -contains $c.Ip -or [RegNet]::ChiAscolta($c.Locale)) { continue }
         $visti[$k] = ''
         if ($princ -and $c.Ip -eq $princ.Ip) { $visti[$k] = 'no'; continue }
         if (-not $sqlQui) {
