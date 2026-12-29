@@ -55,9 +55,9 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 30 -and -not $p.MainWindowHandle; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($b in $w.FindAll($tutto::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) { $d[$b.Current.Name] = @(Centro $b) }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
-    @{ P = $p; B = $d }
+    [pscustomobject]@{ P = $p; B = $d }
 }
 
 Titolo 'Preparo: cassa finta, dispositivi finti, Defender acceso'

@@ -2737,16 +2737,17 @@ function AccendiProblemiSql($cn) {
 function Accorcia($t, $n) { $t = ([string]$t -replace '\s+', ' ').Trim(); if ($t.Length -gt $n) { $t.Substring(0, $n) + '...' } else { $t } }
 # problemi registrati da SQL tra $da e $a: Quando, Tipo, Sec, Testo
 function LeggiProblemiSql($cn, $da, $a) {
+    # (senza CAST alcune versioni di SQL non trovano niente)
     $dove = ''
-    if ([int](SqlValore $cn "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)") -ge 14) { $dove = " WHERE timestamp_utc >= '" + $da.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + "'" }
+    if ([int](SqlValore $cn "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)") -ge 14) { $dove = " WHERE CAST(timestamp_utc AS datetimeoffset) >= '" + $da.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + "+00:00'" }
     $out = New-Object System.Collections.Generic.List[object]
     $visti = @{}
     foreach ($r in (SqlRighe $cn ("SELECT CAST(event_data AS nvarchar(max)) FROM sys.fn_xe_file_target_read_file(N'negozio_problemi*.xel', NULL, NULL, NULL)" + $dove))) {
         try { $x = ([xml][string]$r[0]).event } catch { continue }
         $t = ([datetime]::Parse([string]$x.timestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)).ToLocalTime()
         if ($t -lt $da -or $t -gt $a) { continue }
-        $d = @{}; foreach ($n in @($x.data)) { $d[[string]$n.name] = $n }
-        $az = @{}; foreach ($n in @($x.action)) { $az[[string]$n.name] = [string]$n['value'].InnerText }
+        $d = @{}; foreach ($n in @($x.data | Where-Object { $_ })) { $d[[string]$n.name] = $n }
+        $az = @{}; foreach ($n in @($x.action | Where-Object { $_ })) { $az[[string]$n.name] = [string]$n['value'].InnerText }
         $chi = ([string]$az['client_hostname']) + ' (' + (Accorcia $az['client_app_name'] 40) + ')'
         $sql = Accorcia $az['sql_text'] 160
         switch ([string]$x.name) {
@@ -4906,7 +4907,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     FineDump $b
     $b.Eventi = @(EventiWindows $s $b.Inizio.AddMinutes(-10))
     ScriviRapporto $s $b; $v = $b.Verd; $s.B = $null
-    $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Tipo -eq 'segnalato') { 'SEGNALATO' } else { 'BLOCCO' })
+    $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Segnalato) { 'SEGNALATO' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } else { 'BLOCCO' })
     ScriviProblema $b.Inizio $tipo $sec $v.Colpa $v.Perche (Split-Path $b.Cart -Leaf)
     RegScrivi ($tipo + ' ' + $sec + ' s, colpa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, colpa probabile ' + $v.Colpa)

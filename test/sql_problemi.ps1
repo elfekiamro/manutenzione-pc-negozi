@@ -48,6 +48,18 @@ try { Fai $c2 'UPDATE dbo.Dl SET v = 4 WHERE id = 1' 30 } catch { }; try { [void
 foreach ($c in $c1, $c2) { try { Fai $c 'IF @@TRANCOUNT > 0 ROLLBACK' } catch { } }
 Start-Sleep 8
 
+Titolo 'Lettura diretta degli eventi (con le funzioni del file)'
+$fb = Get-Content "$root\manutenzione_negozi.bat"; $i1 = [array]::IndexOf($fb, '#INIZIO_COMUNE'); $i2 = [array]::IndexOf($fb, '#FINE_COMUNE')
+Set-Content "$env:TEMP\comune.ps1" $fb[($i1 + 1)..($i2 - 1)] -Encoding UTF8; $env:LOGDIR = $M; . "$env:TEMP\comune.ps1"; $ErrorActionPreference = 'Continue'
+$dq = (Get-Date).AddHours(-2).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss')
+foreach ($q in @("", " WHERE timestamp_utc >= '$dq'", " WHERE CAST(timestamp_utc AS datetimeoffset) >= '$dq+00:00'")) { try { Write-Host ('   righe' + $q + ': ' + (Uno $adm ("SELECT COUNT(*) FROM sys.fn_xe_file_target_read_file(N'negozio_problemi*.xel', NULL, NULL, NULL)" + $q))) } catch { Write-Host ('   ' + $q + ': ' + $_.Exception.Message) } }
+$sw = [Diagnostics.Stopwatch]::StartNew(); $lp = LeggiProblemiSql $adm (Get-Date).AddHours(-2) (Get-Date); Write-Host ('   letti ' + $lp.Count + ' in ' + $sw.ElapsedMilliseconds + ' ms'); foreach ($p in $lp) { Write-Host ('   ' + (Get-Date $p.Quando -Format 'HH:mm:ss') + ' ' + $p.Tipo + ' ' + $p.Sec + ' ' + $p.Testo) }
+Controlla 'eventi letti' ($lp.Count -ge 5)
+Set-Service SQLBrowser -StartupType Automatic; Start-Service SQLBrowser; Start-Sleep 2
+$cs = @(CercaSql '127.0.0.1'); $cs | ForEach-Object { Write-Host ('   SQL Browser: ' + $_.Pc + ' ' + $_.Istanza + ' porta ' + $_.Porta) }
+Controlla 'il PC principale si riconosce da SQL Browser' (@($cs | Where-Object { $_.Istanza -eq 'SQLEXPRESS' }).Count -eq 1)
+$ErrorActionPreference = 'Continue'
+
 Titolo 'Riepilogo della notte: prima con un Google finto (script nuovo), poi con lo script vecchio'
 $porta = 8099
 $srv = [powershell]::Create().AddScript({ param($porta, $f) $h = New-Object System.Net.HttpListener; $h.Prefixes.Add("http://localhost:$porta/"); $h.Start(); while ($true) { $c = $h.GetContext(); $u = [uri]::UnescapeDataString($c.Request.Url.Query); Add-Content $f $u -Encoding UTF8; $r = $(if ($u -match 'tipo=problemi' -and (Test-Path "$f.vecchio")) { 'ERRORE: tipo sconosciuto' } elseif ($u -match 'tipo=aggiornamento') { 'NESSUNO' } else { 'OK' }); $b = [Text.Encoding]::UTF8.GetBytes($r); $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close() } }).AddArgument($porta).AddArgument("$env:TEMP\google_finto.txt")
