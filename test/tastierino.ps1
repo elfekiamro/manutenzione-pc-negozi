@@ -24,7 +24,8 @@ $cmd = (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { 
 $u = Join-Path $env:TEMP 'schermo_menu.txt'
 function Schermo { Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\console.ps1", $cmd, 'leggi', $u, 30 -WindowStyle Hidden -Wait; [string](Get-Content $u -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) }
 function Tocca($n) {
-    $e = Cerca $ta ('tasto ' + $n) 'Descendants'; if (-not $e) { Write-Host ('   !!! tasto non trovato: ' + $n); return }
+    $e = Cerca $ta ('tasto ' + $n) 'Descendants'; if (-not $e) { $e = Cerca $ta $n 'Descendants' }
+    if (-not $e) { Write-Host ('   !!! tasto non trovato: ' + $n + ', ci sono: ' + (@($ta.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { '"' + $_.Current.Name + '"' }) -join ' ')); return }
     $r = $e.Current.BoundingRectangle; [void][T]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 100
     [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
     Write-Host ('   tocco ' + $n + ' a ' + [int]$r.X + ',' + [int]$r.Y + ' - finestra davanti: "' + [T]::Davanti() + '"')
