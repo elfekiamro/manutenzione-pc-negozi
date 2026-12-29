@@ -47,6 +47,9 @@ $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA
 Lancia 24 'nuovo_principale_prima_del_riavvio' $p
 Write-Host ('   link Google salvato dal PC nuovo: ' + (Get-Content 'C:\Manutenzione\google.txt' -ErrorAction SilentlyContinue))
 Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
+$fr = 'C:\Manutenzione\nuovo_pc_risposte.txt'
+Write-Host ('   risposte salvate per dopo il riavvio (deve essere True): ' + (Test-Path $fr) + ', password in chiaro dentro (deve essere False): ' + [bool](Select-String -Path $fr -SimpleMatch $pw -ErrorAction SilentlyContinue) + ' / ' + [bool](Select-String -Path $fr -SimpleMatch $sa -ErrorAction SilentlyContinue))
+Write-Host ('   nome del negozio per email e Google (negozio.txt): ' + (Get-Content 'C:\Manutenzione\negozio.txt' -ErrorAction SilentlyContinue))
 
 # disco NVMe con settori da 16 KB (Windows 11): prima volta mette la correzione Microsoft e chiede il riavvio, NON installa SQL
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['SETTORE_FINTO'] = '16384'
@@ -128,6 +131,12 @@ Lancia 24 'nuovo_secondario_sbagliato' $p
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_cambio_nome' $p
 Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
+Titolo 'DOPO IL RIAVVIO: risposte salvate, si dice solo S (nessuna altra domanda)'
+Write-Host ('   risposte salvate: ' + (Test-Path 'C:\Manutenzione\nuovo_pc_risposte.txt'))
+Lancia 24 'risposte_salvate' @{ NUOVO_RIUSA = 'S'; NUOVO_SALTA_SSMS = '1' }
+& net use \\127.0.0.1\C /delete /y 2>&1 | Out-Null
+& net use \\127.0.0.1\C /user:"$env:COMPUTERNAME\negozio" $pw 2>&1 | ForEach-Object { Write-Host ('     password ripresa dal file, la condivisione la accetta: ' + $_) }
+& net use \\127.0.0.1\C /delete /y 2>&1 | Out-Null
 Titolo 'IP FISSO sul principale'
 $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' })[0]
 $ipOra = [string]@($cfg.IPv4Address)[0].IPAddress
@@ -146,6 +155,14 @@ Lancia 24 'ip_fisso' $p
 StatoIp
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_IPFISSO'] = $ipOra
 Lancia 24 'ip_fisso_di_nuovo' $p
+Write-Host ('   risposte cancellate (nessun riavvio serve, deve essere False): ' + (Test-Path 'C:\Manutenzione\nuovo_pc_risposte.txt'))
+Titolo 'IP FISSO DA SOLO (impostazioni del negozio > 4): IP gia fisso, INVIO = lascia com e'
+$env:NUOVO_IPFISSO = $ipOra; Lancia 26 'ip_da_solo_uguale' @{}; $env:NUOVO_IPFISSO = $null
+StatoIp
+Titolo 'IP FISSO DA SOLO: AUTO = rimette automatico'
+Lancia 26 'ip_da_solo_auto' @{ NUOVO_IPFISSO = 'AUTO' }
+Start-Sleep 5
+StatoIp
 Titolo 'rimetto IP automatico (fine test)'
 Get-NetIPAddress -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
 Get-NetRoute -InterfaceIndex $cfg.InterfaceIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false

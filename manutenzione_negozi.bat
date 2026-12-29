@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=10/12/2026-4"
+set "VERSIONE=29/12/2026-1"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -155,10 +155,12 @@ call :titolo_sottomenu "IMPOSTAZIONI DEL NEGOZIO  (una volta per PC)"
 echo    1 - Email: nome negozio, password e prova  (avvisi + report settimanale)
 echo    2 - Dispositivi in rete: stampante fiscale, cassa automatica, POS  (controllo ogni mattina)
 echo    3 - Collegamento con Google: aggiornamento automatico e segnale di accensione
+echo    4 - IP fisso di questo PC: cambia SOLO l indirizzo IP  (es. PC portato dall ufficio al negozio)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_email
 if "%SCELTA%"=="2" goto op_dispositivi
 if "%SCELTA%"=="3" goto op_google
+if "%SCELTA%"=="4" goto op_ipfisso
 goto menu
 
 :menu_diagnosi
@@ -240,6 +242,7 @@ exit /b
 :scelta_auto
 if "%SCELTA%"=="24" goto op_nuovopc
 if "%SCELTA%"=="25" goto op_profilosql
+if "%SCELTA%"=="26" goto op_ipfisso
 if "%SCELTA%"=="1" goto op_pulizia
 if "%SCELTA%"=="2" goto op_sqlupdate
 if "%SCELTA%"=="3" goto op_spegnimento
@@ -326,6 +329,9 @@ goto fine_op
 call :conferma_cassa
 if not "%CASSA_OK%"=="1" goto fine_op
 call :sql_update
+echo.
+echo --- Ultimi aggiornamenti cumulativi di SQL Server ---
+call :esegui_ps SQLCU
 call :chiedi_riavvio
 goto fine_op
 
@@ -456,6 +462,10 @@ goto fine_op
 
 :op_profilosql
 call :esegui_ps PROFILOSQL
+goto fine_op
+
+:op_ipfisso
+call :esegui_ps IPFISSO
 goto fine_op
 
 :op_nuovopc
@@ -1463,6 +1473,103 @@ function RispondePorta($ip, $porta) {
     $c.Close()
     $ok
 }
+# --- IP fisso (opzione 10 e impostazioni del negozio > 4) ---
+function IpNum($x) { $b = ([Net.IPAddress]::Parse($x)).GetAddressBytes(); [double]$b[0] * 16777216 + [double]$b[1] * 65536 + [double]$b[2] * 256 + [double]$b[3] }
+function IpUsato($x) {
+    # risposta al ping entro 0,8 secondi (cosi la ricerca di un indirizzo libero e veloce)
+    try { if ((New-Object System.Net.NetworkInformation.Ping).Send($x, 800).Status -eq 'Success') { return $true } } catch { }
+    [bool](Get-NetNeighbor -IPAddress $x -ErrorAction SilentlyContinue | Where-Object { @('Reachable', 'Stale', 'Delay', 'Probe') -contains [string]$_.State })
+}
+# scheda di rete collegata al router: IP, router, DNS, automatico o fisso
+function InfoRete {
+    $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) | Select-Object -First 1
+    if (-not $cfg) { return $null }
+    $idx = $cfg.InterfaceIndex
+    $gw = [string]@($cfg.IPv4DefaultGateway)[0].NextHop
+    $dns = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
+    if ($dns.Count -eq 0) { $dns = @($gw) }
+    [pscustomobject]@{ Idx = $idx; Nome = [string]$cfg.InterfaceAlias; Ip = [string]@($cfg.IPv4Address)[0].IPAddress; Pref = [int]@($cfg.IPv4Address)[0].PrefixLength; Gw = $gw; Dns = $dns
+        Dhcp = ([string](Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4).Dhcp -eq 'Enabled') }
+}
+# il router (o Internet) risponde? Se no con un IP fisso, il PC e stato spostato in un altra rete
+function RouterRisponde($info) { (IpUsato $info.Gw) -or (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) }
+function RimettiAutomatico($idx) {
+    Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+    Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+    Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Enabled
+    Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses
+    & ipconfig.exe /renew | Out-Null
+    for ($t = 0; $t -lt 8; $t++) {
+        $n = InfoRete
+        if ($n -and $n.Dhcp -and $n.Ip -notlike '169.254.*') { return $n }
+        Start-Sleep -Seconds 5
+    }
+    $null
+}
+# chiede l IP fisso (propone il primo libero da .10 a .40). Torna: '' o 'NO' = niente, 'AUTO', 'ERR' = non valido, oppure l IP
+function ScegliIp($info, $testoNo, [switch]$permettiAuto, $predefinito) {
+    $blocco = [math]::Pow(2, 32 - $info.Pref)
+    $rete = [math]::Floor((IpNum $info.Gw) / $blocco)
+    $pre = (($info.Gw -split '\.')[0..2]) -join '.'
+    $sugg = ''
+    if (-not $env:NUOVO_IPFISSO) {
+        Write-Host ('       Adesso l IP e ' + $(if ($info.Dhcp) { 'automatico' } else { 'fisso' }) + ' (' + $info.Ip + ', router ' + $info.Gw + '). Cerco un indirizzo libero (controlla che sia fuori dagli indirizzi automatici del router)...')
+        foreach ($n in 10..40) { $c = $pre + '.' + $n; if ($c -eq $info.Gw -or $c -eq $info.Ip) { continue }; if ([math]::Floor((IpNum $c) / $blocco) -ne $rete) { continue }; if (-not (IpUsato $c)) { $sugg = $c; break } }
+        if ($predefinito) { if ($sugg) { Write-Host ('       Primo indirizzo libero: ' + $sugg) }; $sugg = $predefinito }
+    }
+    $scelta = ''
+    for ($prova = 0; $prova -lt 5; $prova++) {
+        $scelta = ChiediTesto ('       IP fisso per questo PC (' + $testoNo + ')') $sugg 'NUOVO_IPFISSO'
+        if (-not $scelta -or $scelta -ieq 'NO') { return 'NO' }
+        if ($permettiAuto -and $scelta -ieq 'AUTO') { return 'AUTO' }
+        $valido = $scelta -match '^\d{1,3}(\.\d{1,3}){3}$'
+        if ($valido) { try { $valido = ([math]::Floor((IpNum $scelta) / $blocco) -eq $rete) -and $scelta -ne $info.Gw } catch { $valido = $false } }
+        if ($valido -and $scelta -ne $info.Ip -and (IpUsato $scelta)) { Write-Host ('       ' + $scelta + ' e gia usato da un altro apparecchio, scegline un altro'); $valido = $false }
+        elseif (-not $valido) { Write-Host ('       ' + $scelta + ' non va bene: deve essere nella rete del router (' + $pre + '.x), diverso dal router') }
+        if ($valido) { return $scelta }
+        if ($env:NUOVO_IPFISSO) { break }
+    }
+    'ERR'
+}
+# mette l IP fisso; se dopo il cambio la rete non va, torna come era prima (automatico o il fisso di prima)
+function MettiIpFisso($info, $scelta) {
+    $idx = $info.Idx
+    Write-Host '       Cambio IP: se sei collegato con AnyDesk la connessione puo cadere per qualche secondo...'
+    # se Internet c era (o no) prima, lo stesso dopo; senza Internet basta che risponda il router
+    $netPrima = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443)
+    try {
+        Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
+        Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+        Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+        New-NetIPAddress -InterfaceIndex $idx -IPAddress $scelta -PrefixLength $info.Pref -DefaultGateway $info.Gw -ErrorAction Stop | Out-Null
+        Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $info.Dns -ErrorAction Stop
+        if ($env:NUOVO_PROVA_ROLLBACK -eq '1') { throw 'prova del ritorno all IP di prima (solo test)' }
+        $net = $false
+        for ($t = 0; $t -lt 6 -and -not $net; $t++) {
+            Start-Sleep -Seconds 5
+            if ($netPrima) { $net = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) } else { $net = RispondePing $info.Gw }
+        }
+        if (-not $net) { if ($netPrima) { throw 'dopo il cambio Internet non risponde' } else { throw 'dopo il cambio il router non risponde' } }
+        Log ('IP fisso ' + $scelta + ' (prima ' + $(if ($info.Dhcp) { 'automatico ' } else { 'fisso ' }) + $info.Ip + ')')
+        return [pscustomobject]@{ Ok = $true; Testo = ('IP fisso ' + $scelta + '/' + $info.Pref + ', router ' + $info.Gw + ', DNS ' + ($info.Dns -join ' ')) }
+    } catch {
+        $m = $_.Exception.Message
+        Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
+        Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
+        if ($info.Dhcp) {
+            Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Enabled
+            Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses
+            & ipconfig.exe /renew | Out-Null
+            $come = 'rimesso automatico'
+        } else {
+            New-NetIPAddress -InterfaceIndex $idx -IPAddress $info.Ip -PrefixLength $info.Pref -DefaultGateway $info.Gw | Out-Null
+            Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $info.Dns
+            $come = 'rimesso quello di prima (' + $info.Ip + ')'
+        }
+        Log ('IP fisso ' + $scelta + ' NON messo (' + $m + '): ' + $come)
+        return [pscustomobject]@{ Ok = $false; Testo = ('IP fisso NON messo (' + $m + '): ' + $come) }
+    }
+}
 function DispositivoRisponde($d) {
     if ($d.Porta -and (RispondePorta $d.Ip $d.Porta)) { return $true }
     RispondePing $d.Ip
@@ -1517,6 +1624,9 @@ function IdAnyDesk {
 function NomeNegozio {
     $j = Join-Path (CartellaManutenzione) 'email.json'
     try { $n = [string](Get-Content -LiteralPath $j -Raw -ErrorAction Stop | ConvertFrom-Json).Negozio; if ($n) { return $n } } catch { }
+    # nome scritto nell opzione 10 (PC nuovo), finche l email non e impostata
+    $fn = Join-Path (CartellaManutenzione) 'negozio.txt'
+    if (Test-Path -LiteralPath $fn) { $n = ([string](Get-Content -LiteralPath $fn -TotalCount 1)).Trim(); if ($n) { return $n } }
     $env:COMPUTERNAME
 }
 function VersioneInstallata {
@@ -3463,6 +3573,12 @@ Write-Host '   Impostazioni SQL di questo negozio:'
 foreach ($k in $p.Keys) { Write-Host ('     ' + $k.PadRight(10) + ': ' + $p[$k]) }
 $j = $p | ConvertTo-Json -Compress
 Set-Content -LiteralPath (Join-Path $env:LOGDIR 'profilo_sql.txt') -Value $j -Encoding ASCII
+if (-not (LeggiGoogle) -and -not $AUTO) {
+    # cosi il modello va subito su Google e i PC nuovi lo trovano da soli
+    $lg = ([string](Read-Host '   Google non e collegato su questo PC. Incolla il link della web app (finisce con /exec) - INVIO = salta')).Trim()
+    if ($lg -match '^https?://\S+/exec\S*$') { Set-Content -LiteralPath (Join-Path $env:LOGDIR 'google.txt') -Value $lg -Encoding ASCII; Log 'Collegamento con Google impostato (6 > 4)' }
+    elseif ($lg) { Write-Host '   Link non valido (deve finire con /exec): lo metti dopo con impostazioni del negozio > 3' }
+}
 if (LeggiGoogle) {
     $r = ChiamaGoogle (@{ tipo = 'profilo'; dati = $j; pc = $env:COMPUTERNAME }) 60
     if ($r -and $r.Trim().StartsWith('OK')) { Write-Host '   OK - salvato su Google: i PC nuovi lo prendono da li (opzione 10)' }
@@ -3471,6 +3587,42 @@ if (LeggiGoogle) {
 Log ('Modello SQL salvato: ' + $j)
 #FINE_PROFILOSQL
 
+#INIZIO_IPFISSO
+# Impostazioni del negozio > 4: cambia SOLO l IP di questo PC (es. principale preparato in ufficio e portato al negozio)
+Write-Host ''
+Write-Host '   IP FISSO DI QUESTO PC  (cambia solo l indirizzo IP, il resto non lo tocca)'
+$info = InfoRete
+if (-not $info) { Write-Host '   Nessuna scheda di rete collegata al router: controlla il cavo (o la VPN) e riprova.'; return }
+$ipVecchio = $info.Ip
+Write-Host ('   Scheda ' + $info.Nome + ': IP ' + $info.Ip + '/' + $info.Pref + ' ' + $(if ($info.Dhcp) { '(automatico)' } else { '(fisso)' }) + ', router ' + $info.Gw + ', DNS ' + ($info.Dns -join ' '))
+if (-not $info.Dhcp -and -not (RouterRisponde $info)) {
+    Write-Host '   Il router non risponde con questo IP fisso: il PC e stato spostato in un altra rete (es. dall ufficio al negozio)?'
+    if (-not (Chiedi '   Rimetto l IP automatico per vedere la rete nuova?' $true)) { Write-Host '   Niente cambiato.'; return }
+    $n = RimettiAutomatico $info.Idx
+    if (-not $n) { Write-Host '   Il router non da un IP automatico: IP lasciato automatico. Controlla cavo/VPN e rilancia.'; Log 'IP: rimesso automatico, ma il router non risponde'; return }
+    $info = $n
+    Write-Host ('   IP automatico ricevuto: ' + $info.Ip + ', router ' + $info.Gw)
+}
+$testo = 'NO = lascialo automatico'
+$tieni = $null
+if (-not $info.Dhcp) { $testo = 'AUTO = rimettilo automatico, NO = lascialo com e'; $tieni = $info.Ip }
+$scelta = ScegliIp $info $testo -permettiAuto $tieni
+if ($scelta -eq 'NO' -or (-not $info.Dhcp -and $scelta -eq $info.Ip)) { Write-Host ('   Niente cambiato: IP ' + $info.Ip + $(if ($info.Dhcp) { ' automatico' } else { ' fisso' })) }
+elseif ($scelta -eq 'ERR') { Write-Host '   Indirizzo non valido: niente cambiato.' }
+elseif ($scelta -eq 'AUTO') {
+    if ($info.Dhcp) { Write-Host '   L IP e gia automatico.' }
+    else { $n = RimettiAutomatico $info.Idx; if ($n) { Write-Host ('   OK - IP automatico: ' + $n.Ip); Log ('IP rimesso automatico (prima fisso ' + $info.Ip + ')') } else { Write-Host '   IP automatico messo, ma il router non da ancora un indirizzo: controlla cavo/VPN' } }
+}
+else {
+    $r = MettiIpFisso $info $scelta
+    Write-Host ('   ' + $(if ($r.Ok) { 'OK - ' } else { 'ERRORE - ' }) + $r.Testo)
+    if ($r.Ok) {
+        Write-Host '   Se questo e il PC principale: sulle casse secondarie TS Retail e la cartella condivisa usano il NOME di questo PC,'
+        Write-Host ('   quindi vanno da sole. Se da qualche parte hai scritto il vecchio IP (' + $ipVecchio + '), cambialo con ' + $scelta + '.')
+    }
+}
+#FINE_IPFISSO
+
 #INIZIO_NUOVOPC
 # Opzione 10: PC nuovo (Windows appena installato), PRIMA di TeamSystem.
 # Si puo lanciare piu volte: quello che e gia fatto lo salta. Il ripristino (9 > 4) NON annulla questi passaggi.
@@ -3478,39 +3630,162 @@ Write-Host ''
 Write-Host '   PC NUOVO PER UN NEGOZIO'
 Write-Host '   Principale = ha il database SQL.  Secondario = cassa che usa il database del principale.'
 Write-Host ''
-$ruolo = ''
-while ($ruolo -ne 'P' -and $ruolo -ne 'S') {
-    $ruolo = (ChiediTesto '   Questo PC e il PRINCIPALE (P) o un SECONDARIO (S)?' '' 'NUOVO_RUOLO').ToUpper()
-    if ($ruolo -ne 'P' -and $ruolo -ne 'S' -and $env:NUOVO_RUOLO) { Write-Host '   NUOVO_RUOLO deve essere P o S: mi fermo'; return }
-}
-$negozio = ChiediTesto '   Nome del negozio (es. Tartini)' '' 'NUOVO_NEGOZIO'
-$base = ($negozio -replace '[^A-Za-z0-9]', '').ToUpper()
-if ($base.Length -gt 9) { $base = $base.Substring(0, 9) }
-$sugg = 'CASSA-' + $base
-if ($ruolo -eq 'S') { $sugg += '-2' }
-$nomePc = ''
-while ($nomePc -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,14}$' -or $nomePc -match '^\d+$') {
-    $nomePc = (ChiediTesto '   Nome di questo PC (max 15 lettere/numeri/trattini)' $sugg 'NUOVO_NOMEPC').ToUpper()
-}
-$utente = ''
-while ($utente -notmatch '^[A-Za-z0-9._-]{1,20}$') { $utente = ChiediTesto '   Utente per la rete del negozio (UGUALE su tutti i PC del negozio)' 'negozio' 'NUOVO_UTENTE' }
-$pwRete = ''
-while (-not $pwRete) {
-    $pwRete = ChiediPassword '   Password di questo utente (UGUALE su tutti i PC del negozio)' 'NUOVO_PASSWORD'
-    if ($pwRete.IndexOf($utente, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and -not $env:NUOVO_PASSWORD) { Write-Host '       Windows non accetta una password che contiene il nome utente: scegline un altra'; $pwRete = '' }
-    elseif ($pwRete.Contains('"') -and -not $env:NUOVO_PASSWORD) { Write-Host '       Le virgolette (") nella password danno problemi: scegline un altra'; $pwRete = '' }
-}
-$principale = ''
-if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome o IP del PC PRINCIPALE' '' 'NUOVO_PRINCIPALE' } }
-# collegamento a Google subito: serve per prendere il modello SQL (e poi FAI TUTTO non lo chiede piu)
-if (-not (LeggiGoogle)) {
-    $lg = ChiediTesto '   Link della web app Google (finisce con /exec) - INVIO = salta' '' 'NUOVO_GOOGLE'
-    if ($lg -match '^https?://\S+$') { Set-Content -LiteralPath (Join-Path $env:LOGDIR 'google.txt') -Value $lg -Encoding ASCII; Log ('Collegamento con Google impostato (PC nuovo): ' + $lg) }
-    elseif ($lg) { Write-Host '       Link non valido: lo metti dopo con FAI TUTTO' }
-}
+# test automatici: le risposte arrivano gia tutte (NUOVO_RUOLO ...), niente conferme
+$daTest = [bool]$env:NUOVO_RUOLO
 $attuale = $env:COMPUTERNAME
 $pend = [string](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
+$fRisp = Join-Path $env:LOGDIR 'nuovo_pc_risposte.txt'
+$chiavi = @('NUOVO_RUOLO', 'NUOVO_NEGOZIO', 'NUOVO_NOMEPC', 'NUOVO_UTENTE', 'NUOVO_PASSWORD', 'NUOVO_PRINCIPALE', 'NUOVO_ISTANZA', 'NUOVO_COLLATION', 'NUOVO_SAPW', 'NUOVO_DATABASE', 'NUOVO_IPFISSO')
+$segrete = @('NUOVO_PASSWORD', 'NUOVO_SAPW')
+# variabili messe qui (non dai test): se rifaccio le domande le tolgo
+$messe = New-Object System.Collections.Generic.List[string]
+function Metti($k, $v) { if (-not [Environment]::GetEnvironmentVariable($k)) { [Environment]::SetEnvironmentVariable($k, [string]$v, 'Process'); $messe.Add($k) } }
+function Togli { foreach ($k in $messe) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }; $messe.Clear() }
+function Conferma($domanda, $var) {
+    $v = [Environment]::GetEnvironmentVariable($var)
+    if ($v) { return ($v -match '^[sSyY]') }
+    if ($daTest) { return $false }
+    Chiedi $domanda $true
+}
+
+# risposte gia date prima del riavvio (password protette da Windows, valgono solo su questo PC e per 7 giorni)
+$confermato = $false
+if ((Test-Path -LiteralPath $fRisp) -and (-not $daTest -or $env:NUOVO_RIUSA)) {
+    $vecchie = $null
+    try { if (((Get-Date) - (Get-Item -LiteralPath $fRisp).LastWriteTime).TotalDays -lt 7) { $vecchie = Get-Content -LiteralPath $fRisp -Raw | ConvertFrom-Json } } catch { }
+    if ($vecchie) {
+        Write-Host '   Ho le risposte che hai dato prima del riavvio:'
+        Write-Host ('     Ruolo: ' + $(if ($vecchie.NUOVO_RUOLO -eq 'P') { 'PRINCIPALE' } else { 'SECONDARIO di ' + $vecchie.NUOVO_PRINCIPALE }) + '   Negozio: ' + $vecchie.NUOVO_NEGOZIO + '   Nome PC: ' + $vecchie.NUOVO_NOMEPC + '   Utente: ' + $vecchie.NUOVO_UTENTE)
+        if ($vecchie.NUOVO_ISTANZA) { Write-Host ('     SQL: istanza ' + $vecchie.NUOVO_ISTANZA + ', ' + $vecchie.NUOVO_COLLATION + ', database ' + $vecchie.NUOVO_DATABASE) }
+        if (Conferma '   Continuo con queste risposte? (N = rifai le domande)' 'NUOVO_RIUSA') {
+            try {
+                foreach ($k in $chiavi) {
+                    $v = [string]$vecchie.$k
+                    if (-not $v) { continue }
+                    if ($segrete -contains $k) { $v = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((ConvertTo-SecureString $v))) }
+                    Metti $k $v
+                }
+                $confermato = $true
+            } catch { Togli; Write-Host '       Non riesco a leggere le password salvate: rifaccio le domande' }
+        }
+    }
+}
+
+# TUTTE le domande adesso, poi lavora da solo
+do {
+    $ruolo = ''
+    while ($ruolo -ne 'P' -and $ruolo -ne 'S') {
+        $ruolo = (ChiediTesto '   Questo PC e il PRINCIPALE (P) o un SECONDARIO (S)?' '' 'NUOVO_RUOLO').ToUpper()
+        if ($ruolo -ne 'P' -and $ruolo -ne 'S' -and $env:NUOVO_RUOLO) { Write-Host '   NUOVO_RUOLO deve essere P o S: mi fermo'; return }
+    }
+    $negozio = ''
+    while (-not $negozio) {
+        $negozio = ChiediTesto '   Nome del NEGOZIO (es. Tartini) - non il nome del PC' '' 'NUOVO_NEGOZIO'
+        # errore gia successo: nel nome del negozio scritto il nome del PC
+        if ($negozio -and -not $env:NUOVO_NEGOZIO -and ($negozio -match '-\d+$' -or $negozio -match '^(CASSA|DESKTOP|LAPTOP|WIN|PC)-' -or $negozio -ieq $attuale)) {
+            if (-not (Chiedi ('       "' + $negozio + '" sembra il nome di un PC, non del negozio. E giusto lo stesso?') $false)) { $negozio = '' }
+        }
+    }
+    $base = ($negozio -replace '[^A-Za-z0-9]', '').ToUpper()
+    if ($base.Length -gt 9) { $base = $base.Substring(0, 9) }
+    # nome gia scelto prima (anche se vale dopo il riavvio) o gia del negozio: INVIO lo tiene, non lo cambia di nuovo
+    $sugg = 'CASSA-' + $base
+    if ($ruolo -eq 'S') { $sugg += '-2' }
+    if ($pend -and $pend -ine $attuale) { $sugg = $pend.ToUpper() }
+    elseif ($base -and $attuale.ToUpper().Contains($base)) { $sugg = $attuale.ToUpper() }
+    $nomePc = ''
+    while ($nomePc -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,14}$' -or $nomePc -match '^\d+$') {
+        $nomePc = (ChiediTesto '   Nome di questo PC (max 15 lettere/numeri/trattini)' $sugg 'NUOVO_NOMEPC').ToUpper()
+    }
+    $utente = ''
+    while ($utente -notmatch '^[A-Za-z0-9._-]{1,20}$') { $utente = ChiediTesto '   Utente per la rete del negozio (UGUALE su tutti i PC del negozio)' 'negozio' 'NUOVO_UTENTE' }
+    $pwRete = ''
+    while (-not $pwRete) {
+        $pwRete = ChiediPassword ('   Password di ' + $utente + ' (UGUALE su tutti i PC del negozio, NON deve contenere "' + $utente + '")') 'NUOVO_PASSWORD'
+        if ($pwRete.IndexOf($utente, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and -not $env:NUOVO_PASSWORD) { Write-Host ('       Windows non accetta una password che contiene il nome utente (' + $utente + '): scegline un altra'); $pwRete = '' }
+        elseif ($pwRete.Contains('"') -and -not $env:NUOVO_PASSWORD) { Write-Host '       Le virgolette (") nella password danno problemi: scegline un altra'; $pwRete = '' }
+    }
+    $principale = ''
+    if ($ruolo -eq 'S') { while (-not $principale) { $principale = ChiediTesto '   Nome del PC PRINCIPALE (meglio il nome che l IP: se il principale cambia rete, il nome resta)' '' 'NUOVO_PRINCIPALE' } }
+    # collegamento a Google subito: serve per prendere il modello SQL (e poi FAI TUTTO non lo chiede piu)
+    if (-not (LeggiGoogle)) {
+        $lg = ChiediTesto '   Link della web app Google (finisce con /exec) - INVIO = salta' '' 'NUOVO_GOOGLE'
+        if ($lg -match '^https?://\S+$') { Set-Content -LiteralPath (Join-Path $env:LOGDIR 'google.txt') -Value $lg -Encoding ASCII; Log 'Collegamento con Google impostato (PC nuovo)' }
+        elseif ($lg) { Write-Host '       Link non valido: lo metti dopo con FAI TUTTO' }
+    }
+    # principale: modello SQL (Google, oppure profilo_sql.txt accanto a questo file) e domande di SQL adesso
+    $istanza = ''; $porta = '1433'; $collation = ''; $nomeDb = ''; $mod = $null
+    $defIst = 'RETAIL'; $defColl = 'Latin1_General_CI_AS'; $lingua = 'it-IT'
+    $sqlGia = @(Istanze).Count -gt 0
+    $ipScelta = $null; $infoIp = $null
+    if ($ruolo -eq 'P') {
+        if (LeggiGoogle) { $r = ChiamaGoogle (@{ tipo = 'leggiprofilo'; pc = $env:COMPUTERNAME }) 60; if ($r -and $r.Trim().StartsWith('{')) { try { $mod = $r | ConvertFrom-Json } catch { } } }
+        $fm = Join-Path $env:LOGDIR 'profilo_sql.txt'
+        if (-not $mod -and $env:CARTELLA_BAT) { $x = Join-Path $env:CARTELLA_BAT 'profilo_sql.txt'; if (Test-Path -LiteralPath $x) { $fm = $x } }
+        if (-not $mod -and (Test-Path -LiteralPath $fm)) { try { $mod = Get-Content -LiteralPath $fm -Raw | ConvertFrom-Json } catch { } }
+        if ($mod) { if ($mod.Istanza) { $defIst = [string]$mod.Istanza }; if ($mod.Collation) { $defColl = [string]$mod.Collation }; if ($mod.Lingua) { $lingua = [string]$mod.Lingua }; if ([string]$mod.Porta -match '^\d+$') { $porta = [string]$mod.Porta } }
+        if (-not $sqlGia) {
+            if ($mod) { Write-Host ('   SQL come il negozio ' + $mod.Negozio + ' (modello del ' + $mod.Data + '): INVIO = uguale') }
+            else { Write-Host '   SQL: nessun modello (opzione 6 > 4 su un negozio che funziona), propongo le impostazioni normali' }
+            $x = ''
+            while ($x -notmatch '^[A-Za-z][A-Za-z0-9_]{0,15}$') { $x = (ChiediTesto '   Nome dell istanza SQL' $defIst 'NUOVO_ISTANZA').ToUpper() }
+            Metti 'NUOVO_ISTANZA' $x
+            Metti 'NUOVO_COLLATION' (ChiediTesto '   Collation (ordinamento) di SQL: lascia quella proposta' $defColl 'NUOVO_COLLATION')
+            $x = ''
+            while ($x.Length -lt 8 -or $x.Contains('"')) {
+                $x = ChiediPassword '   Password per l utente sa di SQL (almeno 8 caratteri, con maiuscole, numeri e simboli, senza virgolette)' 'NUOVO_SAPW'
+                if ($x.Length -lt 8) { Write-Host '       Troppo corta' } elseif ($x.Contains('"')) { Write-Host '       Senza virgolette (")' }
+                if (($x.Length -lt 8 -or $x.Contains('"')) -and $env:NUOVO_SAPW) { Write-Host '       NUOVO_SAPW non va bene: mi fermo'; return }
+            }
+            Metti 'NUOVO_SAPW' $x
+        }
+        $defDb = ($negozio -replace '[^A-Za-z0-9_]', '').ToUpper()
+        $x = ''
+        while ($x -notmatch '^[A-Za-z][A-Za-z0-9_]{0,63}$') { $x = (ChiediTesto '   Nome del database del negozio' $defDb 'NUOVO_DATABASE').ToUpper() }
+        Metti 'NUOVO_DATABASE' $x
+        # IP fisso: anche questo adesso
+        $infoIp = InfoRete
+        if ($infoIp -and -not $infoIp.Dhcp -and -not (RouterRisponde $infoIp)) {
+            Write-Host ('   IP fisso ' + $infoIp.Ip + ' ma il router ' + $infoIp.Gw + ' non risponde: il PC e stato spostato in un altra rete (es. dall ufficio al negozio)?')
+            if (Conferma '   Rimetto l IP automatico e poi scegli quello fisso nuovo?' 'NUOVO_IP_RESET') {
+                $infoIp = RimettiAutomatico $infoIp.Idx
+                if ($infoIp) { Write-Host ('       IP automatico: ' + $infoIp.Ip + ', router ' + $infoIp.Gw) } else { Write-Host '       Il router non da un IP automatico: controlla cavo/VPN' }
+            }
+        }
+        if ($infoIp -and $infoIp.Dhcp) { $ipScelta = ScegliIp $infoIp 'NO = lascialo automatico'; Metti 'NUOVO_IPFISSO' $ipScelta }
+    }
+    if ($confermato -or $daTest) { break }
+    Write-Host ''
+    Write-Host '   ---------- CONTROLLA ----------'
+    Write-Host ('   Ruolo:      ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (ha il database)' } else { 'SECONDARIO, usa il database di ' + $principale }))
+    Write-Host ('   Negozio:    ' + $negozio)
+    Write-Host ('   Nome PC:    ' + $nomePc + $(if ($nomePc -ine $attuale) { '   (adesso si chiama ' + $attuale + ': cambia dopo il riavvio)' } else { '' }))
+    Write-Host ('   Utente:     ' + $utente + '   (password: scritta due volte, non si vede)')
+    if ($ruolo -eq 'P') {
+        if (-not $sqlGia) { Write-Host ('   SQL:        istanza ' + $env:NUOVO_ISTANZA + ', ' + $env:NUOVO_COLLATION + $(if ($porta -ne '1433') { ', porta ' + $porta } else { '' })) }
+        Write-Host ('   Database:   ' + $env:NUOVO_DATABASE)
+        if ($ipScelta) { Write-Host ('   IP fisso:   ' + $(if ($ipScelta -match '^\d') { $ipScelta } else { 'no, resta automatico' })) }
+    }
+    Write-Host '   -------------------------------'
+    $confermato = Conferma '   E tutto giusto? (N = rifai le domande)' 'NUOVO_CONFERMA'
+    if (-not $confermato) { Togli; Write-Host '' }
+} while (-not $confermato)
+$pwRete = [string]$pwRete
+
+# salvo le risposte: se serve il riavvio, dopo basta dire S (password protette da Windows, solo questo utente su questo PC)
+try {
+    $h = [ordered]@{}
+    $h['NUOVO_RUOLO'] = $ruolo; $h['NUOVO_NEGOZIO'] = $negozio; $h['NUOVO_NOMEPC'] = $nomePc; $h['NUOVO_UTENTE'] = $utente; $h['NUOVO_PRINCIPALE'] = $principale
+    $h['NUOVO_PASSWORD'] = ConvertTo-SecureString $pwRete -AsPlainText -Force | ConvertFrom-SecureString
+    foreach ($k in 'NUOVO_ISTANZA', 'NUOVO_COLLATION', 'NUOVO_DATABASE', 'NUOVO_IPFISSO') { $h[$k] = [string][Environment]::GetEnvironmentVariable($k) }
+    if ($env:NUOVO_SAPW) { $h['NUOVO_SAPW'] = ConvertTo-SecureString $env:NUOVO_SAPW -AsPlainText -Force | ConvertFrom-SecureString }
+    ($h | ConvertTo-Json -Compress) | Set-Content -LiteralPath $fRisp -Encoding ASCII
+} catch { }
+Set-Content -LiteralPath (Join-Path $env:LOGDIR 'negozio.txt') -Value $negozio -Encoding ASCII
+Write-Host ''
+Write-Host '   Ho tutte le risposte: adesso faccio tutto da solo (anche 30-60 minuti). Puoi lasciare il PC.'
 $rinominato = ($pend -ine $attuale)
+$serveRiavvio = $false
 $risultati = New-Object System.Collections.Generic.List[string]
 function Fatto($cosa, $esito) { $risultati.Add('   ' + $esito.PadRight(5) + $cosa); Write-Host ('       ' + $esito + ' - ' + $cosa) }
 
@@ -3538,7 +3813,7 @@ try { Set-TimeZone -Id 'W. Europe Standard Time' -ErrorAction Stop; Set-Service 
 
 # 2) rete del negozio: privata, i PC si vedono, condivisione file
 Write-Host ''
-Write-Host '   --- 2) Rete del negozio ---'
+Write-Host '   --- 2) Rete del negozio (1-3 minuti, aspetta) ---'
 foreach ($c in @(Get-NetConnectionProfile)) { if ($c.NetworkCategory -ne 'DomainAuthenticated') { Set-NetConnectionProfile -InterfaceIndex $c.InterfaceIndex -NetworkCategory Private } }
 foreach ($sv in 'LanmanServer', 'LanmanWorkstation', 'FDResPub', 'fdPHost', 'SSDPSRV', 'upnphost') { Set-Service -Name $sv -StartupType Automatic; Start-Service -Name $sv }
 Enable-NetFirewallRule -Group '@FirewallAPI.dll,-32752'
@@ -3663,21 +3938,12 @@ else {
     catch { Fatto ('.NET 3.5 non attivato: ' + $_.Exception.Message + ' (riprova dopo, serve Internet)') 'NO' }
 }
 
-# 7) SQL Server sul principale
-$istanza = ''; $porta = '1433'; $collation = ''; $nomeDb = ''
+# 7) SQL Server sul principale (modello e risposte gia presi all inizio)
 if ($ruolo -eq 'P') {
     Write-Host ''
     Write-Host '   --- 7) SQL Server 2025 Express ---'
-    # modello: Google, oppure profilo_sql.txt accanto a questo file
-    $mod = $null
-    if (LeggiGoogle) { $r = ChiamaGoogle (@{ tipo = 'leggiprofilo'; pc = $env:COMPUTERNAME }) 60; if ($r -and $r.Trim().StartsWith('{')) { try { $mod = $r | ConvertFrom-Json } catch { } } }
-    $fm = Join-Path $env:LOGDIR 'profilo_sql.txt'
-    if (-not $mod -and $env:CARTELLA_BAT) { $x = Join-Path $env:CARTELLA_BAT 'profilo_sql.txt'; if (Test-Path -LiteralPath $x) { $fm = $x } }
-    if (-not $mod -and (Test-Path -LiteralPath $fm)) { try { $mod = Get-Content -LiteralPath $fm -Raw | ConvertFrom-Json } catch { } }
     if ($mod) { Write-Host ('       Modello: negozio ' + $mod.Negozio + ' (PC ' + $mod.PC + ', ' + $mod.Data + '): istanza ' + $mod.Istanza + ', ' + $mod.Collation + ', porta ' + $mod.Porta) }
     else { Write-Host '       Nessun modello (opzione 6 > 4 su un negozio che funziona): uso le impostazioni normali' }
-    $defIst = 'RETAIL'; $defColl = 'Latin1_General_CI_AS'; $lingua = 'it-IT'
-    if ($mod) { if ($mod.Istanza) { $defIst = [string]$mod.Istanza }; if ($mod.Collation) { $defColl = [string]$mod.Collation }; if ($mod.Lingua) { $lingua = [string]$mod.Lingua }; if ([string]$mod.Porta -match '^\d+$') { $porta = [string]$mod.Porta } }
     $gia = @(Istanze)
     if ($gia.Count -gt 0) {
         $istanza = $gia[0].Nome
@@ -3725,6 +3991,7 @@ if ($ruolo -eq 'P') {
                 New-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -PropertyType MultiString -Value @('* 4095') -Force -ErrorAction Stop | Out-Null
                 Log ('PC nuovo: disco con settori da ' + $settore + ' byte, messa la correzione Microsoft per SQL (ForcedPhysicalSectorSizeInBytes)')
                 Fatto ('SQL non installato ancora: il disco ha settori da ' + $settore + ' byte (SQL non partirebbe). Messa la correzione Microsoft: RIAVVIA il PC e rilancia l opzione 10') '!!'
+                $serveRiavvio = $true
             } catch { Fatto ('SQL non installato: il disco ha settori da ' + $settore + ' byte e non riesco a mettere la correzione: ' + $_.Exception.Message) 'NO' }
         }
         else {
@@ -3827,80 +4094,21 @@ if ($ruolo -eq 'P') {
     }
 }
 
-# 8) principale: IP fisso (gli altri PC, la stampante e la cassa lo trovano sempre allo stesso indirizzo)
-function IpNum($x) { $b = ([Net.IPAddress]::Parse($x)).GetAddressBytes(); [double]$b[0] * 16777216 + [double]$b[1] * 65536 + [double]$b[2] * 256 + [double]$b[3] }
-function IpUsato($x) {
-    # risposta al ping entro 0,8 secondi (cosi la ricerca di un indirizzo libero e veloce)
-    try { if ((New-Object System.Net.NetworkInformation.Ping).Send($x, 800).Status -eq 'Success') { return $true } } catch { }
-    [bool](Get-NetNeighbor -IPAddress $x -ErrorAction SilentlyContinue | Where-Object { @('Reachable', 'Stale', 'Delay', 'Probe') -contains [string]$_.State })
-}
+# 8) principale: IP fisso (gli altri PC, la stampante e la cassa lo trovano sempre allo stesso indirizzo). Risposta gia data all inizio
 $ipFisso = ''
 if ($ruolo -eq 'P') {
     Write-Host ''
     Write-Host '   --- IP fisso ---'
-    $cfg = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' }) | Select-Object -First 1
-    if (-not $cfg) { Fatto 'IP fisso: nessuna scheda di rete collegata al router' 'NO' }
+    $info = InfoRete
+    if (-not $info) { Fatto 'IP fisso: nessuna scheda di rete collegata al router' 'NO' }
+    elseif (-not $info.Dhcp) { $ipFisso = $info.Ip; Fatto ('IP gia fisso: ' + $info.Ip + ' (router ' + $info.Gw + ')') $(if (RouterRisponde $info) { 'OK' } else { 'NO' }) }
     else {
-        $idx = $cfg.InterfaceIndex
-        $ipNow = [string]@($cfg.IPv4Address)[0].IPAddress
-        $pref = [int]@($cfg.IPv4Address)[0].PrefixLength
-        $gw = [string]@($cfg.IPv4DefaultGateway)[0].NextHop
-        $dns = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
-        if ($dns.Count -eq 0) { $dns = @($gw) }
-        $dhcp = [string](Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4).Dhcp -eq 'Enabled'
-        if (-not $dhcp) { $ipFisso = $ipNow; Fatto ('IP gia fisso: ' + $ipNow + ' (router ' + $gw + ')') 'OK' }
+        if (-not $ipScelta) { $ipScelta = ScegliIp $info 'NO = lascialo automatico' }
+        if ($ipScelta -eq 'NO') { Fatto ('IP lasciato automatico (' + $info.Ip + ')') '--' }
+        elseif ($ipScelta -eq 'ERR') { Fatto 'IP fisso non messo: indirizzo non valido' 'NO' }
         else {
-            $blocco = [math]::Pow(2, 32 - $pref)
-            $rete = [math]::Floor((IpNum $gw) / $blocco)
-            $pre = (($gw -split '\.')[0..2]) -join '.'
-            $sugg = ''
-            Write-Host ('       Adesso l IP e automatico (' + $ipNow + '). Cerco un indirizzo libero (controlla che sia fuori dagli indirizzi automatici del router)...')
-            foreach ($n in 10..40) { $c = $pre + '.' + $n; if ($c -eq $gw -or $c -eq $ipNow) { continue }; if ([math]::Floor((IpNum $c) / $blocco) -ne $rete) { continue }; if (-not (IpUsato $c)) { $sugg = $c; break } }
-            $scelta = ''
-            for ($prova = 0; $prova -lt 5; $prova++) {
-                $scelta = ChiediTesto '       IP fisso per questo PC (NO = lascialo automatico)' $sugg 'NUOVO_IPFISSO'
-                if (-not $scelta -or $scelta -ieq 'NO') { break }
-                $valido = $scelta -match '^\d{1,3}(\.\d{1,3}){3}$'
-                if ($valido) { try { $valido = ([math]::Floor((IpNum $scelta) / $blocco) -eq $rete) -and $scelta -ne $gw } catch { $valido = $false } }
-                if ($valido -and $scelta -ne $ipNow -and (IpUsato $scelta)) { Write-Host ('       ' + $scelta + ' e gia usato da un altro apparecchio, scegline un altro'); $valido = $false }
-                elseif (-not $valido) { Write-Host ('       ' + $scelta + ' non va bene: deve essere nella rete del router (' + $pre + '.x), diverso dal router') }
-                if ($valido) { break }
-                if ($env:NUOVO_IPFISSO) { $scelta = 'ERR'; break }
-                $scelta = 'ERR'
-            }
-            if (-not $scelta -or $scelta -ieq 'NO') { Fatto ('IP lasciato automatico (' + $ipNow + ')') '--' }
-            elseif ($scelta -eq 'ERR') { Fatto 'IP fisso non messo: indirizzo non valido' 'NO' }
-            else {
-                Write-Host '       Cambio IP: se sei collegato con AnyDesk la connessione puo cadere per qualche secondo...'
-                # se Internet c era (o no) prima, lo stesso dopo; senza Internet basta che risponda il router
-                $netPrima = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443)
-                try {
-                    Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
-                    Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
-                    Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
-                    New-NetIPAddress -InterfaceIndex $idx -IPAddress $scelta -PrefixLength $pref -DefaultGateway $gw -ErrorAction Stop | Out-Null
-                    Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $dns -ErrorAction Stop
-                    if ($env:NUOVO_PROVA_ROLLBACK -eq '1') { throw 'prova del ritorno all IP automatico (solo test)' }
-                    $net = $false
-                    for ($t = 0; $t -lt 6 -and -not $net; $t++) {
-                        Start-Sleep -Seconds 5
-                        if ($netPrima) { $net = (RispondePorta 'www.google.com' 443) -or (RispondePorta 'download.microsoft.com' 443) } else { $net = RispondePing $gw }
-                    }
-                    if (-not $net) { if ($netPrima) { throw 'dopo il cambio Internet non risponde' } else { throw 'dopo il cambio il router non risponde' } }
-                    $ipFisso = $scelta
-                    Fatto ('IP fisso ' + $scelta + '/' + $pref + ', router ' + $gw + ', DNS ' + ($dns -join ' ')) 'OK'
-                    Log ('PC nuovo: IP fisso ' + $scelta + ' (prima automatico ' + $ipNow + ')')
-                } catch {
-                    $m = $_.Exception.Message
-                    # torno come prima: IP automatico
-                    Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 | Remove-NetIPAddress -Confirm:$false
-                    Get-NetRoute -InterfaceIndex $idx -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Remove-NetRoute -Confirm:$false
-                    Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -Dhcp Enabled
-                    Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses
-                    & ipconfig.exe /renew | Out-Null
-                    Fatto ('IP fisso NON messo (' + $m + '): rimesso automatico') 'NO'
-                }
-            }
+            $r = MettiIpFisso $info $ipScelta
+            if ($r.Ok) { $ipFisso = $ipScelta; Fatto $r.Testo 'OK' } else { Fatto $r.Testo 'NO' }
         }
     }
 }
@@ -3962,6 +4170,19 @@ $righe | ForEach-Object { Write-Host ('   ' + $_) }
 Write-Host '=================================================='
 Write-Host ('   Questo riepilogo e anche sul desktop: ' + $fr)
 Log ('PC nuovo (' + $(if ($ruolo -eq 'P') { 'principale' } else { 'secondario di ' + $principale }) + ') negozio ' + $negozio + ', nome ' + $nomePc + ': ' + (@($risultati | Where-Object { $_ -match '^\s+NO' }).Count) + ' passaggi NO')
+# risposte salvate solo se serve il riavvio (dopo basta dire S); se no le cancello
+$serveRiavvio = $serveRiavvio -or $rinominato
+if ($serveRiavvio) {
+    Write-Host ''
+    Write-Host '   Le risposte sono salvate: dopo il riavvio rilancia l opzione 10 e rispondi S, senza riscrivere niente.'
+    if (-not $AUTO -and -not $daTest) {
+        if (Chiedi '   Riavvio il PC adesso?' $true) {
+            Log 'PC nuovo: riavvio chiesto alla fine dell opzione 10'
+            & shutdown.exe /r /t 15 /c 'Riavvio per il PC nuovo: poi rilancia l opzione 10' | Out-Null
+            Write-Host '   Il PC si riavvia tra 15 secondi.'
+        }
+    }
+} else { Remove-Item -LiteralPath $fRisp -Force }
 #FINE_NUOVOPC
 
 #INIZIO_AVVIOGESTIONE
@@ -4437,6 +4658,9 @@ function ImpostaEmail {
     while ($avvisi -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { $avvisi = ([string](Read-Host '   Indirizzo dove mandare gli avvisi')).Trim() }
     $neg = ''
     if ($vecchio) { $neg = [string]$vecchio.Negozio }
+    # se e un PC nuovo, il nome scritto nell opzione 10
+    $fn = Join-Path $d 'negozio.txt'
+    if (-not $neg -and (Test-Path -LiteralPath $fn)) { $neg = ([string](Get-Content -LiteralPath $fn -TotalCount 1)).Trim() }
     if ($neg) {
         $r = ([string](Read-Host ('   Nome del negozio: ' + $neg + '   (INVIO = giusto, oppure scrivi quello nuovo)'))).Trim()
         if ($r) { $neg = $r }

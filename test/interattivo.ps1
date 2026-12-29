@@ -20,6 +20,8 @@ Titolo 'GOOGLE a mano: link sbagliato, poi togli'
 Lancia 'google' @('3', '3', 'http//sbagliato', '', '3', '3', 'NO', '', '0', '0', '0') 90
 Titolo 'EMAIL a mano: nome negozio e password'
 Lancia 'email' @('3', '1', 'Negozio Prova', 'abcdabcdabcdabcd', 'abcdabcdabcdabcd', '', '0', '0', '0') 90
+Titolo 'IP FISSO a mano (impostazioni del negozio > 4): NO = niente cambiato'
+Lancia 'ipfisso' @('3', '4', 'NO', '', '0', '0', '0') 120
 Titolo 'DIAGNOSI a mano: risultati senza diagnosi'
 Lancia 'diagnosi' @('4', '2', '', '0', '0') 90
 exit 0
