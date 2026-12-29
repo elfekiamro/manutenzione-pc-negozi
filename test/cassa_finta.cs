@@ -1,0 +1,44 @@
+// Cassa finta per i test del registratore: ogni pulsante fa un guaio diverso
+using System; using System.Drawing; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
+class Cassa : Form {
+  [DllImport("kernel32.dll")] static extern void RaiseException(uint c, uint f, uint n, IntPtr a);
+  TextBox t = new TextBox(); int riga = 0; static int sec = 20;
+  void P(string nome, Action a) {
+    var b = new Button(); b.Text = nome; b.Name = nome; b.SetBounds(20 + 260 * (riga % 3), 60 + 75 * (riga / 3), 250, 65); riga++;
+    b.Click += (s, e) => a(); Controls.Add(b);
+  }
+  // parla con il POS come fa il protocollo 17: richiesta, "ricevuto", esito, poi conferma. Tutto nel thread della finestra: intanto la finestra e bloccata
+  bool Pos(string ip, int maxSec) {
+    var c = new TcpClient(); c.Connect(ip, 1024); var s = c.GetStream(); s.ReadTimeout = maxSec * 1000; s.Write(new byte[62], 0, 62);
+    var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 40) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
+  }
+  void Stampa() { var c = new TcpClient(); c.Connect("127.0.0.60", 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
+  Cassa() {
+    Text = "Cassa finta - vendita"; Width = 830; Height = 560; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
+    t.SetBounds(20, 20, 400, 25); Controls.Add(t);
+    P("Paga normale", () => { if (Pos("127.0.0.50", 60)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; BackColor = Color.LightGreen; } });
+    P("Paga e si blocca", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita"; BackColor = Color.LightBlue; });
+    P("POS muto", () => { Pos("127.0.0.51", sec + 10); t.Text = "pos muto"; });
+    P("POS spento", () => { try { Pos("192.0.2.10", 5); } catch { } t.Text = "pos spento"; });
+    P("Blocco interno", () => { Thread.Sleep(sec * 1000); t.Text = "ok"; });
+    P("Ciclo", () => { var f = DateTime.Now.AddSeconds(sec); while (DateTime.Now < f) { } t.Text = "ok"; });
+    P("Viva ma ferma", () => { Enabled = false; var f = DateTime.Now.AddSeconds(sec + 20); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Enabled = true; BackColor = Color.LightYellow; t.Text = "ok"; });
+    P("Errore POS", () => { MessageBox.Show("Errore di comunicazione con il POS (timeout)", "TS Retail", MessageBoxButtons.OK, MessageBoxIcon.Error); });
+    P("Articolo sconosciuto", () => { MessageBox.Show("Articolo non trovato: codice non valido 8001234567890", "TS Retail"); });
+    P("Messaggio disegnato", () => {
+      var f = new Form(); f.Text = "Avviso"; f.Width = 620; f.Height = 220; f.StartPosition = FormStartPosition.CenterParent; f.BackColor = Color.White; f.TopMost = true;
+      f.Paint += (s, e) => { e.Graphics.DrawString("Errore stampante fiscale: coperchio aperto", new Font("Segoe UI", 18), Brushes.Black, 20, 50); }; f.Owner = this; f.ShowDialog(this);
+    });
+    P("Domanda nascosta", () => {
+      var f = new Form(); f.Text = "Conferma chiusura cassa"; f.Width = 300; f.Height = 160; f.StartPosition = FormStartPosition.Manual; f.Location = new Point(0, 0); var l = new Label(); l.Text = "Vuoi chiudere la cassa?"; l.AutoSize = true; l.SetBounds(10, 10, 250, 30); f.Controls.Add(l);
+      var b = new Button(); b.Text = "Si"; b.DialogResult = DialogResult.OK; b.SetBounds(10, 60, 80, 30); f.Controls.Add(b); f.ShowDialog(this);
+    });
+    P("Va in errore", () => { throw new InvalidOperationException("Riferimento a un oggetto non impostato (prova)"); });
+    P("Esce con codice 3", () => { Environment.Exit(3); });
+  }
+  [STAThread] static void Main(string[] a) {
+    if (a.Length > 0) sec = int.Parse(a[0]);
+    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+    Application.EnableVisualStyles(); Application.Run(new Cassa());
+  }
+}
