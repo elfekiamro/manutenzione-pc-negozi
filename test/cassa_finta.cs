@@ -56,9 +56,18 @@ class Cassa : Form {
     P("Chiude piano", () => { chiudePiano = true; Close(); });
     P("Chiusa da Windows", () => { Thread.Sleep(9000); Environment.Exit(unchecked((int)0xCFFFFFFF)); });
   }
+  // come i programmi fatti in Delphi: una finestra visibile di 0 x 0 punti possiede quella vera; e il display del cliente sta in un altro thread, sempre sopra
+  static Form display;
+  static void ComeDelphi() {
+    var th = new Thread(() => {
+      display = new Form(); display.Text = "Display cliente"; display.FormBorderStyle = FormBorderStyle.None; display.StartPosition = FormStartPosition.Manual; display.SetBounds(0, 0, 160, 120); display.TopMost = true; display.ShowInTaskbar = false; display.BackColor = Color.Black;
+      Application.Run(display); }); th.IsBackground = true; th.SetApartmentState(ApartmentState.STA); th.Start();
+    var app = new Form(); app.Text = "TApplication"; app.FormBorderStyle = FormBorderStyle.None; app.ShowInTaskbar = false; app.StartPosition = FormStartPosition.Manual; app.MinimumSize = Size.Empty; app.SetBounds(300, 300, 0, 0); app.Show(); app.Size = new Size(0, 0);
+    var c = new Cassa(); c.P("Display bloccato", () => { display.BeginInvoke((Action)(() => Thread.Sleep(12000))); }); c.FormClosed += (s, e) => Application.Exit(); c.Show(app); Application.Run();
+  }
   [STAThread] static void Main(string[] a) {
     if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta";
     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-    Application.EnableVisualStyles(); Application.Run(new Cassa());
+    Application.EnableVisualStyles(); if (a.Length > 1 && a[1] == "delphi") ComeDelphi(); else Application.Run(new Cassa());
   }
 }

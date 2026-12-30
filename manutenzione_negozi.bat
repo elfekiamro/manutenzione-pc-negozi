@@ -4211,9 +4211,6 @@ public static class RegW {
   public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
   public static ConcurrentQueue<long[]> Coda = new ConcurrentQueue<long[]>();
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L; public int T; public int R; public int B; }
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   // Ctrl+Alt+B alla cassa = "segnala adesso"
   public static volatile bool Segnala = false;
   public static volatile bool DaPulsante = false;
@@ -4226,12 +4223,12 @@ public static class RegW {
     lock (inT) { for (int k = Math.Max(0, inN - 128); k < inN; k++) { int i = k % 128; if (inP[i] != pid || inT[i] < daTicks) continue; if (n == 0) primo = inT[i]; if (n == 0 || inT[i] - ult > 4000000 || inT[i] - volta > 15000000) { n++; volta = inT[i]; } ult = inT[i]; } }
     return new long[] { n, primo, ult };
   }
-  // la finestra divisa in 80 x 60 quadretti: per ognuno un numero che cambia se cambia anche un solo punto
+  // le finestre del programma divise in 80 x 60 quadretti: per ognuno un numero che cambia se cambia anche un solo punto
   static int[] punti = new int[0];
-  public static int[] Impronta(IntPtr h) {
+  public static int[] Impronta(uint pid) {
     try {
-      RECT r; if (h == IntPtr.Zero || IsIconic(h) || !GetWindowRect(h, out r)) return null;
-      int w = r.R - r.L, ht = r.B - r.T; if (w < 100 || ht < 100) return null;
+      RegFin.RECT r; if (!RegFin.Zona(pid, GetForegroundWindow(), out r)) return null;
+      int w = r.R - r.L, ht = r.B - r.T;
       using (var b = new System.Drawing.Bitmap(w, ht, System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
         using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(r.L, r.T, 0, 0, b.Size);
         var d = b.LockBits(new System.Drawing.Rectangle(0, 0, w, ht), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
@@ -4281,28 +4278,38 @@ public static class RegW {
 }
 // La finestra cambia quando la toccano? Serve per i blocchi che Windows non vede: toccano, ma sullo schermo non succede niente
 public class RegVista {
-  int[] rif, prec; byte[] rumore = new byte[4800], nuovi = new byte[4800]; int[] v1 = new int[4800], v2 = new int[4800], v3 = new int[4800];
+  int[] rif, prec, v1 = new int[4800], v2 = new int[4800], v3 = new int[4800]; byte[] rumore = new byte[4800], nuovi = new byte[4800], fila = new byte[4800];
+  List<int> orologi = new List<int>(); int calma = 0;
   public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
+  public DateTime Pulito = DateTime.Now;
+  public int Visti = 0;                 // cambiamenti visti mentre toccavano: finche non ne vedo qualcuno la foto potrebbe non funzionare su questo PC
   public string Cosa = "";              // quanti quadretti e dove (solo per i test)
   // Conta anche un solo quadretto, ma deve restare diverso per due foto di fila: se no il cerchio che Windows disegna sotto il dito sembrerebbe un cambiamento.
   // L orologio e il cursore cambiano anche quando nessuno tocca: li imparo e non li conto
   public bool Guarda(int[] ora, bool nessunoTocca) {
-    if (ora == null) return false;
+    if (ora == null) { Dal = DateTime.Now; return false; }   // niente foto: non posso dire che e ferma
     if (rif == null) { rif = (int[])ora.Clone(); prec = ora; Dal = DateTime.Now; return true; }
-    int veri = 0, tutti = 0, adesso = 0, primo = -1;
-    for (int i = 0; i < ora.Length; i++) { if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) { veri++; if (primo < 0) primo = i; } } }
+    int veri = 0, tutti = 0, adesso = 0, primo = -1; calma = nessunoTocca ? calma + 1 : 0;
+    for (int i = 0; i < ora.Length; i++) {
+      fila[i] = (byte)(nessunoTocca && ora[i] != prec[i] ? Math.Min(200, fila[i] + 1) : 0);
+      if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) { veri++; if (primo < 0) primo = i; } } }
     // appena scatta il minuto un cambiamento piccolo e l orologio (i suoi minuti cambiano troppo di rado per impararli subito)
     bool minuto = veri <= 8 && DateTime.Now.Second <= 5;
     if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8) Impara(i, ora[i]); rif[i] = ora[i]; }
-    prec = ora; bool cambia = (veri > 0 && !minuto) || adesso >= 150; if (cambia) { Dal = DateTime.Now; Cosa = veri + " quadretti, da colonna " + primo % 80 + " riga " + primo / 80 + ", adesso " + adesso; } return cambia;
+    prec = ora; if (calma >= 5 && (DateTime.Now - Pulito).TotalMinutes >= 10) Dimentica();
+    bool cambia = (veri > 0 && !minuto) || adesso >= 150;
+    if (cambia) { Dal = DateTime.Now; if (!nessunoTocca && Visti < 1000) Visti++; Cosa = veri + " quadretti, da colonna " + primo % 80 + " riga " + primo / 80 + ", adesso " + adesso; } return cambia;
   }
-  // un quadretto che da solo prende sempre valori nuovi sono i secondi di un orologio (il cursore ne ha solo due): vicino, a sinistra, ci sono minuti e ore
+  // un quadretto che da solo cambia a ogni foto, per 15 secondi, e prende sempre valori nuovi sono i secondi di un orologio (il cursore ne ha solo due, i soldi nel Paypod non arrivano cosi regolari)
   void Impara(int i, int v) {
     if (rumore[i] < 200) rumore[i]++;
-    if (nuovi[i] >= 5 || v == v1[i] || v == v2[i] || v == v3[i]) return;
-    v3[i] = v2[i]; v2[i] = v1[i]; v1[i] = v; if (++nuovi[i] < 5) return;
-    for (int r = Math.Max(0, i / 80 - 1); r <= Math.Min(59, i / 80 + 1); r++) for (int c = Math.Max(0, i % 80 - 8); c <= Math.Min(79, i % 80 + 2); c++) rumore[r * 80 + c] = 200;
+    if (v != v1[i] && v != v2[i] && v != v3[i]) { v3[i] = v2[i]; v2[i] = v1[i]; v1[i] = v; if (nuovi[i] < 200) nuovi[i]++; }
+    if (nuovi[i] >= 4 && fila[i] >= 7 && !orologi.Contains(i)) { orologi.Add(i); Vicini(i); }
   }
+  // vicino ai secondi, a sinistra, ci sono minuti e ore
+  void Vicini(int i) { for (int r = Math.Max(0, i / 80 - 1); r <= Math.Min(59, i / 80 + 1); r++) for (int c = Math.Max(0, i % 80 - 8); c <= Math.Min(79, i % 80 + 2); c++) rumore[r * 80 + c] = 200; }
+  // ogni 10 minuti, mentre nessuno tocca, ricomincio da capo: resta solo l orologio che va ancora (un numero che e cambiato da solo per un po, no)
+  void Dimentica() { Pulito = DateTime.Now; Array.Clear(rumore, 0, 4800); Array.Clear(nuovi, 0, 4800); orologi.RemoveAll(i => fila[i] < 3); foreach (int i in orologi) Vicini(i); }
   public void Riparti() { Dal = DateTime.Now; }
 }
 // pulsante rosso "!" sopra la cassa (schermi touch, senza tastiera): non prende il posto della cassa, si sposta trascinandolo
@@ -4415,11 +4422,42 @@ public static class RegFin {
     return l.ToArray();
   }
   public static Fin Una(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return Leggi(h, p); }
-  // finestra principale di ogni programma (come fa .NET, ma con un giro solo)
+  // finestra principale di ogni programma: la piu grande senza proprietario. In certi programmi (Delphi, VB) quella senza proprietario e di 0 x 0 punti e possiede la finestra vera:
+  // allora la piu grande tra le altre
   public static Dictionary<uint, IntPtr> Principali() {
-    var d = new Dictionary<uint, IntPtr>();
-    EnumWindows((h, x) => { if (IsWindowVisible(h) && GetWindow(h, 4) == IntPtr.Zero) { uint p; GetWindowThreadProcessId(h, out p); if (!d.ContainsKey(p)) d[p] = h; } return true; }, IntPtr.Zero);
+    var d = new Dictionary<uint, IntPtr>(); var q = new Dictionary<uint, long>();
+    EnumWindows((h, x) => {
+      if (!IsWindowVisible(h)) return true;
+      uint p; GetWindowThreadProcessId(h, out p); RECT r; GetWindowRect(h, out r); long l = r.R - r.L, a = r.B - r.T, v = GetWindow(h, 4) == IntPtr.Zero ? 1 : 0, c;
+      if (l >= 100 && a >= 100) v = l * a + v * 1000000000; else if (v == 0) return true;
+      if (!q.TryGetValue(p, out c) || v > c) { q[p] = v; d[p] = h; }
+      return true; }, IntPtr.Zero);
     return d;
+  }
+  // le finestre da controllare per ogni programma: la piu grande di ogni thread (ogni thread puo bloccarsi per conto suo: es. la finestra di vendita e il display del cliente)
+  public static Dictionary<uint, List<IntPtr>> PerThread(HashSet<uint> pids) {
+    var d = new Dictionary<uint, List<IntPtr>>(); var q = new Dictionary<uint, long>(); var w = new Dictionary<uint, IntPtr>(); var di = new Dictionary<uint, uint>();
+    EnumWindows((h, x) => {
+      uint p, t = GetWindowThreadProcessId(h, out p); if (!pids.Contains(p) || !IsWindowVisible(h)) return true;
+      RECT r; GetWindowRect(h, out r); long l = r.R - r.L, a = r.B - r.T, c; if (l < 100 || a < 100) return true;
+      if (!q.TryGetValue(t, out c) || l * a > c) { q[t] = l * a; w[t] = h; di[t] = p; }
+      return true; }, IntPtr.Zero);
+    foreach (var e in w) { uint p = di[e.Key]; if (!d.ContainsKey(p)) d[p] = new List<IntPtr>(); d[p].Add(e.Value); }
+    return d;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct MONITOR { public int Dim; public RECT Tutto, Lavoro; public uint F; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+  [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr m, ref MONITOR i);
+  // il pezzo di schermo occupato da tutte le finestre del programma (vendita, tastierini, messaggi), sullo schermo dove stanno lavorando
+  public static bool Zona(uint pid, IntPtr davanti, out RECT z) {
+    int L = int.MaxValue, T = int.MaxValue, R = int.MinValue, B = int.MinValue; var m = new MONITOR(); m.Dim = Marshal.SizeOf(typeof(MONITOR)); z = m.Tutto;
+    if (!GetMonitorInfo(MonitorFromWindow(davanti, 2), ref m)) return false; var s = m.Tutto;
+    EnumWindows((h, x) => {
+      uint p; GetWindowThreadProcessId(h, out p); if (p != pid || !IsWindowVisible(h)) return true;
+      RECT r; GetWindowRect(h, out r); if (r.R - r.L < 20 || r.B - r.T < 20 || r.R <= s.L || r.L >= s.R || r.B <= s.T || r.T >= s.B) return true;
+      L = Math.Min(L, Math.Max(r.L, s.L)); T = Math.Min(T, Math.Max(r.T, s.T)); R = Math.Max(R, Math.Min(r.R, s.R)); B = Math.Max(B, Math.Min(r.B, s.B));
+      return true; }, IntPtr.Zero);
+    if (R - L < 100 || B - T < 100) return false; z.L = L; z.T = T; z.R = R; z.B = B; return true;
   }
   // testo di un messaggio: scritte della finestra (mai le caselle password), poi i pulsanti tra [ ]
   public static string[] Testi(IntPtr h, int maxMs) {
@@ -4483,7 +4521,7 @@ public static class RegPc {
 }
 // La finestra del programma di cassa risponde? Lo chiedo ogni mezzo secondo, cosi l inizio e la fine di un blocco sono precisi
 public static class RegVita {
-  public class V { public uint Pid; public IntPtr H; public DateTime UltOk, BloccoDal; public bool Bloccata; public double CpuOk; public int Cpu() { double c = RegPc.CpuSec(Pid), s = (DateTime.Now - UltOk).TotalSeconds; return c < 0 || CpuOk < 0 || s < 1 ? -1 : (int)Math.Round((c - CpuOk) / s * 100); } }
+  public class V { public uint Pid; public IntPtr H; public HashSet<IntPtr> Buone = new HashSet<IntPtr>(); public DateTime UltOk, BloccoDal; public bool Bloccata; public double CpuOk; public int Cpu() { double c = RegPc.CpuSec(Pid), s = (DateTime.Now - UltOk).TotalSeconds; return c < 0 || CpuOk < 0 || s < 1 ? -1 : (int)Math.Round((c - CpuOk) / s * 100); } }
   public class Blocco { public uint Pid; public DateTime Dal, Al; public int Cpu; }   // Cpu: quanto ha lavorato il programma durante il blocco, in % di un processore
   public static volatile HashSet<uint> Pids = new HashSet<uint>();
   public static volatile int Soglia = 5;
@@ -4492,12 +4530,14 @@ public static class RegVita {
   public static void Avvia() { var t = new Thread(() => { while (true) { try { Giro(); } catch { } Thread.Sleep(500); } }); t.IsBackground = true; t.Start(); }
   static void Giro() {
     var pids = Pids; if (pids.Count == 0) { lock (v) v.Clear(); return; }
-    var princ = RegFin.Principali();
+    var princ = RegFin.Principali(); var tutte = RegFin.PerThread(pids);
     foreach (uint p in pids) {
-      IntPtr h; if (!princ.TryGetValue(p, out h)) { lock (v) v.Remove(p); continue; }
+      IntPtr h; List<IntPtr> altre; if (!princ.TryGetValue(p, out h)) { lock (v) v.Remove(p); continue; }
       V x; lock (v) { if (!v.TryGetValue(p, out x)) { x = new V { Pid = p, UltOk = DateTime.Now, CpuOk = RegPc.CpuSec(p) }; v[p] = x; } }
-      x.H = h;
-      bool ok = RegFin.Risponde(h, 400); DateTime ora = DateTime.Now;
+      // le finestre degli altri thread contano solo se prima hanno risposto: alcune non rispondono mai, e va bene cosi
+      bool ok = RegFin.Risponde(h, 400); x.H = h;
+      if (ok && tutte.TryGetValue(p, out altre)) foreach (IntPtr w in altre) { if (w == h) continue; if (RegFin.Risponde(w, 400)) { if (x.Buone.Count > 200) x.Buone.Clear(); x.Buone.Add(w); } else if (x.Buone.Contains(w)) { ok = false; x.H = w; break; } }
+      DateTime ora = DateTime.Now;
       if (ok) { if (x.Bloccata) { x.Bloccata = false; Finiti.Enqueue(new Blocco { Pid = p, Dal = x.BloccoDal, Al = ora, Cpu = x.Cpu() }); } x.CpuOk = RegPc.CpuSec(p); x.UltOk = ora; }
       else if (!x.Bloccata && (ora - x.UltOk).TotalSeconds >= Soglia) { x.BloccoDal = x.UltOk; x.Bloccata = true; }
     }
@@ -5358,6 +5398,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     ScriviRapporto $s $b; $v = $b.Verd; $s.B = $null
     $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Segnalato) { 'SEGNALATO' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } else { 'BLOCCO' })
     ScriviProblema $b.Inizio $tipo $sec $v.Colpa $v.Perche (Split-Path $b.Cart -Leaf)
+    if ($b.Tipo -eq 'ferma' -and -not $b.Segnalato -and $ferme) { $ferme.Volte++ }
     if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash) { Set-Content -LiteralPath (Join-Path $b.Cart 'importante.txt') -Value 'segnalato, chiuso a mano o andato in errore: si tiene piu a lungo degli altri' -Encoding ASCII }
     RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
@@ -5504,8 +5545,9 @@ function NovitaRete($cassaAperta) {
     }
 }
 # il programma non c e piu: chiuso normalmente (niente), a forza da Task Manager, o andato in errore
-function Uscita($s, $tm) {
+function Uscita($s, $tm, $tmVecchio) {
     $cod = $null; try { $cod = $s.P.ExitCode } catch { }
+    if ($tmVecchio -and $cod -eq 0 -and -not $s.B) { $tm = $false }   # Task Manager lasciato aperto da un pezzo: chiusura normale
     $quando = Get-Date; try { $quando = $s.P.ExitTime } catch { }
     # solo gli errori di QUESTA apertura del programma, non quelli di prima
     $da = $quando.AddMinutes(-1); if ($s.Nato -and $s.Nato -gt $da) { $da = $s.Nato }
@@ -5538,7 +5580,7 @@ function Guarda {
     [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia()
     $null = ProcDump
     Pulisci
-    $aperte = @{}; $noti = @{}; $vista = @{}
+    $aperte = @{}; $noti = @{}; $vista = @{}; $ferme = @{ Giorno = $null; Volte = 0 }
     $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''
     $escluse = [string]$PID
     while ($true) {
@@ -5582,7 +5624,7 @@ function Guarda {
         # 1) programmi chiusi
         foreach ($id in @($aperte.Keys)) {
             if ($vivi.ContainsKey($id) -and -not $aperte[$id].P.HasExited) { continue }
-            Uscita $aperte[$id] (((Get-Date) - $tmVisto).TotalSeconds -lt 20)
+            Uscita $aperte[$id] (((Get-Date) - $tmVisto).TotalSeconds -lt 20) ($tmDal -and ((Get-Date) - $tmDal).TotalMinutes -ge 5)
             $aperte.Remove($id); $vista.Remove($id)
         }
         # 2) blocchi finiti e blocchi in corso (la finestra non risponde)
@@ -5617,12 +5659,12 @@ function Guarda {
         if ($s -and (-not $s.B -or $s.B.Tipo -eq 'ferma') -and $princ1.ContainsKey([uint32]$pf)) {
             if (-not $vista.ContainsKey($pf)) { $vista[$pf] = New-Object RegVista }
             $v = $vista[$pf]
-            $toccano = [RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-4).Ticks)[0] -gt 0
-            if ($v.Guarda([RegW]::Impronta($princ1[[uint32]$pf]), -not $toccano) -and $env:REG_DEBUG -and $toccano) { RegScrivi ('debug: la finestra cambia: ' + $v.Cosa) }
+            $toccano = [RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-8).Ticks)[0] -gt 0   # un cambiamento lo vedo anche 4 o 5 secondi dopo il tocco
+            if ($v.Guarda([RegW]::Impronta([uint32]$pf), -not $toccano) -and $env:REG_DEBUG -and $toccano) { RegScrivi ('debug: la finestra cambia: ' + $v.Cosa) }
             if (-not $s.B) {
-                # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi
-                $t = [RegW]::Tocchi([uint32]$pf, $v.Dal.Ticks)
-                if ($t[0] -ge 4 -and ((Get-Date).Ticks - $t[1]) -ge 150000000) { Apri $s 'ferma' ('hanno toccato ' + $t[0] + ' volte e sullo schermo non e cambiato niente (Windows non la segna "Non risponde")') ([datetime][long]$t[1]) }
+                # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi. Solo se prima ho visto lo schermo cambiare con i tocchi, e al massimo 8 volte al giorno
+                $t = [RegW]::Tocchi([uint32]$pf, $v.Dal.Ticks); if ($ferme.Giorno -ne $ora.Date) { $ferme = @{ Giorno = $ora.Date; Volte = 0 } }
+                if ($t[0] -ge 4 -and ((Get-Date).Ticks - $t[1]) -ge 150000000 -and $v.Visti -ge 3 -and $ferme.Volte -lt 8) { Apri $s 'ferma' ('hanno toccato ' + $t[0] + ' volte e sullo schermo non e cambiato niente (Windows non la segna "Non risponde")') ([datetime][long]$t[1]) }
             }
             elseif ($s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { $v.Riparti(); Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
             elseif ($v.Dal -gt $s.B.Inizio) { Chiudi $s 'ripartito' $v.Dal ('la finestra ha ripreso a cambiare dopo circa ' + [int]($v.Dal - $s.B.Inizio).TotalSeconds + ' secondi') }

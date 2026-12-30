@@ -27,6 +27,7 @@ public static class T { [DllImport("user32.dll")] public static extern bool SetC
  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; }
  [StructLayout(LayoutKind.Sequential)] public struct PI { public int type; public uint id; public uint frame; public int flags; public IntPtr dev; public IntPtr hwnd; public PT px; public PT him; public PT pxRaw; public PT himRaw; public uint time; public uint hist; public int data; public uint keys; public ulong perf; public int btn; }
@@ -50,12 +51,13 @@ $tutto = [System.Windows.Automation.TreeScope]
 function Trova($radice, $nome, $dove = 'Descendants') { $radice.FindFirst($tutto::$dove, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $nome))) }
 function Centro($e) { $r = $e.Current.BoundingRectangle; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
 $exe = 'C:\TeamSystem\TSRetail\CassaFinta.exe'
-function Cassa($sec = 20) {
-    $p = Start-Process $exe -ArgumentList $sec -PassThru; $null = $p.Handle
-    for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
-    Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
-    $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
+function Cassa($sec = 20, $come = '') {
+    $p = Start-Process $exe -ArgumentList (@([string]$sec) + @($come | Where-Object { $_ })) -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
+    Start-Sleep 1; [void][T]::SetForegroundWindow($h)
+    $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
     foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Paga e stampa piano', 'Contanti', 'Cifra', 'Ferma poi bloccata', 'Chiude piano', 'Chiusa da Windows') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    if ($come) { $p.Refresh(); $e = Trova $w 'Display bloccato'; if ($e) { $d['Display bloccato'] = @(Centro $e) }; Write-Host ('   finestra principale per .NET: ' + $p.MainWindowHandle + ', quella vera: ' + $h) }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }
@@ -180,6 +182,7 @@ Giu 0x12; Tasto 0x73; Su 0x12; Start-Sleep 2
 $c.P.Refresh(); if ($c.P.HasExited) { $c = Cassa }
 
 Titolo 'I) bloccata ma viva (Windows non dice Non risponde), con il TOUCH'
+foreach ($i in 1..4) { Clic $c.B['Cifra']; Start-Sleep 4 }   # prima lavorano: il registratore vede che lo schermo cambia quando toccano
 $n = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Segnala blocco cassa' 'Children'
 Write-Host ('   tocco: ' + [T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]))
 foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
@@ -241,6 +244,20 @@ $c = Cassa; Clic $c.B['Chiusa da Windows']
 $x = Atteso 'chiusa dalla finestra di Windows' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' '.'
 if ($x) { Controlla 'lo dice nel rapporto' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Come finisce: chiuso dalla finestra di Windows') }
 
+Titolo 'T) finestra vera posseduta da una invisibile (come i programmi Delphi), display del cliente in un altro thread'
+$c = Cassa 20 'delphi'
+foreach ($i in 1..15) { Clic $c.B['Cifra']; Start-Sleep -Milliseconds 1550 }
+Start-Sleep 5; Controlla 'numeri scritti con il dito: niente da salvare' (@(Nuove 3).Count -eq 0)
+Clic $c.B['Blocco interno']
+$x = Atteso 'blocco della finestra vera' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'; if ($x) { Controlla 'durata giusta' ([int]$x.Sec -ge 18 -and [int]$x.Sec -le 23) ($x.Sec + ' s') }
+Start-Sleep 5; foreach ($i in 1..4) { Clic $c.B['Cifra']; Start-Sleep 4 }
+[void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]); foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
+$x = Atteso 'finestra vera che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
+Start-Sleep 5; Clic $c.B['Display bloccato']
+$x = Atteso 'display del cliente bloccato' 60 'BLOCCO' 'TS RETAIL' '.'; if ($x) { Mostra $x.Cartella 40 }
+$c.P.Refresh(); [void]$c.P.CloseMainWindow(); Start-Sleep 8; Controlla 'chiusa normalmente: niente da salvare' ($c.P.HasExited -and @(Nuove 3).Count -eq 0) ('uscita ' + $c.P.HasExited)
+if (-not $c.P.HasExited) { $c.P.Kill(); Start-Sleep 25; $script:viste = @(Righe).Count }
+
 Titolo 'Q) un apparecchio sparisce dalla rete per un po'
 $c = Cassa
 Remove-NetIPAddress -IPAddress 10.99.99.9 -Confirm:$false; Start-Sleep 40
@@ -250,7 +267,7 @@ $x = Atteso 'rete: Paypod sparito e tornato' 60 'RETE' 'Cassa automatica Paypod'
 Titolo 'R) senza gli eventi di Windows (contatori), poi come utente non amministratore (solo collegamenti)'
 foreach ($m in '0', 'tabella') {
     Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = $m; $reg = AvviaRegistratore $m; Start-Sleep 30
-    [void][T]::SetForegroundWindow($c.P.MainWindowHandle)
+    [void][T]::SetForegroundWindow([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita'))
     Normale ('pagamento normale, rete "' + $m + '"') 'Paga normale' 'POS' 1
     Clic $c.B['Paga e si blocca']
     $x = Atteso ('colpa a TS Retail, rete "' + $m + '"') 80 'BLOCCO' 'TS RETAIL' 'POS carte. ha (risposto|chiuso il collegamento) alle'
