@@ -4938,6 +4938,21 @@ function AttesaCliente($b) {
     $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
+# il blocco finisce con la stampa dello scontrino (la stampante ha risposto fino alla fine)? Da che ora a che ora
+function UltimaStampa($b, $fine) {
+    $sp = @([RegNet]::Fatti($b.Inizio.AddSeconds(-2), $fine.AddSeconds(1)) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' })
+    $ul = @($sp | Where-Object { $_.In -gt 0 } | ForEach-Object { $_.A } | Sort-Object)[-1]
+    if (-not $ul -or ($fine - $ul).TotalSeconds -gt 6) { return }
+    # indietro fino a dove comincia: dopo una risposta la richiesta seguente parte subito, se passano piu di 3 secondi era un altra cosa
+    $i0 = $null; for ($k = $sp.Count - 1; $k -ge 0; $k--) { if ($null -ne $i0 -and $sp[$k].In -gt 0 -and ($i0 - $sp[$k].A).TotalSeconds -gt 3) { break }; $i0 = $sp[$k].Da }
+    @{ Da = $i0; A = $ul }
+}
+# sta stampando adesso? (uno scambio con la stampante negli ultimi 4 secondi, o una richiesta che aspetta da meno di 25)
+function StaStampando($b) {
+    $x = @([RegNet]::Fatti($b.Inizio.AddSeconds(-2), (Get-Date)) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' }) | Select-Object -Last 1
+    if (-not $x) { return $false }
+    $da = ((Get-Date) - $x.A).TotalSeconds; [bool]($da -lt 4 -or ($x.In -eq 0 -and $da -lt 25))
+}
 # il programma si sta aprendo: la finestra resta ferma mentre carica, e normale (fino a 60 secondi)
 function SiApre($s, $b) { [bool]($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec -and ($(if ($b.Fine) { $b.Fine } else { Get-Date }) - $b.Inizio).TotalSeconds -le 60) }
 
@@ -4999,15 +5014,21 @@ function Verdetto($s, $b) {
         $r.Perche += $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
         return $r
     }
+    # quanto e rimasto fermo dopo la risposta, senza contare la stampa dello scontrino. Senza gli eventi esatti la stampa non si vede: sono piu largo
+    $tol = $(if ([RegNet]::Esatto) { 6 } else { 15 }); $fineV = $fine; $us = $(if ($b.Esito -eq 'ripartito' -and -not ($a -and $a.Tipo -eq 'STAMPANTE')) { UltimaStampa $b $fine })
+    if ($us) {
+        if (($us.A - $us.Da).TotalSeconds -gt 30) { $r.Colpa = 'STAMPANTE'; $r.Perche = $prog + ' ha aspettato la stampante fiscale per ' + [int]($us.A - $us.Da).TotalSeconds + ' secondi (dalle ' + (OraDi $us.Da) + ' alle ' + (OraDi $us.A) + '), poi e ripartito: la stampante e lenta.'; return $r }
+        $fineV = $us.Da
+    }
     if ($a -and $a.Risposta -and ($a.Tipo -notin 'SQL', 'INTERNET', 'LOCALE' -or ($a.Risposta - $a.Dal).TotalSeconds -ge 3)) {
-        $dopo = ($fine - $a.Risposta).TotalSeconds; $att = [int]($a.Risposta - $a.Dal).TotalSeconds
+        $dopo = [math]::Max(0, ($fineV - $a.Risposta).TotalSeconds); $att = [int]($a.Risposta - $a.Dal).TotalSeconds
         $max = @{ POS = 300; PAYPOD = 600; STAMPANTE = 20; ALTRO = 120; RETE = 120 }[$a.Tipo]
-        if ($b.Esito -eq 'ripartito' -and $dopo -le 6 -and $max -and $att -le $max) {
+        if ($b.Esito -eq 'ripartito' -and $dopo -le $tol -and $max -and $att -le $max) {
             $r.Normale = $true; $r.Colpa = $(if ($a.Tipo -in 'ALTRO', 'RETE') { 'APPARECCHIO ' + $a.Ip } else { $a.Tipo })
             $r.Perche = $prog + ' e rimasto fermo ' + $att + ' secondi ad aspettare "' + $a.Nome + '", che poi ha risposto'
             return $r
         }
-        if ($b.Esito -eq 'ripartito' -and $dopo -le 6) {
+        if ($b.Esito -eq 'ripartito' -and $dopo -le $tol) {
             $r.Colpa = $(if ($a.Tipo -eq 'SQL') { 'DATABASE' } elseif ($a.Tipo -eq 'LOCALE') { 'PROGRAMMA LOCALE' } elseif ($a.Tipo -in 'ALTRO', 'RETE') { 'APPARECCHIO ' + $a.Ip } else { [string]$a.Tipo }); $r.Perche = $prog + ' ha aspettato ' + $att + ' secondi la risposta di "' + $a.Nome + '", poi e ripartito.'
             $bl = SqlDiQui $b; if ($bl) { $r.Perche += ' ' + $bl }
             return $r
@@ -5018,7 +5039,7 @@ function Verdetto($s, $b) {
     }
     # parlava di continuo con un apparecchio fino alla fine
     if ($b.Tipo -in 'nr', 'ferma') {
-        $d = Dialogo $b.Inizio $fine
+        $d = Dialogo $b.Inizio $fineV
         if ($d) {
             $sec = [int]($fine - $b.Inizio).TotalSeconds; $max = @{ POS = 300; PAYPOD = 600; STAMPANTE = 20; ALTRO = 60 }[$d.Tipo]
             $r.Colpa = $(if ($d.Tipo -eq 'ALTRO') { 'APPARECCHIO ' + $d.Ip } else { $d.Tipo }); $r.Normale = ($b.Esito -eq 'ripartito' -and $sec -le $max)
@@ -5026,6 +5047,8 @@ function Verdetto($s, $b) {
             return $r
         }
     }
+    # solo la stampa dello scontrino
+    if ($fineV -lt $fine -and ($fineV - $b.Inizio).TotalSeconds -le 6) { $r.Normale = $true; $r.Colpa = 'STAMPANTE'; $r.Perche = $prog + ' e rimasto fermo ' + [int]($fine - $b.Inizio).TotalSeconds + ' secondi mentre stampava lo scontrino'; return $r }
     $bl = SqlDiQui $b
     if ($bl) { $r.Colpa = 'DATABASE'; $r.Perche = $prog + ' aspettava il database: ' + $bl + $conPos; return $r }
     if ($b.Modale -and $b.Tipo -ne 'nr') { $r.Colpa = 'MESSAGGIO APERTO'; $r.Perche = $prog + ' non e bloccato: ha aperto una finestra e aspetta che la tocchino: ' + $b.Modale + $conPos; return $r }
@@ -5223,8 +5246,8 @@ function Apri($s, $tipo, $motivo, $inizio, $gia) {
             if ($f.Figlia -and $f.Abilitata -and $x -and $f.H -ne $x.H) { $pr = [RegFin]::Una($x.H); if (-not $pr.Abilitata) { $b.Modale = $riga } }
         }
     }
-    # aspetta il POS: succede a ogni pagamento, il PC non deve rallentare per questo. Le prove le raccolgo solo se dura troppo o se il POS ha gia risposto
-    if ($tipo -eq 'nr' -and ((AttesaCliente $b) -or (SiApre $s $b))) { return }
+    # aspetta il POS o stampa lo scontrino: succede a ogni vendita, il PC non deve rallentare per questo. Le prove le raccolgo solo se dura troppo o se il POS ha gia risposto
+    if ($tipo -eq 'nr' -and ((AttesaCliente $b) -or (SiApre $s $b) -or (StaStampando $b))) { return }
     Raccogli $s $b
 }
 # le prove: foto dello schermo, stato del PC, firewall, database, registri del programma, e il rapporto
@@ -5264,12 +5287,14 @@ function Segui($s) {
     if (-not $b.Raccolto) {
         if (((AttesaCliente $b) -and $sec -lt 60) -or (SiApre $s $b)) { return }
         if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 4) { return }
+        if (StaStampando $b) { return }
         Raccogli $s $b; return
     }
     if ($b.Dump -or $b.Modale) { return }
     # mentre il cliente paga il blocco e normale: la copia solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo
     if ($a -and -not $a.Risposta -and $a.Tipo -ne 'SQL' -and $sec -lt 60) { return }
     if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 5) { return }
+    if (StaStampando $b) { return }
     AvviaDump $s $b
 }
 function Annulla($s) { FineDump $s.B; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }

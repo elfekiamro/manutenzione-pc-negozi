@@ -55,7 +55,7 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Cifra', 'Ferma poi bloccata', 'Chiude piano', 'Chiusa da Windows') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Paga e stampa piano', 'Contanti', 'Cifra', 'Ferma poi bloccata', 'Chiude piano', 'Chiusa da Windows') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }
@@ -75,7 +75,7 @@ function MettiIp {
 }
 MettiIp
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
-Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
+Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Stampante 2|127.0.0.61|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
 Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue; Update-MpSignature -ErrorAction SilentlyContinue
 $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue; Write-Host ('   Defender: tempo reale ' + $mp.RealTimeProtectionEnabled + ', definizioni ' + $mp.AntivirusSignatureLastUpdated)
 
@@ -102,11 +102,11 @@ Get-Content "$blocchi\registro_*.txt" | Select-Object -Last 5 | Write-Host
 Controlla 'vede ogni invio in rete con l ora esatta' ([bool](Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'ogni invio con l ora esatta' }))
 function Conto($chi) { $f = "$blocchi\attese.csv"; if (Test-Path $f) { $x = @(Import-Csv $f -Delimiter ';' | Where-Object { $_.Chi -eq $chi }); if ($x.Count) { return ($x | Measure-Object Volte -Sum).Sum } }; 0 }
 # pagamento normale: nessuna cartella, nemmeno per un attimo, nessun problema scritto, solo il conto delle attese
-function Normale($nome, $pulsante, $chi, $quanti) {
+function Normale($nome, $pulsante, $chi, $quanti, $sec = 22) {
     $c0 = Conto $chi; $q0 = @(Get-ChildItem $blocchi -Directory).Count; $max = $q0
     foreach ($n in 1..$quanti) {
         Clic $c.B[$pulsante]
-        for ($i = 0; $i -lt 22; $i++) { Start-Sleep 1; $q = @(Get-ChildItem $blocchi -Directory).Count; if ($q -gt $max) { $max = $q } }
+        for ($i = 0; $i -lt $sec; $i++) { Start-Sleep 1; $q = @(Get-ChildItem $blocchi -Directory).Count; if ($q -gt $max) { $max = $q } }
     }
     Controlla ($nome + ': contato') ((Conto $chi) -eq $c0 + $quanti) ('erano ' + $c0 + ', adesso ' + (Conto $chi))
     Controlla ($nome + ': nessuna cartella, nessun problema') ($max -eq $q0 -and @(Nuove 1).Count -eq 0)
@@ -121,6 +121,9 @@ foreach ($g in 1..3) { Start-Sleep 18; foreach ($k in 1..13) { [T]::keybd_event(
 Start-Sleep 8; Controlla 'niente da salvare' (@(Nuove 3).Count -eq 0)
 Titolo 'A2) Paypod interrogato di continuo per 12 s mentre il cliente mette i soldi'
 Normale 'pagamento con Paypod' 'Paypod lento' 'PAYPOD' 1
+Titolo 'A3) lo scontrino ci mette 9 secondi a uscire, dopo il POS e con i contanti: non e un blocco'
+Normale 'carta e poi 9 secondi di stampa' 'Paga e stampa piano' 'POS' 2 32
+Normale 'contanti, 9 secondi di stampa' 'Contanti' 'STAMPANTE' 2
 Get-Content "$blocchi\attese.csv" | Write-Host
 
 Titolo 'B) il POS risponde ma TS Retail resta bloccato altri 20 s'

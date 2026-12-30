@@ -55,7 +55,7 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Cifra') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Paga e stampa piano', 'Contanti', 'Cifra') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }
@@ -75,7 +75,7 @@ function MettiIp {
 }
 MettiIp
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
-Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
+Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Stampante 2|127.0.0.61|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
 Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue; Update-MpSignature -ErrorAction SilentlyContinue
 $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue; Write-Host ('   Defender: tempo reale ' + $mp.RealTimeProtectionEnabled + ', definizioni ' + $mp.AntivirusSignatureLastUpdated)
 
@@ -120,6 +120,8 @@ while (((Get-Date) - $t0).TotalMinutes -lt $minuti -and -not $reg.HasExited) {
     if ($caso.Next(3) -eq 0) { foreach ($i in 1..($caso.Next(3, 14))) { Tocco $c.B['Cifra']; Start-Sleep -Milliseconds $caso.Next(250, 1600) } }
     if ($caso.Next(8) -eq 0) { Tocco $c.B['Articolo sconosciuto']; Start-Sleep $caso.Next(2, 8); Tasto 0x0D; Start-Sleep 1 }
     if ($caso.Next(3) -eq 0) { Tocco $c.B['Paypod lento']; $paypod++; Start-Sleep 15 }
+    elseif ($caso.Next(4) -eq 0) { Tocco $c.B['Contanti']; Start-Sleep 12 }
+    elseif ($caso.Next(4) -eq 0) { Tocco $c.B['Paga e stampa piano']; $pagati++; Start-Sleep 21 }
     else { Tocco $c.B['Paga normale']; $pagati++; Start-Sleep 3; if ($caso.Next(4) -eq 0) { foreach ($i in 1..5) { Tocco $vuoto2; Start-Sleep -Milliseconds 700 }; Start-Sleep 5 } else { Start-Sleep 8 } }
     if ($caso.Next(4) -eq 0) { Start-Sleep $caso.Next(5, 40) }
     if ($vendite % $(if ($minuti -lt 60) { 12 } else { 25 }) -eq 0) { Start-Sleep 3; Clic $c.B['Blocco interno']; $bloccati++; Start-Sleep 30 }

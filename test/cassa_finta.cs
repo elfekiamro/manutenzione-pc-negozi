@@ -13,7 +13,7 @@ class Cassa : Form {
     var c = new TcpClient(); c.Connect(ip, 1024); var s = c.GetStream(); s.ReadTimeout = maxSec * 1000; s.Write(new byte[62], 0, 62);
     var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 40) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
   }
-  void Stampa() { var c = new TcpClient(); c.Connect("127.0.0.60", 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
+  void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   Cassa() {
     Text = "Cassa finta - vendita"; Width = 830; Height = 700; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
     t.SetBounds(20, 20, 400, 25); Controls.Add(t);
@@ -47,6 +47,8 @@ class Cassa : Form {
     P("Esce con codice 3", () => { Environment.Exit(3); });
     P("Cifra", () => { cifre.Text = cifre.Text.StartsWith("art") || cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });
     P("Ferma poi bloccata", () => { Enabled = false; var f = DateTime.Now.AddSeconds(32); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Thread.Sleep(14000); Enabled = true; BackColor = Color.Khaki; t.Text = "ok"; });
+    P("Paga e stampa piano", () => { if (Pos("127.0.0.50", 60)) { Stampa("127.0.0.61"); t.Text = "pagato e stampato " + DateTime.Now.Ticks; } });
+    P("Contanti", () => { Stampa("127.0.0.61"); t.Text = "contanti " + DateTime.Now.Ticks; });
     P("Chiude piano", () => { chiudePiano = true; Close(); });
     P("Chiusa da Windows", () => { Thread.Sleep(9000); Environment.Exit(unchecked((int)0xCFFFFFFF)); });
   }
