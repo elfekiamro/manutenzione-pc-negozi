@@ -1,4 +1,5 @@
-# POS e stampante finti: 127.0.0.50 = POS che risponde dopo 8 s, 127.0.0.51 = POS che non manda mai l esito, 127.0.0.60 = stampante, 127.0.0.61 = stampante che ci mette 9 secondi, 127.0.0.70 = Paypod
+# POS e stampante finti: 127.0.0.50 = POS che risponde dopo 8 s, 127.0.0.51 = POS che non manda mai l esito, 127.0.0.60 = stampante, 127.0.0.61 = stampante che ci mette 9 secondi, 127.0.0.70 = Paypod,
+# 127.0.0.71 e .62 = Paypod e stampante a cui la cassa chiede lo stato di continuo, in sottofondo
 $codice = {
     param($ip, $porta, $modo)
     $l = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Parse($ip), $porta); $l.Start()
@@ -16,5 +17,5 @@ $codice = {
         $c.Close()
     }
 }
-foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
+foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod'), @('127.0.0.71', 8080, 'paypod'), @('127.0.0.62', 9100, 'paypod')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
 while ($true) { Start-Sleep 5 }

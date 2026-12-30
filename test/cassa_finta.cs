@@ -23,6 +23,10 @@ class Cassa : Form {
     dopo.Interval = 1500; dopo.Tick += (s, e) => { dopo.Stop(); articoli++; cifre.Text = "art " + articoli; };
     KeyPreview = true; KeyPress += (s, e) => { if (t.Focused || e.KeyChar < '0' || e.KeyChar > '9') return; e.Handled = true; tasti++; if (tasti % 13 == 0) dopo.Start(); };
     FormClosing += (s, e) => { if (chiudePiano) Thread.Sleep(9000); };
+    // in sottofondo chiede di continuo lo stato a Paypod e stampante, anche quando va tutto bene e anche quando la finestra e bloccata
+    foreach (var x in new[] { new { Ip = "127.0.0.71", Porta = 8080, Ogni = 1000 }, new { Ip = "127.0.0.62", Porta = 9100, Ogni = 2000 } }) {
+      var y = x; var th = new Thread(() => { while (true) { try { using (var c = new TcpClient()) { c.Connect(y.Ip, y.Porta); var s = c.GetStream(); s.ReadTimeout = 5000; while (true) { s.Write(new byte[40], 0, 40); if (s.Read(new byte[500], 0, 500) == 0) break; Thread.Sleep(y.Ogni); } } } catch { } Thread.Sleep(2000); } }); th.IsBackground = true; th.Start();
+    }
     Shown += (s, e) => { if (lenta) BeginInvoke((Action)(() => Thread.Sleep(12000))); };
     P("Paga normale", () => { if (Pos("127.0.0.50", 60)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; BackColor = Color.LightGreen; } });
     P("Paga e si blocca", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita"; BackColor = Color.LightBlue; });

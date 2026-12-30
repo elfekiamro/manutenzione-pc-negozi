@@ -75,7 +75,7 @@ function MettiIp {
 }
 MettiIp
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
-Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Stampante 2|127.0.0.61|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
+Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Stampante 2|127.0.0.61|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'Paypod 3|127.0.0.71|8080', 'Stampante 3|127.0.0.62|9100', 'POS dietro al firewall|192.168.35.20|')
 Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue; Update-MpSignature -ErrorAction SilentlyContinue
 $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue; Write-Host ('   Defender: tempo reale ' + $mp.RealTimeProtectionEnabled + ', definizioni ' + $mp.AntivirusSignatureLastUpdated)
 

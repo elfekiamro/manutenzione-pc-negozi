@@ -4930,11 +4930,21 @@ function AggiornaAttesa($b) {
     # senza gli eventi esatti l esito puo sfuggire: TS Retail chiude il collegamento subito dopo averlo ricevuto
     if (-not [RegNet]::Esatto -and $a.Tipo -eq 'POS' -and $a.Chiuso -and -not $a.Risposta) { $a.Risposta = $a.Chiuso; $a.Byte = -1 }
 }
+# TS Retail puo chiedere lo stato a un apparecchio di continuo, anche quando va tutto bene. Se durante il blocco ha fatto solo quello (stesso ritmo, stessi byte
+# dei 3 minuti prima) l apparecchio non c entra: il programma non lo stava aspettando
+function SoloSfondo($ip, $da, $a) {
+    $t0 = $da.AddSeconds(-5); $p = @([RegNet]::Fatti($t0.AddSeconds(-180), $t0) | Where-Object { $_.Ip -eq $ip -and -not $_.Testo })
+    if ($p.Count -lt 11 -or @($p | ForEach-Object { [int][math]::Floor(($t0 - $_.Da).TotalSeconds / 15) } | Select-Object -Unique).Count -lt 11) { return $false }
+    $q = @([RegNet]::Fatti($da, $a) | Where-Object { $_.Ip -eq $ip -and -not $_.Testo }); if (-not $q.Count) { return $true }
+    $r0 = $p.Count / 180; $r1 = $q.Count / [math]::Max(3, ($a - $da).TotalSeconds)
+    $m0 = ($p | ForEach-Object { $_.Out + $_.In } | Measure-Object -Average).Average; $m1 = ($q | ForEach-Object { $_.Out + $_.In } | Measure-Object -Average).Average
+    $r1 -lt 2 * $r0 -and $m1 -lt 1.3 * $m0 -and $m1 -gt 0.7 * $m0
+}
 # domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
 function Dialogo($da, $a) {
     $x = @([RegNet]::Fatti($da.AddSeconds(-2), $a.AddSeconds(1)) | Where-Object { -not $_.Testo -and [RegNet]::Nomi.ContainsKey($_.Ip) })
     foreach ($g in @($x | Group-Object Ip | Sort-Object Count -Descending)) {
-        $f = @($g.Group); if ($f.Count -lt 6) { continue }
+        $f = @($g.Group); if ($f.Count -lt 6 -or (SoloSfondo $g.Name $da $a)) { continue }
         $buco = 0; $u = $da; foreach ($y in $f) { $buco = [math]::Max($buco, ($y.Da - $u).TotalSeconds); if ($y.A -gt $u) { $u = $y.A } }
         $buco = [math]::Max($buco, ($a - $u).TotalSeconds)
         if ($buco -le 6 -and @($f | Where-Object { $_.In -gt 0 }).Count -ge 3) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $f.Count } }
@@ -4947,9 +4957,17 @@ function AttesaCliente($b) {
     $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
+# scambi con la stampante da quando e cominciato il blocco. Se le chiede lo stato di continuo anche quando non stampa, tengo solo le richieste piu grandi e la loro risposta
+function ScambiStampa($b, $fine) {
+    $t0 = $b.Inizio.AddSeconds(-5); $x = @([RegNet]::Fatti($t0.AddSeconds(-180), $fine) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' })
+    $f = @($x | Where-Object { $_.A -ge $b.Inizio.AddSeconds(-2) }); $p = @($x | Where-Object { $_.Da -le $t0 })
+    if ($p.Count -lt 11 -or @($p | ForEach-Object { [int][math]::Floor(($t0 - $_.Da).TotalSeconds / 15) } | Select-Object -Unique).Count -lt 11) { return $f }
+    $o = @($p | Where-Object { $_.Out -gt 0 } | ForEach-Object { $_.Out } | Sort-Object); $lim = 1.5 * $o[[int][math]::Floor(($o.Count - 1) * 0.75)]
+    $tieni = @{}; foreach ($y in $f) { if ($y.Out -gt 0) { $tieni[$y.Locale] = $y.Out -gt $lim }; if ($tieni[$y.Locale]) { $y } }
+}
 # il blocco finisce con la stampa dello scontrino (la stampante ha risposto fino alla fine)? Da che ora a che ora
 function UltimaStampa($b, $fine) {
-    $sp = @([RegNet]::Fatti($b.Inizio.AddSeconds(-2), $fine.AddSeconds(1)) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' })
+    $sp = @(ScambiStampa $b $fine.AddSeconds(1))
     $ul = @($sp | Where-Object { $_.In -gt 0 } | ForEach-Object { $_.A } | Sort-Object)[-1]
     if (-not $ul -or ($fine - $ul).TotalSeconds -gt 6) { return }
     # indietro fino a dove comincia: dopo una risposta la richiesta seguente parte subito, se passano piu di 3 secondi era un altra cosa
@@ -4958,7 +4976,7 @@ function UltimaStampa($b, $fine) {
 }
 # sta stampando adesso? (uno scambio con la stampante negli ultimi 4 secondi, o una richiesta che aspetta da meno di 25)
 function StaStampando($b) {
-    $x = @([RegNet]::Fatti($b.Inizio.AddSeconds(-2), (Get-Date)) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' }) | Select-Object -Last 1
+    $x = @(ScambiStampa $b (Get-Date)) | Select-Object -Last 1
     if (-not $x) { return $false }
     $da = ((Get-Date) - $x.A).TotalSeconds; [bool]($da -lt 4 -or ($x.In -eq 0 -and $da -lt 25))
 }
@@ -4988,6 +5006,7 @@ function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
+    if ($a -and $a.Tipo -in 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine)) { $a = $null }
     # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha parlato con la stampante e se lei ha risposto
     $pos = $null; $st = $null; $stR = $null
     foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })), $fine)) {
@@ -5303,14 +5322,14 @@ function Segui($s) {
     if (-not $b.Raccolto) {
         if (((AttesaCliente $b) -and $sec -lt 60) -or (SiApre $s $b)) { return }
         if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 4) { return }
-        if (StaStampando $b) { return }
+        if ($sec -lt 40 -and (StaStampando $b)) { return }
         Raccogli $s $b; return
     }
     if ($b.Dump -or $b.Modale) { return }
     # mentre il cliente paga il blocco e normale: la copia solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo
     if ($a -and -not $a.Risposta -and $a.Tipo -ne 'SQL' -and $sec -lt 60) { return }
     if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 5) { return }
-    if (StaStampando $b) { return }
+    if ($sec -lt 40 -and (StaStampando $b)) { return }
     AvviaDump $s $b
 }
 function Annulla($s) { FineDump $s.B; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }
