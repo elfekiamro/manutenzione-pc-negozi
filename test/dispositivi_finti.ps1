@@ -14,7 +14,7 @@ $codice = {
             elseif ($modo -like 'pos17*') {
                 $av = New-Object byte[] 22; $s.Write([byte[]](6, 3, 122), 0, 3); Start-Sleep 1
                 foreach ($q in $(if ($modo -eq 'pos17') { 1, 2, 1 } elseif ($modo -eq 'pos17 valuta') { 1 } else { 2, 1, 2 })) { $s.Write((New-Object byte[] (22 * $q)), 0, 22 * $q); Start-Sleep 2 }
-                if ($modo -ne 'pos17 perso') { $y = $(if ($modo -eq 'pos17') { 74 } else { 120 }); $s.ReadTimeout = 2500; for ($k = 0; $k -lt 3; $k++) { $s.Write((New-Object byte[] $y), 0, $y); try { [void]$s.Read($b, 0, 2000); break } catch { } } }
+                if ($modo -ne 'pos17 perso') { if ($modo -eq 'pos17 lento') { Start-Sleep 30 }; $y = $(if ($modo -eq 'pos17 valuta') { 120 } else { 74 }); $s.ReadTimeout = 2500; for ($k = 0; $k -lt 3; $k++) { $s.Write((New-Object byte[] $y), 0, $y); try { [void]$s.Read($b, 0, 2000); break } catch { } } }
                 $s.ReadTimeout = 400000; while ($s.Read($b, 0, 2000) -gt 0) { }
             }
             else {
@@ -25,5 +25,5 @@ $codice = {
         $c.Close()
     }
 }
-foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod'), @('127.0.0.71', 8080, 'paypod'), @('127.0.0.62', 9100, 'paypod'), @('127.0.0.63', 9100, 'muta'), @('127.0.0.52', 1470, 'pos17'), @('127.0.0.53', 1470, 'pos17 perso'), @('127.0.0.54', 1470, 'pos17 perso'), @('127.0.0.55', 1470, 'pos17 valuta')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
+foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod'), @('127.0.0.71', 8080, 'paypod'), @('127.0.0.62', 9100, 'paypod'), @('127.0.0.63', 9100, 'muta'), @('127.0.0.52', 1470, 'pos17'), @('127.0.0.53', 1470, 'pos17 perso'), @('127.0.0.54', 1470, 'pos17 perso'), @('127.0.0.55', 1470, 'pos17 valuta'), @('127.0.0.56', 1470, 'pos17 lento')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
 while ($true) { Start-Sleep 5 }

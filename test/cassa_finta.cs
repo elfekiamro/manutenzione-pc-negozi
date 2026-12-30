@@ -66,6 +66,7 @@ class Cassa : Form {
       P("POS17 con tempo", () => { Pos17Tempo("127.0.0.54", 45); t.Text = "tempo finito " + DateTime.Now.Ticks; });
       P("POS17 ciclo", () => { try { Pos17Ciclo("127.0.0.54", false); } catch (Exception e) { var x = e as SocketException; t.Text = "errore POS " + (x != null ? x.ErrorCode.ToString() : e.GetType().Name); } });
       P("POS17 ciclo buono", () => { try { if (Pos17Ciclo("127.0.0.52", false)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; } } catch (Exception e) { t.Text = "errore POS buono " + e.GetType().Name; } });
+      P("POS17 ciclo lento", () => { try { if (Pos17Ciclo("127.0.0.56", false)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; } } catch (Exception e) { t.Text = "errore POS lento " + e.GetType().Name; } });
       P("POS17 ciclo valuta", () => { try { Pos17Ciclo("127.0.0.55", false, true); } catch (Exception e) { var x = e as SocketException; t.Text = "errore POS " + (x != null ? x.ErrorCode.ToString() : e.GetType().Name); } });
       P("POS17 ciclo sordo", () => { Pos17Ciclo("127.0.0.54", true); });
       P("POS17 ciclo imprevisto", () => { Pos17Ciclo("127.0.0.54", false); });

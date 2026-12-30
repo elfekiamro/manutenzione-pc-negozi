@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-6"
+set "VERSIONE=30/12/2026-7"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -4129,17 +4129,17 @@ function Nota($soloNota, $proposta) {
     $fatto = Tasto 'OK' 700 80 $verde; $fatto.Margin = '3,16,3,3'; $fatto.Visible = $false; $fatto.DialogResult = 'OK'; $pan3.Controls.Add($fatto)
     $f.Controls.AddRange(@($pan, $pan2, $pan3)); $f.AcceptButton = $bs; $f.CancelButton = $ba
     $st = @{ Pagina = 1; Id = 0; Bloccata = $false; Da = $null; Nuovo = 0; Nata = (Get-Date) }
-    $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
+    $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; if ($n -eq 2) { $f.ActiveControl = $non }; $f.CenterToScreen() }   # (INVIO del lettore dei codici a barre: cade sulla risposta che non fa niente)
     $chiedi = {
         $a = LeggiAdesso; if ($a) { $st.Ult = $a; $st.Quando = Get-Date } elseif ($st.Ult -and ((Get-Date) - $st.Quando).TotalSeconds -lt 15) { $a = $st.Ult }
         if (-not $a -or -not $a.Id) { if ($st.Salvata) { $f.DialogResult = 'Cancel'; $f.Close(); return }; if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
         $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
         # aspetta il POS: chi e alla cassa vede se il POS ha gia finito, il PC no
         $st.Pos = $a.Aspetta -and $a.Tipo -in 'POS', 'RETE'; $alt.Visible = [bool]($st.Pos -and -not $a.Risposto)
-        if ($proposta -and -not $a.Bloccata -and $st.Pagina -eq 2) { $f.DialogResult = 'Cancel'; $f.Close(); return }   # intanto e ripartito
+        if ($proposta -and -not $a.Bloccata -and $st.Pagina -eq 2) { $st.Nuovo = $st.Id; $f.DialogResult = 'Cancel'; $f.Close(); return }   # intanto e ripartito: lo riporto davanti
         $bc.Text = $(if ($st.Pos) { "SBLOCCA TS RETAIL`n" + $(if ($a.Risposto) { '(il POS ha gia risposto)' } else { '(sta aspettando il POS)' }) } else { "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)" })
         $x = $(if ($st.Pos -and $a.Risposto) { $a.Chi + ' e fermo: ' + $a.Aspetta + ' ha risposto, ma il programma non ha letto la risposta e non riparte da solo. Guarda la ricevuta del POS, poi tocca il pulsante rosso: provo a sbloccarlo senza chiuderlo. Se non basta lo chiudo e lo riapro.' }
-            elseif ($st.Pos) { $a.Chi + ' aspetta ancora la risposta di ' + $a.Aspetta + '. Guarda il POS: ha gia finito e dato il suo scontrino? Se si provo a sbloccare TS Retail senza chiuderlo. Se non basta lo chiudo e lo riapro.' }
+            elseif ($st.Pos) { $a.Chi + ' aspetta ancora la risposta di ' + $a.Aspetta + '. Guarda il POS: ha gia finito e dato il suo scontrino? Se si provo a sbloccare TS Retail senza chiuderlo. Se non basta lo chiudo e lo riapro.' + $(if ($proposta) { "`n`nNON chiudere il programma dalla finestra di Windows: la vendita andrebbe persa." } else { '' }) }
             elseif ($a.Aspetta) { 'ATTENZIONE: ' + $a.Chi + ' sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
             elseif ($a.Bloccata) { $a.Chi + ' non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
             else { 'Per Windows ' + $a.Chi + ' risponde ancora. Se puoi, chiudilo dalla sua X. Se non ci riesci lo chiudo io e lo riapro: la vendita aperta in questo momento si puo perdere.' })
@@ -4173,7 +4173,9 @@ function Nota($soloNota, $proposta) {
         $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
         $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen(); $f.TopMost = $true   # davanti anche a TS Retail che si sta riaprendo
     }); $og.Start(); & $chiedi
-    if ($proposta) { if (-not $st.Pos) { return }; & $vai 2 }
+    # la apre il registratore proprio mentre toccano lo schermo: per 2 secondi i pulsanti sono spenti, cosi un tocco dato alla cassa non sceglie per sbaglio
+    $tf = New-Object System.Windows.Forms.Timer; $tf.Interval = 2000; $tf.Add_Tick({ $tf.Stop(); foreach ($x in $non, $si, $alt) { $x.Enabled = $true }; $f.ActiveControl = $non })
+    if ($proposta) { if (-not $st.Pos) { return }; & $vai 2; foreach ($x in $si, $non, $alt) { $x.Enabled = $false }; $f.Add_Shown({ $tf.Start() }) }
     # se nessuno tocca niente per 5 minuti, salvo quello che c e
     $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300000; $tm.Add_Tick({ $f.DialogResult = 'OK'; $f.Close() }); $tm.Start()
     $r = $f.ShowDialog(); $og.Stop(); $mx.ReleaseMutex()   # da adesso il "!" puo aprirne un altra
@@ -6027,7 +6029,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Valuta = $false; EsitoLog = ''; ImportoLog = ''; Proposto = $false; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Valuta = $false; EsitoLog = ''; ImportoLog = ''; Proposto = $false; Volte = 0; PropostoAlle = $null; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -6088,8 +6090,8 @@ function Raccogli($s, $b) {
 }
 # durante il blocco: ha risposto chi doveva? servono le prove, la copia della memoria?
 # la finestra e bloccata ad aspettare il POS e qualcuno tocca lo schermo: di solito il POS ha gia finito e la cassa non va avanti. Quante volte, e da quando
-function Insiste($s, $b) {
-    $da = $(if ($b.Inizio -gt $b.Attesa.Dal) { $b.Inizio } else { $b.Attesa.Dal }).AddSeconds(5).Ticks
+function Insiste($s, $b, $dopo) {
+    $da = $(if ($b.Inizio -gt $b.Attesa.Dal) { $b.Inizio } else { $b.Attesa.Dal }).AddSeconds(5); if ($dopo -and $dopo -gt $da) { $da = $dopo }; $da = $da.Ticks
     $p = @([RegW]::Persi($da, [long]::MaxValue)); $n = $p.Count; $dal = $(if ($n) { $p[0] } else { 0 }); $t = [RegW]::Tocchi([uint32]$s.P.Id, $da); $n += $t[0]; if ($t[0] -and (-not $dal -or $t[1] -lt $dal)) { $dal = $t[1] }
     if ($n) { @{ N = $n; Dal = [datetime][long]$dal } }
 }
@@ -6359,13 +6361,20 @@ function ApriCome($i) {
 }
 # il collegamento con il POS che TS Retail tiene ancora aperto: c e solo durante un pagamento
 function PosAperto($id) { @([RegNet]::Situazione() | Where-Object { $_.Pid -eq $id -and $_.Stato -in 5, 8 -and $_.Out -gt 0 -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' } | Sort-Object Richiesta) | Select-Object -Last 1 }
-# il POS ha mandato l esito e lo ha ripetuto, ma TS Retail non lo legge (per esempio con il DCC attivo): non riparte piu da solo, e per chi e alla cassa ogni minuto conta. Una volta per blocco
+# la finestra per sbloccare si apre da sola in due casi (che cosa fare lo decide sempre chi e alla cassa):
+# 1) il POS ha mandato l esito e lo ha ripetuto, ma TS Retail non lo legge (per esempio con il DCC attivo): non riparte piu da solo, e per chi e alla cassa ogni minuto conta. Una volta per blocco
+# 2) il POS non ha ancora mandato l esito e toccano la cassa bloccata: Windows chiede "Terminare il processo?", e con "Termina processo" la vendita si perde (Torino, 30/12/2026 alle 18:44). Al massimo 4 volte, e di nuovo solo se toccano ancora
 function DaSbloccare($s) {
-    $b = $s.B; if (-not $b -or $b.Proposto -or $b.Tipo -ne 'nr' -or $b.Fine -or -not $s.Apri -or $s.P.HasExited) { return $false }
-    $a = $b.Attesa; if (-not $a -or $a.Tipo -ne 'POS' -or -not $a.Risposta -or ((Get-Date) - $a.Risposta).TotalSeconds -lt 9) { return $false }
-    $x = [RegVita]::Leggi([uint32]$s.P.Id); if (-not $x -or -not $x.Bloccata -or -not (PosAperto $s.P.Id)) { return $false }
-    (DopoEsito $a.Ip $a.Risposta $a.Byte (Get-Date)) -match 'lo ha mandato \d+ volte'
+    $b = $s.B; if (-not $b -or $b.Tipo -ne 'nr' -or $b.Fine -or -not $s.Apri -or $s.P.HasExited) { return '' }
+    $a = $b.Attesa; if (-not $a -or $a.Tipo -ne 'POS') { return '' }
+    if ($a.Risposta) { if ($b.Proposto -or ((Get-Date) - $a.Risposta).TotalSeconds -lt 9 -or (DopoEsito $a.Ip $a.Risposta $a.Byte (Get-Date)) -notmatch 'lo ha mandato \d+ volte') { return '' } }
+    elseif ($b.Volte -ge 4 -or ((Get-Date) - $a.Dal).TotalSeconds -lt 12 -or [int](Insiste $s $b $(if ($b.PropostoAlle) { $b.PropostoAlle.AddSeconds(8) })).N -lt 2) { return '' }
+    $x = [RegVita]::Leggi([uint32]$s.P.Id); if (-not $x -or -not $x.Bloccata -or -not (PosAperto $s.P.Id)) { return '' }
+    if ($a.Risposta) { $b.Proposto = $true; return 'il POS ha gia risposto ma TS Retail non lo legge: chiedo alla cassa se sbloccarlo' }
+    $b.Volte++; $b.PropostoAlle = Get-Date; 'toccano la cassa mentre aspetta il POS: apro la finestra per sbloccarla, al posto di "Termina processo"'
 }
+# la finestra della nota e gia aperta?
+function NotaAperta { $m = $null; try { if ([System.Threading.Mutex]::TryOpenExisting('Local\NotaCassa', [ref]$m)) { $m.Dispose(); return $true } } catch { return $true }; $false }
 # per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando
 function ScriviAdesso($s) {
     $r = '0|||0||||'
@@ -6600,7 +6609,8 @@ function Uscita($s, $tm, $tmVecchio) {
     $crash = ErroreDaEventi $s $ev
     if ($crash) { } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
     if ($s.Nome -like 'EpsonFpMate*' -and -not $crash -and -not $s.B) { return }   # EpsonFpMate chiuso: lo dice GuardaFpMate, se non si riapre
-    $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
+    # chiuso dalla finestra di Windows "il programma non risponde". Con Windows 11 il codice e 0, come una chiusura normale: ma era bloccato, e quella finestra era davanti poco prima
+    $daWindows = $cod -eq -805306369 -or ($cod -eq 0 -and -not $tm -and -not $s.Pulsante -and $s.B -and $s.B.Tipo -eq 'nr' -and @($attivita.ToArray() | Where-Object { $_.T -gt $quando.AddSeconds(-30) -and $_.T -le $quando.AddSeconds(1) -and $_.Testo -match '"Microsoft Windows" \(dwm\)' }).Count)
     $aMano = $tm -or $daWindows -or $cod -eq -1 -or $s.Pulsante
     if ($s.B) { if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) }; AggiornaAttesa $s.B }
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
@@ -6612,7 +6622,7 @@ function Uscita($s, $tm, $tmVecchio) {
     # chi e alla cassa lo ha sbloccato con il pulsante, e all errore di rete il programma si e chiuso: non e andato in errore da solo
     $nostro = $crash -and $s.B.Staccato -and $quando -ge $s.B.Staccato
     $s.B.Crash = $(if ($nostro) { '' } else { $crash })
-    Chiudi $s 'chiuso' $quando $(if ($nostro) { 'chi e alla cassa ha toccato il pulsante: ho staccato il POS, il programma si e chiuso con un errore (' + $crash + ') e l ho riaperto' } elseif ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($s.Pulsante) { 'chi e alla cassa lo ha chiuso e riaperto con il pulsante' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
+    Chiudi $s 'chiuso' $quando $(if ($nostro) { 'chi e alla cassa ha toccato il pulsante: ho staccato il POS, il programma si e chiuso con un errore (' + $crash + ') e l ho riaperto' } elseif ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($s.Pulsante) { 'chi e alla cassa lo ha chiuso e riaperto con il pulsante' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "non risponde" da chi era alla cassa (per esempio con "Termina processo")' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
 }
 
 function Guarda {
@@ -6733,10 +6743,11 @@ function Guarda {
             $notaDal = Get-Date; $notaDi = $s
             if ($s) { if ($nuovo) { Apri $s 'segnalato' $s.B.Motivo $s.B.Inizio $s.B } else { Raccogli $s $s.B } }
         }
-        # il POS ha gia risposto e TS Retail non lo legge: apro io la finestra, gia sulla domanda. Decide sempre chi e alla cassa
+        # il POS ha gia risposto e TS Retail non lo legge, o toccano la cassa mentre aspetta il POS: apro io la finestra, gia sulla domanda. Decide sempre chi e alla cassa
         foreach ($s in @($aperte.Values)) {
-            if (-not (DaSbloccare $s)) { continue }
-            $s.B.Proposto = $true; ScriviAdesso $s; $notaDal = Get-Date; $notaDi = $s; RegScrivi 'il POS ha gia risposto ma TS Retail non lo legge: chiedo alla cassa se sbloccarlo'
+            if (-not $s.B -or (NotaAperta)) { continue }
+            $x = DaSbloccare $s; if (-not $x) { continue }
+            ScriviAdesso $s; $notaDal = Get-Date; $notaDi = $s; RegScrivi $x
             Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'notasola', 'sblocca') -WindowStyle Hidden
         }
         # finche la finestra della nota e aperta le dico come sta la cassa, e guardo se hanno toccato CHIUDI E RIAPRI

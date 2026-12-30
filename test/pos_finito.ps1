@@ -1,7 +1,7 @@
 # Il cliente ha pagato, il POS ha dato il suo scontrino, ma TS Retail resta ad aspettare: l esito e arrivato al PC o no? Con un POS come quelli italiani (avvisi da 22 byte, esito da 74)
 $ErrorActionPreference = 'Continue'
 $tr = Get-Content '.\test\riapri.ps1' -Raw; . ([scriptblock]::Create($tr.Substring(0, $tr.IndexOf("Titolo '1) bloccata"))))
-Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470', 'POS 17 valuta|127.0.0.55|1470')
+Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470', 'POS 17 valuta|127.0.0.55|1470', 'POS 17 lento|127.0.0.56|1470')
 # questo POS non e in elenco: sta solo nelle impostazioni di TS Retail, con il suo tempo massimo
 $cfg = 'C:\TeamSystem Software\Retail 6.2\FrontEnd\POSConfig'; New-Item -ItemType Directory -Force $cfg | Out-Null
 Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSEND_TIMEOUT=10000`r`nRECEIVE_TIMEOUT=10000`r`nENABLE_PRINT_ECR=false`r`nENABLE_LOG_FILE=false`r`nTHREAD_SLEEP=1500`r`nSTOPWATCH_TIMER=45000" -NoNewline
@@ -18,7 +18,7 @@ function Cassa17($sec) {
     $p = Start-Process $exe -ArgumentList @([string]$sec, 'pos17') -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
     for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
     Start-Sleep 1; [void][T]::SetForegroundWindow($h); $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
-    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito', 'POS17 ciclo', 'POS17 ciclo buono', 'POS17 ciclo sordo', 'POS17 ciclo imprevisto', 'POS17 ciclo valuta') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
+    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito', 'POS17 ciclo', 'POS17 ciclo buono', 'POS17 ciclo sordo', 'POS17 ciclo imprevisto', 'POS17 ciclo valuta', 'POS17 ciclo lento') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
     Start-Sleep 36; @{ P = $p; B = $d }
 }
 $perso = 'Il POS ha finito e ha dato il suo scontrino.*l esito non .*arrivato.*solo un avviso, non l esito.*si e perso tra il POS e questo PC'
@@ -27,21 +27,25 @@ Titolo '1) pagamento normale con gli avvisi: niente da segnalare'
 $c = Cassa17 30; foreach ($i in 1, 2) { Clic $c.B['POS17 normale']; Start-Sleep 14 }
 Controlla 'nessun problema registrato' (@(Nuove 4).Count -eq 0); Controlla 'li conta come attese normali' ((Registro 'attesa normale: .*POS 17') -ge 1) ([string](Registro 'attesa normale: .*POS 17'))
 
-Titolo '2) il POS finisce ma l esito non arriva mai: toccano la cassa, poi il pulsante'
+Titolo '2) il POS finisce ma l esito non arriva mai: toccano la cassa, e la finestra si apre da sola'
+$domanda = 'TS Retail aspetta ancora la risposta di "POS 17 perso" dalle [\d:]+\. Guarda il POS: ha gia finito e dato il suo scontrino'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 perso']; Start-Sleep 14
-foreach ($i in 1..4) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
+foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }; $t3 = Get-Date
+for ($i = 0; $i -lt 120 -and -not (Finestra); $i++) { Start-Sleep -Milliseconds 100 }
+Controlla 'toccano mentre aspetta il POS: la finestra si apre da sola' ([bool](Finestra)) ('dopo ' + [math]::Round(((Get-Date) - $t3).TotalSeconds, 1) + ' secondi'); $spenti = Pulsante 'STA ANCORA PAGANDO' 0.5; Controlla 'appena aperta i pulsanti sono spenti' (-not $spenti)
+Controlla 'che cosa chiede' ([bool](Aspetta ($domanda + '.*NON chiudere il programma dalla finestra di Windows') 6)); FotoSchermo 'pos0'
+[void](Premi 'STA ANCORA PAGANDO'); Start-Sleep 1; Controlla 'sta ancora pagando: si chiude e non tocca niente' (-not (Finestra) -and -not $c.P.HasExited); Start-Sleep 10; Controlla 'se non toccano piu non si riapre' (-not (Finestra))
+foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
 $cart = $null; for ($i = 0; $i -lt 16 -and -not $cart; $i++) { Start-Sleep 1; $cart = Get-ChildItem $blocchi -Directory -Filter 'blocco_*' | Where-Object { $_.CreationTime -gt $t1 } | Select-Object -First 1 }
 Controlla 'toccano mentre aspetta il POS: raccoglie subito le prove' ([bool]$cart) ('dopo ' + [int]((Get-Date) - $t1).TotalSeconds + ' secondi')
-$n = ApriNota
-if (Premi '^SBLOCCA TS RETAIL') {
-    Controlla 'chiede se il POS ha finito' ([bool](Aspetta 'TS Retail aspetta ancora la risposta di "POS 17 perso" dalle [\d:]+\. Guarda il POS: ha gia finito e dato il suo scontrino' 6)); Start-Sleep 1; FotoSchermo 'pos1'
+if ([bool](Aspetta $domanda 15)) {
+    Controlla 'toccano ancora: chiede di nuovo se il POS ha finito' $true; Start-Sleep 3; FotoSchermo 'pos1'
     $r = (Finestra).Current.BoundingRectangle; Controlla 'sta nello schermo' ($r.Top -ge 0 -and $r.Bottom -le [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height) ([string]$r)
     Controlla 'si puo sbloccare anche se il pagamento e annullato' ([bool](Pulsante 'PAGAMENTO ANNULLATO O POS SPENTO' 3))
-    [void](Premi 'STA ANCORA PAGANDO'); Controlla 'aspetto: non tocca niente' ((Pulsante '^SBLOCCA TS RETAIL') -and -not $c.P.HasExited)
-    [void](Premi '^SBLOCCA TS RETAIL'); $t2 = Get-Date; [void](Premi 'SI, IL POS HA FINITO')
+    $t2 = Get-Date; [void](Premi 'SI, IL POS HA FINITO')
     $x = Aspetta 'ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta.*il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited -and $c.P.Responding) ('dopo ' + [int]((Get-Date) - $t2).TotalSeconds + ' secondi'); FotoSchermo 'pos2'
     Start-Sleep 8; Controlla 'l avviso resta finche non lo toccano' ([bool](Finestra)); [void](Premi '^OK$'); Start-Sleep 4; Controlla 'la cassa torna davanti' ([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') -eq [Fin2]::GetForegroundWindow())
-}
+} else { Controlla 'toccano ancora: chiede di nuovo se il POS ha finito' $false; $n = ApriNota; [void](Premi '^SBLOCCA TS RETAIL'); [void](Premi 'SI, IL POS HA FINITO') }
 $x = Atteso 'l esito non e arrivato' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' $perso
 if ($x) {
     $r = Rapporto $x; Controlla 'la frase di chi era alla cassa' ($r -match 'Chi era alla cassa dice:.*Il POS ha finito ed e uscito il suo scontrino'); Controlla 'che cosa fare' ($r -match 'Cosa fare: chiama l assistenza del POS.*TeamSystem')
@@ -112,6 +116,10 @@ Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo valuta']; $n = A
 if (Premi '^SBLOCCA TS RETAIL') { $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'cambio valuta' 60 'SEGNALATO' 'TS RETAIL, CAMBIO VALUTA' 'ha risposto alle [\d:]+ \(120 byte.*Il POS lo ha mandato 3 volte, perche TS Retail non gli ha risposto.*nella forma con il cambio valuta.*Nel registro del POS questo pagamento e RIUSCITO \(56,49 euro\)'
 if ($x) { Controlla 'che cosa fare' ((Rapporto $x) -match 'Cosa fare: sul POS cerca nel menu "Abilitazione DCC", scegli DISATTIVO') }
+Titolo '2n) il POS e solo lento: toccano, la finestra si apre, e quando il POS risponde si chiude da sola'
+Chiudi2; $c = Cassa17 120; $v0 = Registro 'attesa normale: .*POS 17 lento'; Clic $c.B['POS17 ciclo lento']; Start-Sleep 11; foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
+Controlla 'la finestra si apre da sola' ([bool](Aspetta 'TS Retail aspetta ancora la risposta di "POS 17 lento"' 15)); for ($i = 0; $i -lt 60 -and (Finestra); $i++) { Start-Sleep 1 }; Controlla 'il POS ha risposto: si chiude da sola' (-not (Finestra)) ("dopo $i secondi"); Start-Sleep 3
+Controlla 'il pagamento e andato bene e la cassa e davanti' ((Casella) -match '^pagato ' -and [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') -eq [Fin2]::GetForegroundWindow()) (Casella); Controlla 'non e un problema' (@(Nuove 6).Count -eq 0 -and (Registro 'attesa normale: .*POS 17 lento') -gt $v0)
 Titolo '2l) all errore di rete il programma si chiude da solo: la riapre'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo imprevisto']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited -and (Cassa2 $v)); [void](Premi '^OK$') }
