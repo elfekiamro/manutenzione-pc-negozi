@@ -5444,7 +5444,8 @@ function Segui($s) {
 function Annulla($s) { FineDump $s.B; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }
 function Chiudi($s, $esito, $fine, $testo) {
     $b = $s.B; $b.Fine = $fine; $b.Esito = $esito; $b.FineTesto = $testo
-    if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) }   # gli ultimi dati di rete arrivano con 1-3 secondi di ritardo
+    # gli ultimi dati di rete arrivano con 1-3 secondi di ritardo; senza gli eventi esatti guardo i collegamenti ogni 300 ms: aspetto due giri
+    if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) } else { Start-Sleep -Milliseconds 900 }
     AggiornaAttesa $b
     $sec = [int]($fine - $b.Inizio).TotalSeconds
     $v = Verdetto $s $b

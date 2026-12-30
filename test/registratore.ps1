@@ -241,7 +241,7 @@ $c = Cassa; $c.P.CloseMainWindow() | Out-Null; Start-Sleep 8
 $c = Cassa; Clic $c.B['Chiude piano']; Start-Sleep 18
 Controlla 'niente salvato (anche se per chiudersi ci mette 9 secondi)' (@(Nuove 5).Count -eq 0) ('uscita ' + $c.P.HasExited)
 Titolo 'P2) chiusa dalla finestra di Windows "il programma non risponde"'
-$c = Cassa; Clic $c.B['Chiusa da Windows']
+$c = Cassa; Start-Sleep 40; Clic $c.B['Chiusa da Windows']   # aperta da un po: il registratore sa gia che lo stato di Paypod e stampante viene chiesto di continuo
 $x = Atteso 'chiusa dalla finestra di Windows' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' '.'
 if ($x) { Controlla 'lo dice nel rapporto' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Come finisce: chiuso dalla finestra di Windows') }
 
