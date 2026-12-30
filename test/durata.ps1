@@ -67,7 +67,13 @@ Controlla 'cassa finta compilata' (Test-Path $exe)
 $fin = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\dispositivi_finti.ps1" -WindowStyle Hidden -PassThru
 # l indirizzo in piu sulla scheda finta di Windows (loopback): sulla scheda vera toglierebbe l IP automatico e il PC resterebbe senza rete
 $scheda = [string](Get-NetIPAddress -IPAddress 127.0.0.1).InterfaceAlias
-New-NetIPAddress -IPAddress 10.99.99.9 -PrefixLength 32 -InterfaceAlias $scheda -ErrorAction SilentlyContinue | Out-Null
+function MettiIp {
+    # solo fino al riavvio (ActiveStore): con il DHCP acceso sulla scheda quello permanente a volte da errore
+    New-NetIPAddress -IPAddress 10.99.99.9 -PrefixLength 32 -InterfaceAlias $scheda -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Out-Null
+    if (-not (Get-NetIPAddress -IPAddress 10.99.99.9 -ErrorAction SilentlyContinue)) { & netsh.exe interface ipv4 add address "$scheda" 10.99.99.9 255.255.255.255 store=active | Out-Null }
+    Start-Sleep 2; Controlla 'indirizzo di prova del Paypod' ([bool](Get-NetIPAddress -IPAddress 10.99.99.9 -ErrorAction SilentlyContinue))
+}
+MettiIp
 New-Item -ItemType Directory -Force 'C:\Manutenzione' | Out-Null
 Set-Content 'C:\Manutenzione\dispositivi.txt' @('POS carte|127.0.0.50|1024', 'POS muto|127.0.0.51|1024', 'POS spento|192.0.2.10|1024', 'Stampante fiscale|127.0.0.60|9100', 'Cassa automatica Paypod|10.99.99.9|', 'Paypod 2|127.0.0.70|8080', 'POS dietro al firewall|192.168.35.20|')
 Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction SilentlyContinue; Update-MpSignature -ErrorAction SilentlyContinue
