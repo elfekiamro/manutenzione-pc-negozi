@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-5"
+set "VERSIONE=30/12/2026-6"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -5538,6 +5538,7 @@ function VerdettoBase($s, $b) {
         $r.Colpa = $(if ($nomi[$a.Tipo]) { $nomi[$a.Tipo] } else { 'APPARECCHIO ' + $a.Ip })
         if ($spento -or $a.Cosa -eq 'collegamento') {
             $r.Colpa = 'RETE / ' + $r.Colpa
+            if ($spento -and $a.Cosa -ne 'collegamento') { $r.Perche = $prog + $(if ($a.Tipo -eq 'POS') { ' ha mandato l importo a "' } else { ' ha chiesto qualcosa a "' }) + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (OraDi $a.Dal) + ' e aspetta la risposta, ma dalle ' + (OraDi $bs.Dal) + ' l apparecchio non risponde piu in rete (spento, cavo, switch o IP cambiato).' + $(if ($a.Tipo -ne 'POS') { $conPos } else { '' }); return $r }
             $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (OraDi $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
             return $r
         }
@@ -5992,7 +5993,7 @@ function ScriviRapporto($s, $b) {
     if ($b.Prima) { $r.Add('Prima:        ' + $b.Prima) }
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
     $u = UltimaAzione $s $b.Inizio $false
-    if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto)' } else { '' })) }
+    if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto' + $(if ((FotoTocco $b $u) -match '\d+') { ' ' + $Matches[0] + ' di tocchi_prima.jpg' } else { '' }) + ')' } else { '' })) }
     if ($b.Dove) { $r.Add('Dentro il programma: ' + $b.Dove.Cosa + $(if ($b.Dove.Punto) { ', nella funzione ' + (Corta $b.Dove.Punto) + $b.Dove.Parte } else { '' })) }
     $r.Add('Programma:    ' + $s.Nome + $(if ($s.Versione) { ' versione ' + $s.Versione } else { '' }) + '   ' + $s.Path)
     $r.Add('Aperto dalle: ' + $s.Avviato + '    Finestra: ' + $s.Titolo)
@@ -6062,7 +6063,9 @@ function CreaCartella($s, $b) {
     $c0 = 'blocco_' + $b.Inizio.ToString('yyyy-MM-dd_HH-mm-ss') + '_' + $s.Nome; $c = $c0; for ($i = 2; Test-Path -LiteralPath (Join-Path $dir $c); $i++) { $c = $c0 + '_' + $i }
     $b.Cart = Join-Path $dir $c; New-Item -ItemType Directory -Force -Path $b.Cart | Out-Null
     $b.UltTocco = UltimaAzione $s $b.Inizio $true
-    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg') $b.UltTocco
+    # il tocco e gia nella foto fatta in quel momento (tocchi_prima.jpg). Su quella di adesso il cerchio cadrebbe fuori posto: la finestra "Non risponde" Windows la ridisegna piu piccola
+    $c = $b.UltTocco; if ($c -and $c.Id -and @([RegFilm]::Scegli($b.Inizio.AddMinutes(-3), $b.Inizio.AddSeconds(2), 12)) -contains [long]$c.Id) { $c = $null }
+    $b.Foto = Schermo (Join-Path $b.Cart 'schermo.jpg') $c
 }
 function Raccogli($s, $b) {
     if ($b.Raccolto) { return }
@@ -6806,9 +6809,11 @@ try {
     $t = New-ScheduledTaskTrigger -AtLogOn
     # se si ferma (memoria, antivirus) riparte da solo entro 10 minuti
     $t.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)).Repetition
+    # (la ripetizione qui sopra comincia al prossimo accesso a Windows: questa vale da subito, dopo un aggiornamento fatto di giorno)
+    $t2 = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
     $pr = New-ScheduledTaskPrincipal -GroupId $gruppo -RunLevel Highest
     $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable
-    Register-ScheduledTask -TaskName 'Registratore blocchi cassa' -Action $a -Trigger $t -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
+    Register-ScheduledTask -TaskName 'Registratore blocchi cassa' -Action $a -Trigger $t, $t2 -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
 } catch { $ok = $false; Write-Host ('       ERRORE - attivita non creata: ' + $_.Exception.Message); Log ('Registratore blocchi: attivita non creata - ' + $_.Exception.Message) }
 # PC con il database: attivita che legge i problemi di SQL quando la cassa si blocca (la fa partire il registratore)
 if (@(Istanze).Count) {
@@ -6830,12 +6835,18 @@ foreach ($x in @(@('Cassa bloccata - segnala', 'nota', 'C:\Windows\System32\imag
     $l.Arguments = ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps + '" ' + $x[1]); $l.IconLocation = $x[2]; $l.Save()
 }
 # riavvio il registratore solo se e cambiato (o non gira)
-$gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
+function RegAccesi { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' } }
+$gira = @(RegAccesi)
 if ($ok -and ($cambiato -or $gira.Count -eq 0)) {
     foreach ($g in $gira) { Stop-Process -Id $g.ProcessId -Force }
-    Start-ScheduledTask -TaskName 'Registratore blocchi cassa'
-    Start-Sleep -Seconds 5
-    $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
+    # chiuso quello vecchio, per un momento Windows conta ancora accesa la sua attivita e una partenza chiesta adesso la ignora: aspetto che la dia per finita, e se non parte riprovo
+    foreach ($n in 1..4) {
+        $fine = (Get-Date).AddSeconds(10); while ([string](Get-ScheduledTask -TaskName 'Registratore blocchi cassa').State -eq 'Running' -and (Get-Date) -lt $fine) { Start-Sleep -Milliseconds 250 }
+        Start-ScheduledTask -TaskName 'Registratore blocchi cassa'
+        $fine = (Get-Date).AddSeconds(8); do { Start-Sleep -Seconds 1; $gira = @(RegAccesi) } until ($gira.Count -or (Get-Date) -ge $fine)
+        if ($gira.Count) { Start-Sleep -Seconds 3; $gira = @(RegAccesi) }   # e resta acceso
+        if ($gira.Count -or -not (Get-CimInstance Win32_ComputerSystem).UserName) { break }
+    }
 }
 if (-not $ok) { }
 elseif ($gira.Count) { Write-Host ('       OK - acceso: quando c e un problema salva cosa e successo e qual e la causa probabile' + $(if (LeggiEmail) { ' (e manda una email)' } else { ' (per averlo anche per email: opzione 3, poi 1)' })); Log 'Registratore blocchi cassa acceso' }
