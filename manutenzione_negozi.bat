@@ -4703,6 +4703,16 @@ public static class RegNet {
     foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
     o.Sort(); n.Sort(); r.Quarti = q.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) { r.Out = o[(o.Count - 1) * 3 / 4]; r.MaxOut = o[o.Count - 1]; } if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
   }
+  // domande tutte uguali mandate a intervalli regolari (lo stato chiesto ogni 20 o 30 secondi): le loro misure. Gli scontrini non sono mai cosi regolari
+  public static HashSet<long> Regolari(string ip, int porta, DateTime da, DateTime a) {
+    var t = new Dictionary<long, List<DateTime>>(); var r = new HashSet<long>(); List<DateTime> l;
+    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Porta != porta || f.Out == 0 || f.Da < da) continue; if (!t.TryGetValue(f.Out, out l)) { l = new List<DateTime>(); t[f.Out] = l; } l.Add(f.Da); }
+    foreach (var e in t) {
+      l = e.Value; if (l.Count < 6) continue; var g = new List<double>(); for (int i = 1; i < l.Count; i++) g.Add((l[i] - l[i - 1]).TotalSeconds);
+      g.Sort(); double m = g[g.Count / 2]; int ok = 0; foreach (double x in g) if (Math.Abs(x - m) <= 2) ok++; if (m >= 5 && ok >= g.Count * 0.8) r.Add(e.Key);
+    }
+    return r;
+  }
   // da quando una domanda a un apparecchio e rimasta senza risposta (guardo l ultimo scambio di ogni collegamento). Nessuna: una data lontanissima
   public static DateTime Sospesa(string ip, DateTime da, DateTime a) {
     var u = new Dictionary<int, Fatto>(); foreach (var f in Fatti(da, a)) if (f.Ip == ip) u[f.Locale] = f;
@@ -5043,15 +5053,16 @@ function AttesaCliente($b) {
     $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2) $b.Nato; [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
-# scambi con la stampante tra due momenti. Se TS Retail le chiede lo stato di continuo anche quando non stampa, tengo solo le domande piu grandi del solito e le loro risposte
+# scambi con la stampante tra due momenti. Se TS Retail le chiede lo stato di continuo anche quando non stampa, tengo solo le domande piu grandi del solito e le loro risposte;
+# se lo chiede ogni tanto (es. ogni 30 secondi), tolgo quelle domande sempre uguali e regolari
 function Stampe($da, $a, $nato) {
-    $chi = @{}; $solito = @{}; $tieni = @{}
+    $chi = @{}; $solito = @{}; $tieni = @{}; $reg = @{}
     foreach ($f in [RegNet]::Fatti($da, $a)) {
         if ($f.Testo -or $f.Da -lt $da) { continue }
         $k = $f.Ip + '|' + $f.Porta
-        if (-not $chi.ContainsKey($k)) { $chi[$k] = (ChiE $f.Ip $f.Porta).Tipo; if ($chi[$k] -eq 'STAMPANTE') { $h = Abitudine $f.Ip $f.Porta $da $nato; if ($h) { $solito[$k] = 1.5 * $h.Out } } }
+        if (-not $chi.ContainsKey($k)) { $chi[$k] = (ChiE $f.Ip $f.Porta).Tipo; if ($chi[$k] -eq 'STAMPANTE') { $h = Abitudine $f.Ip $f.Porta $da $nato; if ($h) { $solito[$k] = 1.5 * $h.Out } else { $reg[$k] = [RegNet]::Regolari($f.Ip, $f.Porta, $da.AddSeconds(-600), $da) } } }
         if ($chi[$k] -ne 'STAMPANTE') { continue }
-        if (-not $solito.ContainsKey($k)) { $f; continue }
+        if (-not $solito.ContainsKey($k)) { if ($f.Out -gt 0) { $tieni[$f.Locale] = -not $reg[$k].Contains($f.Out) }; if ($tieni[$f.Locale] -ne $false) { $f }; continue }
         if ($f.Out -gt 0) { $tieni[$f.Locale] = $f.Out -gt $solito[$k] }; if ($tieni[$f.Locale]) { $f }
     }
 }
