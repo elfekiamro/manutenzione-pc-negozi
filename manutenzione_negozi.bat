@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-10"
+set "VERSIONE=30/12/2026-11"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -6441,7 +6441,7 @@ function GuardaLasciati {
     foreach ($ip in @([RegNet]::ConEsito())) { if ($posOk -notcontains $ip -and (ChiE $ip 0).Tipo -eq 'POS') { $script:posOk += $ip; Add-Content -LiteralPath $filePosOk -Value $ip } }
     foreach ($l in @($lasciati)) {
         $s = $aperte[[int]$l.Pid]; if ($s -and $s.B) { continue }   # sto seguendo un blocco: quando finisce vedo se lo racconta gia lui
-        $lasciati.Remove($l)
+        $lasciati.Remove($l); $x = PosTsRetail; if ($x) { $script:posTs = $x }   # il file del POS com e adesso: THREAD_SLEEP possono averlo appena cambiato
         if (-not $s -or -not $s.Apri -or $s.P.HasExited -or (ChiE $l.Ip $l.Porta).Tipo -ne 'POS') { continue }   # (chiuso mentre aspettava: lo racconta Uscita)
         if (@($s.Detti | Where-Object { $_ -and $_.Porta -eq $l.Locale -and [math]::Abs(($_.Dal - $l.Grande).TotalSeconds) -lt 5 }).Count) { continue }
         if (-not ($posTs -and $posTs.Ip -eq $l.Ip) -and $posOk -notcontains $l.Ip) { if (-not $posMuti[$l.Ip]) { $posMuti[$l.Ip] = 1; RegScrivi ('il collegamento con ' + $l.Ip + ' e finito senza un esito, ma da questo POS non ne ho mai visti: non lo segno') }; continue }
