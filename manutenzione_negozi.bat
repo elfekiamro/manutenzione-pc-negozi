@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-3"
+set "VERSIONE=30/12/2026-4"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -4126,7 +4126,6 @@ function Nota($soloNota) {
     # pagina 3: come e andata
     $pan3 = Pagina; $pan3.Visible = $false; $esi = Scritta '' 6; $pan3.Controls.Add($esi)
     $fatto = Tasto 'OK' 700 80 $verde; $fatto.Margin = '3,16,3,3'; $fatto.Visible = $false; $fatto.DialogResult = 'OK'; $pan3.Controls.Add($fatto)
-    $presto = Tasto "NON ASPETTO`nCHIUDI E RIAPRI TS RETAIL" 700 80 $rosso; $presto.Margin = '3,16,3,3'; $presto.Visible = $false; $pan3.Controls.Add($presto)
     $f.Controls.AddRange(@($pan, $pan2, $pan3)); $f.AcceptButton = $bs; $f.CancelButton = $ba
     $st = @{ Pagina = 1; Id = 0; Bloccata = $false; Da = $null; Nuovo = 0; Nata = (Get-Date) }
     $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
@@ -4161,23 +4160,14 @@ function Nota($soloNota) {
         $esi.Text = $(if ($st.Pos) { 'Salvo le prove e sblocco TS Retail.' } else { 'Salvo le prove, chiudo TS Retail e lo riapro.' }) + ' Aspetta senza toccare niente...'; & $vai 3
     }
     $si.Add_Click({ & $chiudi $st.Pos }); $alt.Add_Click({ & $chiudi $false })
-    $presto.Add_Click({ Set-Content -LiteralPath $fileSubito -Value (Ora) -Encoding ASCII; $presto.Visible = $false; $esi.Text = 'Chiudo TS Retail e lo riapro. Aspetta senza toccare niente...' })
     # ogni secondo: TS Retail e aperto? sta aspettando qualcuno? ho finito?
     $og = New-Object System.Windows.Forms.Timer; $og.Interval = 1000
     $og.Add_Tick({
         if ($st.Pagina -lt 3) { & $chiedi; return }
         if ($fatto.Visible) { $f.TopMost = $true; if ($st.Chiudi -and (Get-Date) -gt $st.Chiudi) { $f.DialogResult = 'OK'; $f.Close() }; return }
         $x = @(); if (Test-Path -LiteralPath $fileEsito) { $x = @([string](Get-Content -LiteralPath $fileEsito -TotalCount 1 -Encoding UTF8) -split '\|', 3) }
-        # il POS e staccato, TS Retail riparte da solo tra poco: conto i secondi, e chi ha fretta puo chiuderlo
-        if ($x.Count -ge 3 -and $x[0] -eq 'aspetta') {
-            if (-not $st.Fino) { $st.Fino = (Get-Date).AddSeconds([int]$x[1]); $presto.Visible = $true; $f.CenterToScreen() }
-            $q = [int]($st.Fino - (Get-Date)).TotalSeconds
-            if ($presto.Visible -and $q -gt 0) { $st.Da = Get-Date; $esi.Text = $x[2] + ' Aspetto ancora ' + $q + ' secondi.' }
-            elseif ($presto.Visible) { $presto.Visible = $false; $esi.Text = 'Non e ripartito: lo chiudo e lo riapro. Aspetta senza toccare niente...' }
-            $x = @()
-        }
         if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
-        $presto.Visible = $false; $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
+        $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
         $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen(); $f.TopMost = $true   # davanti anche a TS Retail che si sta riaprendo
     }); $og.Start(); & $chiedi
     # se nessuno tocca niente per 5 minuti, salvo quello che c e
@@ -4769,6 +4759,9 @@ public static class RegNet {
   public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
   public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu, Ping; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
+  public static volatile HashSet<uint> Browser = new HashSet<uint>();       // Chrome e simili: una pagina aperta sulla cassa automatica le parla ogni secondo, ma non e TS Retail
+  static ConcurrentDictionary<string, DateTime> pagine = new ConcurrentDictionary<string, DateTime>();
+  public static bool Pagina(string ip, DateTime da) { DateTime t; return pagine.TryGetValue(ip, out t) && t >= da; }
   public static volatile Dictionary<string, string> Nomi = new Dictionary<string, string>();  // IP -> nome del dispositivo
   static volatile HashSet<uint> dispU = new HashSet<uint>();   // gli stessi IP come numeri (confronto veloce)
   public static void Dispositivi(Dictionary<string, string> n) { var s = new HashSet<uint>(); foreach (string ip in n.Keys) s.Add(BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0)); dispU = s; Nomi = n; }
@@ -4795,7 +4788,7 @@ public static class RegNet {
   static string Chiave(uint la, int lp, uint ra, int rp) { return la + ":" + lp + ":" + ra + ":" + rp; }
   // un evento di rete di Windows (arriva da RegEtw, 1-3 secondi dopo ma con l ora esatta): 10 mandati, 11 ricevuti, 12 collegato, 15 ha chiamato l apparecchio, 13 chiuso, 14 ripetuto, 16 riprova a collegarsi
   public static void Evento(int id, uint pid, uint dim, uint ra, int rp, uint la, int lp, DateTime t) {
-    bool disp = dispU.Contains(ra); if ((!disp && !Pids.Contains(pid)) || (id <= 11 && dim == 0)) return;
+    bool disp = dispU.Contains(ra); if ((!disp && !Pids.Contains(pid)) || Browser.Contains(pid) || (id <= 11 && dim == 0)) return;
     string k = Chiave(la, lp, ra, rp);
     lock (coll) {
       Coll c; if (!coll.TryGetValue(k, out c)) { c = new Coll { Pid = pid, Ip = Ipt(ra), Porta = rp, Locale = lp, Stato = 5, Nato = t, Chiusa = DateTime.Now, Visto = giro }; coll[k] = c; }
@@ -4838,7 +4831,7 @@ public static class RegNet {
       for (int i = 0; i < n; i++) {
         var p = new IntPtr(b0 + 24L * i); int st = Marshal.ReadInt32(p); if (st == 2) continue;
         var r = (Riga)Marshal.PtrToStructure(p, typeof(Riga)); uint pid = (uint)Marshal.ReadInt32(p, 20);
-        bool mio = pids.Contains(pid) || dispU.Contains(r.ra); if (!mio && (pid != 0 || coll.Count == 0)) continue;
+        bool mio = pids.Contains(pid) || dispU.Contains(r.ra); if (mio && Browser.Contains(pid)) { if (st == 5) pagine[Ipt(r.ra)] = ora; continue; } if (!mio && (pid != 0 || coll.Count == 0)) continue;
         string k = Chiave(r.la, Pt((int)r.lp), r.ra, Pt((int)r.rp)); Coll c; bool finita = st == 11 || st == 12 || st == 1;
         if (!coll.TryGetValue(k, out c)) {
           if (!mio || finita) continue;
@@ -5055,6 +5048,27 @@ public static class RegFilm {
   [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, out int v, int n, out int r);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   public static bool Elevato(IntPtr processo) { IntPtr t; int v = 0, r; if (!OpenProcessToken(processo, 8, out t)) return false; bool ok = GetTokenInformation(t, 20, out v, 4, out r); CloseHandle(t); return ok && v != 0; }   // gira da amministratore?
+  // toglie a un altro programma una sua presa di rete, come fa Handle di Microsoft: chi la stava usando riceve un errore e puo andare avanti. 0 = fatto, -1 = quel numero non e il collegamento con l apparecchio
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DuplicateHandle(IntPtr da, IntPtr h, IntPtr a, out IntPtr nuovo, uint accesso, bool eredita, uint come);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DuplicateHandle(IntPtr da, IntPtr h, IntPtr a, IntPtr nuovo, uint accesso, bool eredita, uint come);
+  [DllImport("ws2_32.dll")] static extern int getpeername(IntPtr s, byte[] a, ref int n);
+  [DllImport("ws2_32.dll")] static extern int getsockname(IntPtr s, byte[] a, ref int n);
+  [DllImport("ws2_32.dll")] static extern int closesocket(IntPtr s);
+  static ManualResetEvent vuoto = new ManualResetEvent(false);
+  static bool Quella(IntPtr p, IntPtr h, string ip, int porta, int locale) {
+    IntPtr n; if (!DuplicateHandle(p, h, System.Diagnostics.Process.GetCurrentProcess().Handle, out n, 0, false, 2)) return false;
+    var a = new byte[128]; int l = 128; bool di = getsockname(n, a, ref l) == 0 && l >= 8; if (!di) { CloseHandle(n); return false; }
+    bool ok = a[2] * 256 + a[3] == locale; l = 128; ok = ok && getpeername(n, a, ref l) == 0 && l >= 8 && a[2] * 256 + a[3] == porta && a[4] + "." + a[5] + "." + a[6] + "." + a[7] == ip; closesocket(n); return ok;
+  }
+  public static int ChiudiPresa(IntPtr p, long presa, string ip, int porta, int locale) {
+    IntPtr h = new IntPtr(presa), io = System.Diagnostics.Process.GetCurrentProcess().Handle, v = vuoto.SafeWaitHandle.DangerousGetHandle(), n; var altri = new List<IntPtr>();
+    using (new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp)) { if (!Quella(p, h, ip, porta, locale)) return -1; }
+    if (DuplicateHandle(io, v, io, out n, 0, false, 2)) DuplicateHandle(io, n, IntPtr.Zero, IntPtr.Zero, 0, false, 1);   // un giro a vuoto su di me: la prima volta e lenta
+    if (!DuplicateHandle(p, h, IntPtr.Zero, IntPtr.Zero, 0, false, 1)) return Marshal.GetLastWin32Error();
+    // al suo posto, con lo stesso numero, un oggetto vuoto: quando il programma chiudera la sua presa chiudera quello, non una cosa di un altro suo lavoro che intanto ha preso quel numero (provato: riesce 599 volte su 600)
+    for (int i = 0; i < 400 && DuplicateHandle(io, v, p, out n, 0, false, 2) && n != h; i++) altri.Add(n);
+    foreach (var e in altri) DuplicateHandle(p, e, IntPtr.Zero, IntPtr.Zero, 0, false, 1); return 0;
+  }
   class Foto { public long Id; public int L, A; public byte[] Jpg; }
   static List<Foto> foto = new List<Foto>(); static ConcurrentQueue<long[]> chieste = new ConcurrentQueue<long[]>(); static AutoResetEvent via = new AutoResetEvent(false);
   public static HashSet<uint> Pids = new HashSet<uint>(); static DateTime ultima = DateTime.MinValue; static System.Drawing.Imaging.ImageCodecInfo jpg;
@@ -5414,7 +5428,7 @@ function StatoBers($x) { $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) 
 # il tempo massimo per il POS scritto nelle impostazioni di TS Retail (STOPWATCH_TIMER) c entra?
 function OltreIlTempo($a, $sec) {
     if ($a.Tipo -ne 'POS' -or -not $posTs -or $posTs.Attesa -lt 10 -or $posTs.Ip -ne $a.Ip -or $sec -lt $posTs.Attesa) { return '' }
-    ' Nelle impostazioni di TS Retail il tempo per il POS e ' + $posTs.Attesa + ' secondi (STOPWATCH_TIMER): qui era gia passato.'
+    ' Nelle impostazioni di TS Retail il tempo per il POS e ' + $posTs.Attesa + ' secondi (STOPWATCH_TIMER): era gia passato e il programma aspettava ancora.'
 }
 # SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
 function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
@@ -5625,6 +5639,22 @@ function DiChi($m) {
     if ($m -like ($env:SystemRoot + '\*') -and $n -match '^(mscorlib|System|Microsoft|Windows|Presentation|UIAutomation|Accessibility|SMDiagnostics|CustomMarshalers)') { '' } else { $n }
 }
 function Funzioni($t) { try { foreach ($x in $t.StackTrace) { if ([string]$x.Kind -eq 'ManagedMethod') { $d = [string]$x.DisplayString; if ($d -and $d -notlike 'DomainBoundILStubClass*') { (DiChi ([string]$x.Method.Type.Module.FileName)) + '|' + $d } } } } catch { } }
+# i collegamenti di rete che sta usando un thread: numero della presa (handle), indirizzo e porta dell altro capo
+function Prese($rt, $t) {
+    $h = $rt.Heap; $visti = @{}
+    foreach ($o in $t.EnumerateStackObjects()) {
+        try {
+            $ty = $o.Type; $a = [uint64]$o.Object; if (-not $ty -or $ty.Name -notlike 'System.Net.Sockets.*') { continue }
+            $c = @{ 'System.Net.Sockets.NetworkStream' = 'm_StreamSocket'; 'System.Net.Sockets.TcpClient' = 'm_ClientSocket' }[$ty.Name]
+            if ($c) { $a = [uint64]$ty.GetFieldByName($c).GetValue($a); $ty = $h.GetObjectType($a) }
+            if (-not $ty -or $ty.Name -ne 'System.Net.Sockets.Socket' -or $visti[$a]) { continue }; $visti[$a] = 1
+            if ([int]$ty.GetFieldByName('m_IntCleanedUp').GetValue($a)) { continue }   # gia chiuso da lui
+            $p = [uint64]$ty.GetFieldByName('m_Handle').GetValue($a); $n = [int64]$h.GetObjectType($p).GetFieldByName('handle').GetValue($p)
+            $e = [uint64]$ty.GetFieldByName('m_RemoteEndPoint').GetValue($a); if (-not $e) { $e = [uint64]$ty.GetFieldByName('m_RightEndPoint').GetValue($a) }; $et = $h.GetObjectType($e); $i = [uint64]$et.GetFieldByName('m_Address').GetValue($e)
+            if ($n -gt 0) { 'S|' + $n + '|' + (New-Object System.Net.IPAddress ([int64]$h.GetObjectType($i).GetFieldByName('m_Address').GetValue($i))) + '|' + [int]$et.GetFieldByName('m_Port').GetValue($e) }
+        } catch { }
+    }
+}
 # (nell altro processo) tutte le funzioni aperte, thread per thread
 function ScriviPila($id, $tid, $file) {
     $r = New-Object System.Collections.Generic.List[string]; $dt = $null; $tid = [uint32]$tid
@@ -5642,7 +5672,10 @@ function ScriviPila($id, $tid, $file) {
             $g = @(Funzioni $t); if ($g.Count -gt $f.Count) { $f = $g; $ora = Get-Date }
             if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait' -or ($k -ge 5 -and $f.Count -and -not (Libero $f))) { break }
         }
-        if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) } } else { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') }
+        if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) }
+            # sta aspettando la rete: con chi? (serve per sbloccarlo senza chiuderlo)
+            if (@($f | Select-Object -First 8) -match 'System\.Net\.') { for ($k = 0; $k -lt 25; $k++) { $rt.Flush(); $x = @(Prese $rt (@($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0])); if ($x.Count) { foreach ($d in $x) { $r.Add($d) }; break }; Start-Sleep -Milliseconds 30 } }
+        } else { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') }
         foreach ($t in $rt.Threads) { if (-not $t.IsAlive -or $t.OSThreadId -eq $tid) { continue }; $f = @(Funzioni $t); if ($f.Count) { $r.Add('T|' + $t.OSThreadId + '|'); foreach ($d in $f | Select-Object -First 60) { $r.Add('F|' + $d) } } }
     } catch { $r.Add('E|' + $_.Exception.Message) }
     if ($dt) { $dt.Dispose() }
@@ -5677,17 +5710,27 @@ function ProvaPila($s, $ora) {
 function LeggiPile($b) {
     foreach ($q in $b.Pile) {
         if ($q.Letta -or -not (Test-Path -LiteralPath $q.F)) { continue }
-        $r = @{ Ora = $null; Fin = @(); Altri = @(); Errore = '' }; $t = $null
+        $r = @{ Ora = $null; Fin = @(); Altri = @(); Prese = @(); Errore = '' }; $t = $null
         foreach ($l in [IO.File]::ReadAllLines($q.F)) {
             $c = $l.Substring(0, 1); $v = $l.Substring([math]::Min(2, $l.Length))
             if ($c -eq 'O') { $r.Ora = [datetime]::ParseExact($v, 'yyyy-MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) }
             elseif ($c -eq 'E') { $r.Errore = $v }
+            elseif ($c -eq 'S') { $x = $v -split '\|'; $r.Prese += @{ H = [int64]$x[0]; Ip = $x[1]; Porta = [int]$x[2] } }
             elseif ($c -eq 'T') { $t = @{ Id = ($v -split '\|')[0]; Fin = $v -like '*|finestra'; F = New-Object System.Collections.Generic.List[string] }; if (-not $t.Fin) { $r.Altri += $t } }
             elseif ($c -eq 'F' -and $t) { $t.F.Add($v); if ($t.Fin) { $r.Fin = $t.F } }   # file del programma (vuoto se e di Windows o .NET)|funzione
         }
         $q.Letta = $r
     }
     @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Fin.Count -and $_.Letta.Ora -and (-not $b.Fine -or $_.Letta.Ora -le $b.Fine) } | ForEach-Object { $_.Letta })
+}
+# chiude la presa di rete che TS Retail sta usando per parlare con il POS. Il numero lo ha gia letto chi guarda le funzioni; se no lo leggo adesso
+function ChiudiPresaPos($s, $b, $pc) {
+    foreach ($k in 1, 2) {
+        $h = @(foreach ($l in @(LeggiPile $b)) { foreach ($x in $l.Prese) { if ($x.Ip -eq $pc.Ip -and $x.Porta -eq $pc.Porta) { $x.H } } }) | Select-Object -Unique
+        foreach ($n in $h) { $e = [RegFilm]::ChiudiPresa($s.P.Handle, $n, $pc.Ip, $pc.Porta, $pc.Locale); if ($e -ne -1) { RegScrivi ('presa di rete ' + $n + ' di TS Retail con ' + $pc.Ip + ':' + $pc.Porta + ': ' + $(if ($e) { 'non riesco a chiuderla (' + $e + ')' } else { 'chiusa' })); return ($e -eq 0) } }
+        if ($k -eq 1 -and $b.Cart) { $x = LeggiDaFuori $s (Join-Path $b.Cart ('pila' + ($b.Pile.Count + 1) + '.tmp')); if (-not $x) { break }; $b.Pile += $x; [void]$x.P.WaitForExit(15000) }
+    }
+    RegScrivi ('presa di rete di TS Retail con ' + $pc.Ip + ':' + $pc.Porta + ': non la trovo'); $false
 }
 $cornice = '^\||^(System|Microsoft|DevExpress|Infragistics|Telerik|log4net|NLog|Newtonsoft|RestSharp|FileHelpers)\.[^|]*\||\|(System|Microsoft|MS|DevExpress|DynamicClass)\.'   # Windows, .NET e le librerie dei componenti: la prima funzione che non e qui dentro e di TS Retail
 function Corta($f) { ($f -replace '^[^|]*\|', '') -replace '\(.*$', '' }
@@ -5734,6 +5777,8 @@ function DovePila($b) {
 # nel verdetto: solo quando la colpa e del programma. Se era fermo dentro una richiesta al database, la colpa e quella
 function ConPila($s, $b, $r) {
     $b.Dove = DovePila $b; $d = $b.Dove
+    # la parte POS di TS Retail 6.2 (funzione waitAnswer) chiede di continuo se e arrivato qualcosa, senza un tempo massimo e senza guardare se il collegamento e caduto: vista il 30/12/2026, dopo 4 minuti era ancora li
+    if ($d -and $d.Punto -match 'waitAnswer' -and $r.Colpa -match 'POS' -and -not $r.Normale) { $r.Perche = $r.Perche.TrimEnd() + ' TS Retail la aspetta nella funzione ' + (Corta $d.Punto) + ', che chiede di continuo se e arrivato qualcosa' + $(if ($b.Cpu -ge 60) { ' (processore al ' + $b.Cpu + '%)' } else { '' }) + ' e non ha un tempo massimo: se la risposta non arriva non riparte piu da solo.' }
     if (-not $d -or -not $d.Punto -or $r.Normale -or $b.Crash -or $r.Colpa -notin 'TS RETAIL', 'DA VEDERE', 'PC LENTO', 'PROGRAMMA LOCALE', $s.Etichetta) { return }
     if ($d.Cosa -eq 'aspettava il database' -and $r.Colpa -eq 'TS RETAIL' -and $b.Tipo -eq 'nr') { $r.Colpa = 'DATABASE'; $r.Perche = 'TS Retail aspettava una risposta dal database (funzione ' + (Corta $d.Punto) + ').' + $r.Pos; return }
     $r.Perche = $r.Perche.TrimEnd() + $(if ($r.Perche -match '\.\s*$|\)\s*$') { ' ' } else { '. ' }) + 'Era nella funzione ' + (Corta $d.Punto) + $d.Parte + ': ' + $d.Cosa + '.'
@@ -5934,7 +5979,7 @@ function ScriviRapporto($s, $b) {
     if ($b.ListaAttese.Count) { $r.Add('Collegamenti che aspettavano una risposta:'); foreach ($x in $b.ListaAttese) { $r.Add('  ' + $x.Nome + ' (' + $x.Ip + ':' + $x.Porta + ') dalle ' + (OraDi $x.Dal) + ', aspetta: ' + $x.Cosa) } }
     $r.Add(''); $r.Add('--- Apparecchi della cassa in rete ---')
     if (-not $bersagli.Count) { $r.Add('  nessuno impostato: opzione 3 > 2') }
-    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(27) + ' ' + ([string]$x.Ip).PadRight(17) + (StatoBers $x) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(27) + ' ' + ([string]$x.Ip).PadRight(17) + (StatoBers $x) + $(if ([RegNet]::Pagina($x.Ip, $b.Inizio.AddMinutes(-3))) { '   (gli parla anche una pagina web aperta su questo PC: qui sopra non la scrivo)' } else { '' }) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
     if ($posTs) {
         $r.Add(''); $r.Add('--- Il POS nelle impostazioni di TS Retail (' + (Split-Path $posTs.File -Leaf) + ') ---'); $r.Add('  ' + ($posTs.Righe -join '   '))
         if ($posTs.Righe -match '^ENABLE_LOG_FILE\s*=\s*false') { $r.Add('  Il registro del POS di TS Retail e spento (ENABLE_LOG_FILE): acceso, TeamSystem vedrebbe che cosa si dicono il POS e il programma') }
@@ -6239,7 +6284,7 @@ function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
 # --- Chiudere e riaprire TS Retail, come con Task Manager ma a tocchi ---
 # Lo chiede chi e alla cassa: pulsante rosso "!", poi CHIUDI E RIAPRI TS RETAIL. Da solo il registratore non chiude mai la cassa.
 # La finestra della nota e un altro processo: si parlano con questi file
-$fileAdesso = Join-Path $dir 'adesso.txt'; $fileChiudi = Join-Path $dir 'chiudi.txt'; $fileEsito = Join-Path $dir 'riaperto.txt'; $fileSubito = Join-Path $dir 'subito.txt'
+$fileAdesso = Join-Path $dir 'adesso.txt'; $fileChiudi = Join-Path $dir 'chiudi.txt'; $fileEsito = Join-Path $dir 'riaperto.txt'
 # come e stato aperto un programma: file, argomenti, da amministratore o no. Lo guardo appena lo vedo, quando e bloccato puo essere tardi
 function ComeAperto($p) {
     $i = @{ Nome = $p.ProcessName; Exe = [string]$p.Path; Arg = ''; Elev = $false; SenzaArg = $false }; if (-not $i.Exe) { return }
@@ -6295,7 +6340,7 @@ function LeggiAdesso {
     $f = Get-Item -LiteralPath $fileAdesso; if (-not $f -or ((Get-Date) - $f.LastWriteTime).TotalSeconds -gt 30) { return }
     $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 6) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4]; Tipo = [string]$x[6]; Chi = 'TS Retail' + $(if ($x[5]) { ' (finestra "' + $x[5] + '")' } else { '' }) } }
 }
-# $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no; aspetta = non e finita, al posto del numero del programma ci sono i secondi
+# $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no
 function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
 # $posFinito: chi e alla cassa ha visto uscire lo scontrino del POS; $nota: quello che ha toccato prima nella finestra
 function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
@@ -6303,7 +6348,7 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     if (-not $s -or -not $s.Apri -or $s.P.HasExited) { ScriviEsito 'no' 0 'TS Retail si era gia chiuso: aprilo dalla sua icona.'; return }
     $x = [RegVita]::Leggi([uint32]$id); $bl = [bool]($x -and $x.Bloccata)
     if ($eraBloccata -and -not $bl) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
-    RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'; Remove-Item -LiteralPath $fileSubito -Force
+    RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'
     if (-not $s.B) { $s.B = NuovoBlocco $s $(if ($bl) { 'nr' } else { 'segnalato' }) $(if ($bl) { 'la finestra del programma non risponde' } else { 'chi e alla cassa lo ha chiuso e riaperto' }) $(if ($bl) { $x.BloccoDal } else { Get-Date }) }
     $b = $s.B; $b.Segnalato = $true; $b.PosFinito = [bool]$posFinito; CreaCartella $s $b
     $fn = Join-Path $b.Cart 'nota.txt'   # (se ha gia toccato SALVA la nota c e gia)
@@ -6322,23 +6367,15 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     if ($bl -and $asp) { if ($b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE') { $pc = $b.Attesa } }
     elseif ($bl) { $pc = @([RegNet]::Situazione() | Where-Object { $_.Pid -eq $id -and $_.Stato -in 5, 8 -and $_.Out -gt 0 -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' } | Sort-Object Richiesta) | Select-Object -Last 1 }
     if ($pc) {
-        $nome = (ChiE $pc.Ip $pc.Porta).Nome; $k = [RegNet]::Stacca($pc.Ip, $pc.Porta, $pc.Locale); $t = Get-Date
-        if ($k -eq 0) {
-            $b.Staccato = $t; $no = $true; $fino = $t.AddSeconds($(if ($asp) { 10 } else { 6 })); $ultimo = $fino; $detto = $false
-            # TS Retail ha un suo tempo massimo per il POS, scritto nelle impostazioni: se sta per finire aspetto quello, invece di chiudere il programma e perdere la vendita
-            # (non so se lo conta dalla richiesta o dall ultimo messaggio del POS: prendo il piu tardi)
-            if ($posTs -and $posTs.Attesa -and $posTs.Ip -eq $pc.Ip) {
-                $x = $(if ($asp) { $pc.Dal } else { $pc.Richiesta }); foreach ($y in [RegNet]::Fatti($x, $t)) { if (-not $y.Testo -and $y.Ip -eq $pc.Ip -and $y.In -gt 0 -and $y.A -gt $x) { $x = $y.A } }
-                $x = $x.AddSeconds($posTs.Attesa + 8); if ($x -gt $ultimo -and ($x - $t).TotalSeconds -le 120) { $ultimo = $x }
-            }
-            while ($no -and (Get-Date) -lt $ultimo -and -not $s.P.HasExited) {
-                Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata)
-                if ($no -and (Get-Date) -ge $fino) { if (Test-Path -LiteralPath $fileSubito) { break }; if (-not $detto -and ($ultimo - (Get-Date)).TotalSeconds -ge 3) { $detto = $true; ScriviEsito 'aspetta' ([int]($ultimo - (Get-Date)).TotalSeconds) 'Ho staccato il collegamento con il POS. TS Retail ha un suo tempo massimo di attesa: quando finisce dovrebbe ripartire da solo, con la vendita ancora aperta.' } }
-            }
-            if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito -or -not $asp) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
+        $nome = (ChiE $pc.Ip $pc.Porta).Nome
+        $riparte = { param($sec) $f = (Get-Date).AddSeconds($sec); $no = $true; while ($no -and (Get-Date) -lt $f -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }; -not $no -and -not $s.P.HasExited }
+        $k = [RegNet]::Stacca($pc.Ip, $pc.Porta, $pc.Locale); if ($k -eq 0) { $b.Staccato = Get-Date }; $ok = $k -eq 0 -and (& $riparte 4)
+        # la parte di TS Retail che parla con il POS non se ne accorge: chiede solo, di continuo, se e arrivato qualcosa. Le chiudo la presa di rete: alla domanda seguente riceve un errore e torna indietro
+        if (-not $ok -and -not $s.P.HasExited) {
+            if (ChiudiPresaPos $s $b $pc) { if (-not $b.Staccato) { $b.Staccato = Get-Date }; $ok = & $riparte 10 }
         }
-        RegScrivi ('staccare il collegamento con "' + $nome + '" non e bastato (' + $k + '): chiudo TS Retail')
-        if ($s.P.HasExited) { $s.Pulsante = $true; ScriviEsito 'no' 0 'TS Retail si e chiuso: aprilo dalla sua icona.'; return }
+        if ($ok) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. Se mostra un errore tocca OK o Continua, non Esci. ' + $(if ($posFinito -or -not $asp) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
+        RegScrivi ('TS Retail non si sblocca senza chiuderlo (' + $k + ')' + $(if ($s.P.HasExited) { ': si e chiuso da solo' } else { ': lo chiudo' }))
     }
     # i programmi che ha aperto lui dalla sua stessa cartella (non EpsonFpMate)
     $figli = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $id) | Where-Object { $_.ExecutablePath -and (Split-Path $_.ExecutablePath) -eq (Split-Path $s.Path) -and $_.Name -notmatch $altriRx })
@@ -6394,7 +6431,7 @@ function EmailRapporto($cart) {
     if ($c.Count -eq 2 -and $c[0] -eq $oggi) { $n = [int]$c[1] }
     if ($n -ge 10) { return }
     $testo = (Get-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Raw) + "`r`n`r`nCartella sul PC: " + $cart + "`r`nPer l assistenza: Diagnosi (4) > 4 sul PC, oppure l icona 'Blocchi cassa - file per assistenza'."
-    $file = @('schermo.jpg', 'tocchi_prima.jpg', 'dove_era_fermo.txt' | ForEach-Object { Join-Path $cart $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    $file = @('schermo.jpg', 'tocchi_prima.jpg', 'dove_era_fermo.txt', 'log_programma.txt' | ForEach-Object { Join-Path $cart $_ } | Where-Object { Test-Path -LiteralPath $_ })
     if ($env:REG_EMAIL) { @(('A: ' + $cfg.Avvisi), ('Oggetto: [BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto), $testo, ('Allegati: ' + (@($file | Split-Path -Leaf) -join ', '))) | Add-Content -LiteralPath $env:REG_EMAIL -Encoding UTF8; return }   # solo per i test
     if (InviaEmail $cfg $cfg.Avvisi ('[BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto) $testo $file 2) {
         @($oggi, [string]($n + 1)) | Set-Content -LiteralPath $fc -Encoding ASCII
@@ -6512,6 +6549,7 @@ function ErroreDaEventi($s, $ev) {
 # il programma non c e piu: chiuso normalmente (niente), a forza da Task Manager, o andato in errore
 function Uscita($s, $tm, $tmVecchio) {
     $cod = $null; try { $cod = $s.P.ExitCode } catch { }
+    if ($cod -eq -1073741510) { $cod = 0 }   # 0xC000013A: chiuso dalla X della sua finestra nera (TSDesktopPortal, quello che disegna le pagine). E una chiusura normale
     if ($tmVecchio -and $cod -eq 0 -and -not $s.B) { $tm = $false }   # Task Manager lasciato aperto da un pezzo: chiusura normale
     $quando = Get-Date; try { $quando = $s.P.ExitTime } catch { }
     # solo gli errori di QUESTA apertura del programma, non quelli di prima
@@ -6552,7 +6590,7 @@ function Guarda {
         $giro++; $ora = Get-Date
         $proc = @(Get-Process); $vivi = @{}; $tm = $false
         $princ1 = [RegFin]::Principali()
-        $cassa = New-Object 'System.Collections.Generic.HashSet[uint32]'; $conFin = New-Object 'System.Collections.Generic.HashSet[uint32]'
+        $cassa = New-Object 'System.Collections.Generic.HashSet[uint32]'; $conFin = New-Object 'System.Collections.Generic.HashSet[uint32]'; $br = New-Object 'System.Collections.Generic.HashSet[uint32]'
         foreach ($p in $proc) {
             $id = $p.Id; $vivi[$id] = 1
             $n = $noti[$id]
@@ -6561,7 +6599,7 @@ function Guarda {
                 if ($id -ne $PID -and $path -notmatch 'Microsoft SQL Server') { if ($p.ProcessName -match $altriRx) { $t = 'A' } elseif ($path -match $cassaRx -or $p.ProcessName -match $cassaRx) { $t = 'C' } elseif ($path -match $altriRx) { $t = 'A' } }
                 $n = @{ Nome = $p.ProcessName; Tipo = $t; Path = $path }; $noti[$id] = $n; if ($t) { $nomiPid[$id] = $p.ProcessName }
             }
-            if ($p.ProcessName -eq 'Taskmgr') { $tm = $true }
+            if ($p.ProcessName -eq 'Taskmgr') { $tm = $true } elseif ($p.ProcessName -in 'chrome', 'msedge', 'firefox', 'iexplore', 'opera') { [void]$br.Add([uint32]$id) }
             if (-not $n.Tipo) { continue }
             [void]$cassa.Add([uint32]$id)
             if ($princ1.ContainsKey([uint32]$id)) {
@@ -6573,7 +6611,7 @@ function Guarda {
                 $ti = [RegFin]::Una($princ1[[uint32]$id]).Titolo; if ($ti) { $aperte[$id].Titolo = $ti }
             }
         }
-        [RegNet]::Pids = $cassa; [RegMsg]::Pids = $cassa; [RegFilm]::Pids = $cassa; [RegVita]::Pids = $conFin
+        [RegNet]::Browser = $br; [RegNet]::Pids = $cassa; [RegMsg]::Pids = $cassa; [RegFilm]::Pids = $cassa; [RegVita]::Pids = $conFin
         if ($env:REG_DEBUG -and $giro % 5 -eq 0) { RegScrivi ('debug: cassa ' + (@($aperte.Values | ForEach-Object { $_.Nome + '/' + $_.P.Id }) -join ' ') + ', memoria ' + [math]::Round((Get-Process -Id $PID).WorkingSet64 / 1MB) + ' MB') }
         # Task Manager aperto con la cassa accesa: di solito serve a chiuderla. Preparo le prove adesso, prima che la chiudano
         if ($tm) {

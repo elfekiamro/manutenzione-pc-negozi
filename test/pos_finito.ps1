@@ -9,12 +9,16 @@ Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSE
 $rt = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 | Sort-Object RouteMetric | Select-Object -First 1; $b3 = $rt.NextHop -replace '\.\d+$', '.'
 New-NetNeighbor -InterfaceIndex $rt.ifIndex -IPAddress ($b3 + '78') -LinkLayerAddress 'B400164C0472' -State Permanent | Out-Null
 Add-Content 'C:\Manutenzione\dispositivi.txt' @(('POS senza ping|' + $b3 + '78|'), ('POS spento|' + $b3 + '79|'))
+# una pagina di Chrome aperta sulla cassa automatica, che le parla ogni secondo (cosi e a Torino): non e TS Retail
+New-Item -ItemType Directory -Force C:\finto | Out-Null
+Set-Content C:\finto\chrome.cs 'using System.Net.Sockets; using System.Threading; class C { static void Main() { while (true) { try { using (var c = new TcpClient()) { c.Connect("127.0.0.71", 8080); var s = c.GetStream(); while (true) { s.Write(new byte[69], 0, 69); if (s.Read(new byte[500], 0, 500) == 0) break; Thread.Sleep(1000); } } } catch { } Thread.Sleep(1000); } } }'
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:winexe '/out:C:\finto\chrome.exe' C:\finto\chrome.cs; $chr = Start-Process C:\finto\chrome.exe -PassThru
 Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $reg = AvviaRegistratore 'p'; Start-Sleep 25
 function Cassa17($sec) {
     $p = Start-Process $exe -ArgumentList @([string]$sec, 'pos17') -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
     for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
     Start-Sleep 1; [void][T]::SetForegroundWindow($h); $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
-    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
+    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito', 'POS17 ciclo', 'POS17 ciclo buono', 'POS17 ciclo sordo', 'POS17 ciclo imprevisto') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
     Start-Sleep 36; @{ P = $p; B = $d }
 }
 $perso = 'Il POS ha finito e ha dato il suo scontrino.*l esito non .*arrivato.*solo un avviso, non l esito.*si e perso tra il POS e questo PC'
@@ -66,30 +70,45 @@ Start-Sleep 5; Clic $c.B['POS17 non legge']; Start-Sleep 14; $n = ApriNota
 if ((Premi '^CHIUDI E RIAPRI TS RETAIL') -and (Premi 'SI, CHIUDI E RIAPRI')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
 
-Titolo '2f) TS Retail non si accorge che il POS e staccato, ma ha un suo tempo massimo (nelle impostazioni): aspetto quello'
-Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 con tempo']; Start-Sleep 9; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
-    $x = Aspetta 'Ho staccato il collegamento con il POS\. TS Retail ha un suo tempo massimo.*Aspetto ancora \d+ secondi' 40; Controlla 'dice quanto aspetta' ([bool]$x) $x; FotoSchermo 'pos4'
-    Controlla 'si puo non aspettare' ([bool](Pulsante '^NON ASPETTO' 2))
-    $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO' 60; $s = [int]((Get-Date) - $t1).TotalSeconds; Controlla 'riparte da sola con il suo tempo, non la chiude' ([bool]$x -and -not $c.P.HasExited -and $s -ge 40 -and $s -le 60) ("dopo $s secondi dalla richiesta"); [void](Premi '^OK$')
+# --- come TS Retail 6.2: chiede di continuo se e arrivato qualcosa, senza un tempo massimo, e se il collegamento cade non se ne accorge ---
+function Casella($c) { [string](Trova ([System.Windows.Automation.AutomationElement]::FromHandle([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita'))) 'casella').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function ProvaCiclo($nome) {
+    $script:c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo']; Start-Sleep 14; $n = ApriNota
+    if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
+        $t2 = Get-Date; $x = Aspetta 'ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta\. Se mostra un errore tocca OK o Continua.*HA GIA PAGATO' 60
+        Controlla ($nome + ': sbloccata senza chiuderla') ([bool]$x -and -not $c.P.HasExited -and $c.P.Responding) ('dopo ' + [int]((Get-Date) - $t2).TotalSeconds + ' secondi: ' + $x); FotoSchermo ('ciclo ' + $nome); [void](Premi '^OK$')
+    }
+    Controlla ($nome + ': il programma ha ricevuto un errore di rete') ((Casella) -match '^errore POS 10038') (Casella)
+    $x = Atteso ($nome + ': rapporto') 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato.*TS Retail la aspetta nella funzione \S*waitAnswer.*che chiede di continuo se e arrivato qualcosa.*non ha un tempo massimo'
+    if ($x) {
+        $r = Rapporto $x; Controlla ($nome + ': la presa giusta') ((Registro 'presa di rete \d+ di TS Retail con 127\.0\.0\.54:1470: chiusa') -ge 1) ([string](Registro 'presa di rete .*: chiusa'))
+        Controlla ($nome + ': come e finita') ($r -match 'Come finisce: +chi e alla cassa ha staccato il collegamento con il POS con il pulsante, e il programma e ripartito'); Controlla ($nome + ': la funzione che aspettava') ($r -match 'Dentro il programma: aspettava una risposta dalla rete, nella funzione \S*waitAnswer')
+    }
+    # e lavora ancora: tre pagamenti normali con lo stesso giro
+    $v2 = Registro 'attesa normale: .*POS 17'; foreach ($i in 1..3) { Clic $c.B['POS17 ciclo buono']; Start-Sleep 13; Controlla ($nome + ': dopo, pagamento ' + $i) ((Casella) -match '^pagato ') (Casella) }
+    Controlla ($nome + ': i pagamenti normali non sono problemi') (@(Nuove 4).Count -eq 0 -and -not $c.P.HasExited); $x
 }
-$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+Titolo '2f) come TS Retail 6.2: il pulsante lo sblocca senza chiuderlo'
+Chiudi2; $x = @(ProvaCiclo '64 bit')[-1]
 if ($x) { $r = Rapporto $x; Controlla 'il POS lo conosce dalle impostazioni di TS Retail' ($r -match 'POS carte \(dalle impostazioni di TS Retail\)'); Controlla 'le impostazioni sono nel rapporto' ($r -match 'HOST=127\.0\.0\.54 +PORT=1470.*STOPWATCH_TIMER=45000' -and $r -match 'Il registro del POS di TS Retail e spento')
+    Controlla 'la pagina di Chrome aperta sulla cassa automatica: la dice, ma non riempie la cronologia' ($r -match 'gli parla anche una pagina web aperta' -and $r -notmatch '(?m)^  \d\d:.*chrome')
     Controlla 'POS che non risponde al ping: in rete c e' ($r -match 'POS senza ping +\S+ +in rete c e \(al ping non risponde\)'); Controlla 'quello spento no' ($r -match 'POS spento +\S+ +non ha mai risposto'); @($r -split "`r?`n" | Select-String 'Apparecchi della cassa in rete' -Context 0, 16) | ForEach-Object { Write-Host $_ } }
-Titolo '2g) lo stesso, ma non vogliono aspettare'
-Start-Sleep 5; $v = $c.P.Id; Clic $c.B['POS17 con tempo']; Start-Sleep 9; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO') -and (Premi '^NON ASPETTO' 40)) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 60; Controlla 'chiusa e riaperta subito' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
-$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+Titolo '2g) lo stesso a 32 bit, come TS Retail'
+Chiudi2; $exe64 = $exe; $exe = 'C:\TeamSystem\TSRetail\CassaFinta32.exe'
+& 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:winexe /platform:x86 "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$root\test\cassa_finta.cs"
+$null = ProvaCiclo '32 bit'
 Titolo '2h) nessuno tocca niente: oltre il suo tempo massimo lo dice'
-Chiudi2; $c = Cassa17 60; Clic $c.B['POS17 perso']; Start-Sleep 2; Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=20000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
-$x = Atteso 'oltre il tempo' 100 'BLOCCO' 'POS' 'Nelle impostazioni di TS Retail il tempo per il POS e 20 secondi \(STOPWATCH_TIMER\): qui era gia passato'
-Titolo '2i) il suo tempo finisce e non riparte: la chiude e la riapre'
-Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
-Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 perso e poi ferma']; Start-Sleep 9; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
-    Controlla 'dice quanto aspetta' ([bool](Aspetta 'Aspetto ancora \d+ secondi' 40)); Controlla 'finito il tempo lo dice' ([bool](Aspetta 'Non e ripartito: lo chiudo e lo riapro' 60))
-    $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 60; Controlla 'chiusa e riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$')
-}
+[void]$c.P.CloseMainWindow(); Start-Sleep 25; $exe = $exe64; $null = @(Nuove 1)
+$c = Cassa17 60; Clic $c.B['POS17 perso']; Start-Sleep 2; Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=20000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
+$x = Atteso 'oltre il tempo' 100 'BLOCCO' 'POS' 'Nelle impostazioni di TS Retail il tempo per il POS e 20 secondi \(STOPWATCH_TIMER\): era gia passato e il programma aspettava ancora'
+Titolo '2i) non si sblocca nemmeno cosi: la chiude e la riapre'
+Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo sordo']; Start-Sleep 12; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'chiusa e riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
+$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+Titolo '2l) all errore di rete il programma si chiude da solo: la riapre'
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo imprevisto']; Start-Sleep 12; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited -and (Cassa2 $v)); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
 Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
 # il POS senza ping sparisce dalla rete: se ne accorge lo stesso
@@ -129,7 +148,7 @@ $min = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { [s
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -notmatch 'debug:' } | Write-Host
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*C:\dito.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Bat 30 | Write-Host
-Stop-Process -Id $fin.Id -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $fin.Id, $chr.Id -Force -ErrorAction SilentlyContinue
 Write-Host ''
 Write-Host ('RISULTATO: ' + $(if ($script:no) { [string]$script:no + ' controlli NON riusciti' } else { 'tutto OK' }))
 [Environment]::Exit([math]::Min(1, $script:no))
