@@ -80,8 +80,8 @@ $c = Cassa; Start-Sleep 38; Clic $c.B['Blocco interno']
 $x = Atteso '32 bit: verdetto con la funzione' 60 'BLOCCO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 Dentro '32 bit' $x $pausa $suo
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
-$c = Cassa 65; Clic $c.B['POS muto']
-$x = Atteso '32 bit: POS muto, la colpa resta al POS' 110 'BLOCCO' 'POS' 'non ha mandato l esito|non ha ancora mandato l esito'
+$c = Cassa 85; Clic $c.B['POS muto']   # (le prove partono dopo 60 secondi; la prima lettura a 32 bit su un disco lento ne prende anche 12)
+$x = Atteso '32 bit: POS muto, la colpa resta al POS' 130 'BLOCCO' 'POS' 'non ha mandato l esito|non ha ancora mandato l esito'
 if ($x) { Controlla 'nel verdetto del POS niente funzione' ($x.Testo -notmatch 'Era nella funzione') }
 Dentro '32 bit, POS' $x 'aspettava una risposta dalla rete' 'Cassa\.Pos'
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6

@@ -5604,7 +5604,7 @@ function ConPila($s, $b, $r) {
 # le righe per il rapporto, e il file con tutti i thread
 function RighePila($s, $b) {
     $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
-    $d = $b.Dove; if (-not $d) { $e = @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Errore }) | Select-Object -First 1; if ($e) { '  non letto: ' + $e.Letta.Errore }; return }
+    $d = $b.Dove; if (-not $d) { $e = @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Errore }) | Select-Object -First 1; if ($e) { '  non letto: ' + $e.Letta.Errore } elseif ($b.Pile.Count) { '  non letto in tempo: quando la lettura e finita il programma era gia ripartito o chiuso' }; return }
     '  Letto alle ' + ($d.Ore -join ', ') + $(if ($d.Quante -gt 1) { $(if ($d.Uguali) { ': sempre nello stesso punto' } else { ': il punto cambiava, stava girando in un ciclo o lavorando' }) } else { '' })
     '  Che cosa faceva: ' + $d.Cosa + $(if ($d.Punto) { ', funzione ' + (InChiaro $d.Punto) + $d.Parte } else { '' })
     if ($d.Punto) {
