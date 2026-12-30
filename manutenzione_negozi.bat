@@ -4613,7 +4613,7 @@ public static class RegNet {
     var b = new Thread(Battito); b.IsBackground = true; b.Start();
   }
   static readonly DateTime VIVA = DateTime.MinValue;
-  static void Metti(Fatto f) { var l = Nomi.ContainsKey(f.Ip) || f.Porta == 0 ? fatti : altri; lock (fatti) { l.Add(f); if (l.Count > 3000 || (l.Count > 50 && l[0].A < DateTime.Now.AddMinutes(-12))) l.RemoveRange(0, l.Count > 3000 ? 500 : 25); } }
+  static void Metti(Fatto f) { var l = Nomi.ContainsKey(f.Ip) || f.Porta == 0 ? fatti : altri; lock (fatti) { l.Add(f); if (l.Count > 12000 || (l.Count > 50 && l[0].A < DateTime.Now.AddMinutes(-12))) l.RemoveRange(0, l.Count > 12000 ? 1000 : 25); } }
   static void Stato(Coll c, DateTime ora, string t) { c.Ult = null; Metti(new Fatto { Da = ora, A = ora, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Testo = t }); }
   static string Chiave(uint la, int lp, uint ra, int rp) { return la + ":" + lp + ":" + ra + ":" + rp; }
   // un evento di rete di Windows (arriva da RegEtw, 1-3 secondi dopo ma con l ora esatta): 10 mandati, 11 ricevuti, 12 collegato, 15 ha chiamato l apparecchio, 13 chiuso, 14 ripetuto, 16 riprova a collegarsi
@@ -4634,7 +4634,7 @@ public static class RegNet {
     DateTime ti = o > 0 ? t.AddMilliseconds(1) : t;
     if (o > 0 && t > c.UltOut) c.UltOut = t; if (i > 0 && ti > c.UltIn) c.UltIn = ti;
     if (!disp) unisci = 1.5;
-    var u = c.Ult; bool stesso = u != null && u.Testo == null && Math.Abs((t - u.A).TotalSeconds) <= unisci && (!disp || ((o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0)));
+    var u = c.Ult; bool stesso = u != null && u.Testo == null && Math.Abs((t - u.A).TotalSeconds) <= unisci && (!disp || ((t - u.Da).TotalSeconds <= 5 && (o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0)));
     if (stesso) { if (t > u.A) u.A = t; u.Out += o; u.In += i; } else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Out = o, In = i }; c.Ult = u; Metti(u); }
     if (i > u.Max) u.Max = (int)Math.Min(i, 1000000000);
     if (o >= 10 && t > c.Richiesta) c.Richiesta = t;
@@ -4693,6 +4693,18 @@ public static class RegNet {
   public static Fatto[] Fatti(DateTime da, DateTime a) {
     var l = new List<Fatto>(); lock (fatti) { foreach (var e in new[] { fatti, altri }) foreach (var f in e) if (f.A >= da && f.Da <= a) l.Add(f); }
     l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
+  }
+  // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto, misura tipica di domande e risposte, ora del primo
+  public class Abitudine { public int Volte, Quarti; public double Byte, Sec; public long Out, In; public DateTime Primo; }
+  public static Abitudine Abitudini(string ip, int porta, DateTime da, DateTime a) {
+    var r = new Abitudine(); var q = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
+    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
+    o.Sort(); n.Sort(); r.Quarti = q.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) r.Out = o[(o.Count - 1) * 3 / 4]; if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
+  }
+  // da quando una domanda a un apparecchio e rimasta senza risposta (guardo l ultimo scambio di ogni collegamento). Nessuna: una data lontanissima
+  public static DateTime Sospesa(string ip, DateTime da, DateTime a) {
+    var u = new Dictionary<int, Fatto>(); foreach (var f in Fatti(da, a)) if (f.Ip == ip) u[f.Locale] = f;
+    DateTime t = DateTime.MaxValue; foreach (var f in u.Values) if (f.Testo == null && f.Out > 0 && f.In == 0 && f.A < t) t = f.A; return t;
   }
   static void Battito() {
     var pg = new Ping(); int g = 0;
@@ -4953,18 +4965,21 @@ function AttesaDelBlocco($lista, $t0, $largo) {
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
-    if (-not $b.Attesa) { $b.Attesa = AttesaDelBlocco @(Attese) $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }) ($b.Tipo -ne 'nr') }
+    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); $b.Attesa = AttesaDelBlocco @(TogliSfondo @(Attese) $dal $b.Nato) $dal ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
     if ([RegNet]::Nomi.ContainsKey($a.Ip) -or $a.Min -gt 1) {
         $min = $a.Min; if ($a.Tipo -eq 'POS') { $min = 40 }
+        # stampante: le risposte allo stato, chiesto di continuo su un altro collegamento, non sono la risposta allo scontrino
+        $sp = $null; if ($a.Tipo -eq 'STAMPANTE') { $sp = @{}; foreach ($f in @(Stampe $a.Dal.AddSeconds(-2) $fine $b.Nato)) { $sp[[string]$f.Locale + '|' + $f.Da.Ticks] = 1 } }
         foreach ($f in [RegNet]::Fatti($a.Dal, $fine)) {
             if ($f.Ip -ne $a.Ip -or ($f.Porta -and $f.Porta -ne $a.Porta)) { continue }
             if ($f.Testo) {
                 if ($a.Cosa -eq 'collegamento' -and $f.Testo -like 'collegato*' -and $f.Da -ge $a.Dal) { $a.Cosa = 'risposta' }
-                if ($f.Testo -like 'collegamento*' -and $f.Da -gt $a.Dal -and -not $a.Chiuso) { $a.Chiuso = $f.Da }
-            } elseif ($f.Max -ge $min -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) { if (-not $a.Risposta -or $f.A -gt $a.Risposta) { $a.Risposta = $f.A; $a.Byte = $f.In } }
+                if ($f.Testo -like 'collegamento*' -and $f.Locale -eq $a.Locale -and $f.Da -gt $a.Dal -and -not $a.Chiuso) { $a.Chiuso = $f.Da }
+            } elseif ($sp -and $f.Locale -ne $a.Locale -and -not $sp[[string]$f.Locale + '|' + $f.Da.Ticks]) { continue }
+            elseif ($f.Max -ge $min -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) { if (-not $a.Risposta -or $f.A -gt $a.Risposta) { $a.Risposta = $f.A; $a.Byte = $f.In } }
         }
     } elseif (-not $a.Risposta) {
         $c = @([RegNet]::Situazione() | Where-Object { $_.Ip -eq $a.Ip -and $_.Porta -eq $a.Porta -and $_.Locale -eq $a.Locale }) | Select-Object -First 1
@@ -4977,44 +4992,59 @@ function AggiornaAttesa($b) {
     # senza gli eventi esatti l esito puo sfuggire: TS Retail chiude il collegamento subito dopo averlo ricevuto
     if (-not [RegNet]::Esatto -and $a.Tipo -eq 'POS' -and $a.Chiuso -and -not $a.Risposta) { $a.Risposta = $a.Chiuso; $a.Byte = -1 }
 }
-# TS Retail puo chiedere lo stato a un apparecchio di continuo, anche quando va tutto bene. Se durante il blocco ha fatto solo quello (stesso ritmo, stessi byte
-# dei 3 minuti prima) l apparecchio non c entra: il programma non lo stava aspettando
-function SoloSfondo($ip, $da, $a) {
-    $t0 = $da.AddSeconds(-5); $p = @([RegNet]::Fatti($t0.AddSeconds(-180), $t0) | Where-Object { $_.Ip -eq $ip -and -not $_.Testo })
-    if ($p.Count -lt 11 -or @($p | ForEach-Object { [int][math]::Floor(($t0 - $_.Da).TotalSeconds / 15) } | Select-Object -Unique).Count -lt 11) { return $false }
-    $q = @([RegNet]::Fatti($da, $a) | Where-Object { $_.Ip -eq $ip -and -not $_.Testo }); if (-not $q.Count) { return $true }
-    $r0 = $p.Count / 180; $r1 = $q.Count / [math]::Max(3, ($a - $da).TotalSeconds)
-    $m0 = ($p | ForEach-Object { $_.Out + $_.In } | Measure-Object -Average).Average; $m1 = ($q | ForEach-Object { $_.Out + $_.In } | Measure-Object -Average).Average
-    $r1 -lt 2 * $r0 -and $m1 -lt 1.3 * $m0 -and $m1 -gt 0.7 * $m0
+# TS Retail puo chiedere lo stato a un apparecchio (stampante, Paypod) di continuo, anche quando va tutto bene. Guardo i 3 minuti prima di $t0; se il programma o il
+# registratore sono partiti dopo, da quando sono partiti. Di continuo = in ogni quarto di minuto. Se non e cosi non da niente
+$reteDal = Get-Date
+function Abitudine($ip, $porta, $t0, $nato) {
+    $i = $t0.AddSeconds(-180); $corta = $false; foreach ($x in $nato, $reteDal) { if ($x -and $x -gt $i) { $i = $x; $corta = $true } }
+    if ($i -ge $t0) { return }
+    $h = [RegNet]::Abitudini($ip, $porta, $i, $t0); if (-not $h.Volte -or ($corta -and ($h.Primo - $i).TotalSeconds -gt 40)) { return }
+    $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds
+    if ($h.Sec -ge 30 -and $h.Quarti -ge [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { $h }
 }
+# Se durante il blocco ha fatto solo quello (stesso ritmo, stessi byte) e l apparecchio ha sempre risposto, non c entra: il programma non lo stava aspettando
+function SoloSfondo($ip, $da, $a, $nato) {
+    $h = Abitudine $ip 0 $da.AddSeconds(-5) $nato; if (-not $h) { return $false }
+    if (($a - [RegNet]::Sospesa($ip, $da.AddSeconds(-5), $a)).TotalSeconds -ge 4) { return $false }   # una domanda rimasta senza risposta: questa volta puo essere proprio lui
+    $q = [RegNet]::Abitudini($ip, 0, $da, $a); if (-not $q.Volte) { return $true }
+    $r0 = $h.Volte / $h.Sec; $r1 = $q.Volte / [math]::Max(3, ($a - $da).TotalSeconds)
+    $r1 -lt 2 * $r0 -and $q.Byte -lt 1.3 * $h.Byte -and $q.Byte -gt 0.7 * $h.Byte
+}
+function TogliSfondo($lista, $t0, $nato) { foreach ($x in $lista) { if ($x -and -not ($x.Cosa -eq 'risposta' -and $x.Tipo -in 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and (SoloSfondo $x.Ip $t0 (Get-Date) $nato))) { $x } } }
 # domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
-function Dialogo($da, $a) {
+function Dialogo($da, $a, $nato) {
     $x = @([RegNet]::Fatti($da.AddSeconds(-2), $a.AddSeconds(1)) | Where-Object { -not $_.Testo -and [RegNet]::Nomi.ContainsKey($_.Ip) })
     foreach ($g in @($x | Group-Object Ip | Sort-Object Count -Descending)) {
-        $f = @($g.Group); if ($f.Count -lt 6 -or (SoloSfondo $g.Name $da $a)) { continue }
+        $f = @($g.Group); $volte = 0; $risp = 0   # senza gli eventi esatti piu scambi vicini sono uno solo, lungo: vale per quanto dura
+        foreach ($y in $f) { $n = 1 + [math]::Floor(($y.A - $y.Da).TotalSeconds * 2); $volte += $n; if ($y.In -gt 0) { $risp += $n } }
+        if ($volte -lt 6 -or $risp -lt 3 -or (SoloSfondo $g.Name $da $a $nato)) { continue }
         $buco = 0; $u = $da; foreach ($y in $f) { $buco = [math]::Max($buco, ($y.Da - $u).TotalSeconds); if ($y.A -gt $u) { $u = $y.A } }
         $buco = [math]::Max($buco, ($a - $u).TotalSeconds)
-        if ($buco -le 6 -and @($f | Where-Object { $_.In -gt 0 }).Count -ge 3) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $f.Count } }
+        if ($buco -le 6) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $volte } }
     }
 }
 # TS Retail aspetta il POS o la cassa automatica e nessuno ha ancora risposto: di solito e il cliente che paga
 function AttesaCliente($b) {
     $a = $b.Attesa
     if ($a) { return ($a.Cosa -eq 'risposta' -and -not $a.Risposta -and -not $a.Chiuso -and ($a.Tipo -in 'POS', 'PAYPOD' -or $a.Min -gt 1)) }
-    $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
+    $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2) $b.Nato; [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
-# scambi con la stampante da quando e cominciato il blocco. Se le chiede lo stato di continuo anche quando non stampa, tengo solo le richieste piu grandi e la loro risposta
-function ScambiStampa($b, $fine) {
-    $t0 = $b.Inizio.AddSeconds(-5); $x = @([RegNet]::Fatti($t0.AddSeconds(-180), $fine) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'STAMPANTE' })
-    $f = @($x | Where-Object { $_.A -ge $b.Inizio.AddSeconds(-2) }); $p = @($x | Where-Object { $_.Da -le $t0 })
-    if ($p.Count -lt 11 -or @($p | ForEach-Object { [int][math]::Floor(($t0 - $_.Da).TotalSeconds / 15) } | Select-Object -Unique).Count -lt 11) { return $f }
-    $o = @($p | Where-Object { $_.Out -gt 0 } | ForEach-Object { $_.Out } | Sort-Object); $lim = 1.5 * $o[[int][math]::Floor(($o.Count - 1) * 0.75)]
-    $tieni = @{}; foreach ($y in $f) { if ($y.Out -gt 0) { $tieni[$y.Locale] = $y.Out -gt $lim }; if ($tieni[$y.Locale]) { $y } }
+# scambi con la stampante tra due momenti. Se TS Retail le chiede lo stato di continuo anche quando non stampa, tengo solo le domande piu grandi del solito e le loro risposte
+function Stampe($da, $a, $nato) {
+    $chi = @{}; $solito = @{}; $tieni = @{}
+    foreach ($f in [RegNet]::Fatti($da, $a)) {
+        if ($f.Testo -or $f.Da -lt $da) { continue }
+        $k = $f.Ip + '|' + $f.Porta
+        if (-not $chi.ContainsKey($k)) { $chi[$k] = (ChiE $f.Ip $f.Porta).Tipo; if ($chi[$k] -eq 'STAMPANTE') { $h = Abitudine $f.Ip $f.Porta $da $nato; if ($h) { $solito[$k] = 1.5 * $h.Out } } }
+        if ($chi[$k] -ne 'STAMPANTE') { continue }
+        if (-not $solito.ContainsKey($k)) { $f; continue }
+        if ($f.Out -gt 0) { $tieni[$f.Locale] = $f.Out -gt $solito[$k] }; if ($tieni[$f.Locale]) { $f }
+    }
 }
 # il blocco finisce con la stampa dello scontrino (la stampante ha risposto fino alla fine)? Da che ora a che ora
 function UltimaStampa($b, $fine) {
-    $sp = @(ScambiStampa $b $fine.AddSeconds(1))
+    $sp = @(Stampe $b.Inizio.AddSeconds(-2) $fine.AddSeconds(1) $b.Nato)
     $ul = @($sp | Where-Object { $_.In -gt 0 } | ForEach-Object { $_.A } | Sort-Object)[-1]
     if (-not $ul -or ($fine - $ul).TotalSeconds -gt 6) { return }
     # indietro fino a dove comincia: dopo una risposta la richiesta seguente parte subito, se passano piu di 3 secondi era un altra cosa
@@ -5023,7 +5053,7 @@ function UltimaStampa($b, $fine) {
 }
 # sta stampando adesso? (uno scambio con la stampante negli ultimi 4 secondi, o una richiesta che aspetta da meno di 25)
 function StaStampando($b) {
-    $x = @(ScambiStampa $b (Get-Date)) | Select-Object -Last 1
+    $x = @(Stampe $b.Inizio.AddSeconds(-2) (Get-Date) $b.Nato) | Select-Object -Last 1
     if (-not $x) { return $false }
     $da = ((Get-Date) - $x.A).TotalSeconds; [bool]($da -lt 4 -or ($x.In -eq 0 -and $da -lt 25))
 }
@@ -5044,23 +5074,24 @@ function PcLento($b, $fine) {
     if ($l.Count) { 'il PC era al limite: ' + ($l -join '; ') + '.' } else { '' }
 }
 function Verdetto($s, $b) {
-    $r = VerdettoBase $s $b
-    # si stava aprendo e non aspettava ne POS ne stampante: sta solo caricando
-    if (-not $r.Normale -and $b.Esito -eq 'ripartito' -and -not $b.Segnalato -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE' -and (SiApre $s $b)) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
+    $r = VerdettoBase $s $b; $muto = $b.Attesa -and -not $b.Attesa.Risposta
+    # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando
+    if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
     $r
 }
 function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
-    if ($a -and $a.Tipo -in 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine)) { $a = $null }
-    # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha parlato con la stampante e se lei ha risposto
-    $pos = $null; $st = $null; $stR = $null
-    foreach ($f in [RegNet]::Fatti($b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })), $fine)) {
-        if ($f.Testo) { continue }
-        if ($f.Max -ge 40 -and (ChiE $f.Ip $f.Porta).Tipo -eq 'POS') { $pos = $f; $st = $null; $stR = $null }
-        elseif ($pos -and $f.Da -ge $pos.Da -and (ChiE $f.Ip $f.Porta).Tipo -eq 'STAMPANTE') { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } }
+    if ($a -and $a.Tipo -in 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine $b.Nato)) { $a = $null }
+    # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha stampato (non solo chiesto lo stato alla stampante) e se lei ha risposto
+    $pos = $null; $st = $null; $stR = $null; $x0 = $b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })); $sol = @{}
+    foreach ($f in [RegNet]::Fatti($x0, $fine)) {
+        if ($f.Testo -or $f.Max -lt 40 -or (ChiE $f.Ip $f.Porta).Tipo -ne 'POS') { continue }
+        if (-not $sol.ContainsKey($f.Ip)) { $h = Abitudine $f.Ip 0 $x0 $b.Nato; $sol[$f.Ip] = $(if ($h) { 1.5 * $h.In } else { 0 }) }
+        if ($f.In -gt $sol[$f.Ip]) { $pos = $f }
     }
+    if ($pos) { foreach ($f in @(Stampe $pos.Da $fine $b.Nato)) { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
     $conPos = ''
     if ($pos) {
         $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'
@@ -5119,7 +5150,7 @@ function VerdettoBase($s, $b) {
     }
     # parlava di continuo con un apparecchio fino alla fine
     if ($b.Tipo -in 'nr', 'ferma') {
-        $d = Dialogo $b.Inizio $fineV
+        $d = Dialogo $b.Inizio $fineV $b.Nato
         if ($d) {
             $sec = [int]($fine - $b.Inizio).TotalSeconds; $max = @{ POS = 300; PAYPOD = 600; STAMPANTE = 20; ALTRO = 60 }[$d.Tipo]
             $r.Colpa = $(if ($d.Tipo -eq 'ALTRO') { 'APPARECCHIO ' + $d.Ip } else { $d.Tipo }); $r.Normale = ($b.Esito -eq 'ripartito' -and $sec -le $max)
@@ -5237,11 +5268,16 @@ function Cronologia($s, $b, $fine) {
     $v = New-Object System.Collections.Generic.List[object]
     foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($n = NomeTocco $x) { '  -> ' + $n } else { '' }) }) }
     $altri = 0; $fatti = @([RegNet]::Fatti($da, $fine)); $quanti = @{}; $visti = @{}; $saltati = @{}
-    foreach ($f in $fatti) { if (-not $f.Testo) { $quanti[$f.Ip] = 1 + [int]$quanti[$f.Ip] } }
+    # scambi tutti uguali con un apparecchio, almeno 10 volte (TS Retail che chiede lo stato di continuo): i primi 2, gli ultimi 4 e quanti altri. Il resto si vede (se piu di 40: i primi 6 e gli ultimi 30)
+    foreach ($f in $fatti) { if (-not $f.Testo) { $k = $f.Ip + '|' + $f.Out + '|' + $f.In; $quanti[$k] = 1 + [int]$quanti[$k] } }
+    foreach ($f in $fatti) { if (-not $f.Testo -and $quanti[$f.Ip + '|' + $f.Out + '|' + $f.In] -lt 10) { $quanti[$f.Ip] = 1 + [int]$quanti[$f.Ip] } }
     foreach ($f in $fatti) {
         $q = ChiE $f.Ip $f.Porta; $disp = [RegNet]::Nomi.ContainsKey($f.Ip)
-        # un apparecchio interrogato di continuo (es. Paypod ogni mezzo secondo): solo le prime 6 righe e le ultime 30
-        if ($disp -and -not $f.Testo) { $visti[$f.Ip] = 1 + [int]$visti[$f.Ip]; if ($quanti[$f.Ip] -gt 40 -and $visti[$f.Ip] -gt 6 -and $visti[$f.Ip] -le $quanti[$f.Ip] - 30) { if (-not $saltati[$f.Ip]) { $saltati[$f.Ip] = 1; $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ... domande e risposte continue con ' + $q.Nome + ' (' + ($quanti[$f.Ip] - 36) + ' righe saltate)' }) }; continue } }
+        if ($disp -and -not $f.Testo) {
+            $k = $f.Ip + '|' + $f.Out + '|' + $f.In; $n = $quanti[$k]; $primi = 2; $ultimi = 4; if ($n -lt 10) { $k = $f.Ip; $n = $quanti[$k]; $primi = 6; $ultimi = 30 }
+            $visti[$k] = 1 + [int]$visti[$k]
+            if ($n -gt $primi + $ultimi + 3 -and $visti[$k] -gt $primi -and $visti[$k] -le $n - $ultimi) { if (-not $saltati[$k]) { $saltati[$k] = 1; $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ... con ' + $q.Nome + $(if ($primi -eq 2) { ' altre ' + ($n - 6) + ' volte uguale' } else { ' ' + ($n - 36) + ' righe saltate' }) + ' (domande e risposte continue)' }) }; continue }
+        }
         # database, Internet e programmi locali parlano di continuo: solo da 20 secondi prima del blocco, e non piu di 30 righe
         if (-not $disp -and -not ($f.Testo -match 'NON|ALTRO')) { if ($f.A -lt $b.Inizio.AddSeconds(-20)) { continue }; $altri++; if ($altri -gt 30) { continue } }
         $chi = $q.Nome + $(if ($f.Porta) { ' (' + $f.Ip + ':' + $f.Porta + ')' } else { ' (' + $f.Ip + ')' })
@@ -5310,13 +5346,14 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
     $s.B = $b; [RegNet]::Veloce = $true
     $vivo = -not $s.P.HasExited
     $b.ListaAttese = @(Attese); if (-not $b.ListaAttese.Count -and -not $vivo) { $b.ListaAttese = @($s.UltAttese) }
+    $b.ListaAttese = @(TogliSfondo $b.ListaAttese $inizio $b.Nato)
     $b.Attesa = AttesaDelBlocco $b.ListaAttese $inizio ($tipo -ne 'nr')
     if ($vivo) {
         $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'; [void]$pids.Add([uint32]$s.P.Id)
@@ -5565,7 +5602,7 @@ function Uscita($s, $tm, $tmVecchio) {
     $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
     $aMano = $tm -or $daWindows -or $cod -eq -1
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
-    if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO')) { Annulla $s; return }
+    if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO' -and -not (SoloSfondo $s.B.Attesa.Ip $s.B.Inizio $quando $s.Nato))) { Annulla $s; return }
     if (-not $s.B) {
         if (-not $crash -and -not $aMano) { return }
         Apri $s 'uscita' $(if ($crash) { 'il programma si chiude per errore' } else { 'il programma viene chiuso a forza' }) $quando
@@ -5582,7 +5619,7 @@ function Guarda {
     AggiornaRete
     [RegVita]::Soglia = $sogliaSec; [RegMsg]::Errore = New-Object System.Text.RegularExpressions.Regex $errRx
     if ($env:REG_ETW -notin '0', 'tabella') { [RegEtw]::Avvia() }; [RegNet]::SoloTabella = ($env:REG_ETW -eq 'tabella')
-    [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia()
+    [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia(); $script:reteDal = Get-Date
     $null = ProcDump
     Pulisci
     $aperte = @{}; $noti = @{}; $vista = @{}; $ferme = @{ Giorno = $null; Volte = 0 }
