@@ -5290,12 +5290,16 @@ function AttesaPassata($t0, $fine) {
     if (-not $u -or @($x | Where-Object { [RegNet]::Esito($_) -and $_.Da -gt $u.Da -and $_.Da -lt $t0 }).Count) { return }
     [pscustomobject]@{ Tipo = 'POS'; Nome = (ChiE $u.Ip $u.Porta).Nome; Ip = $u.Ip; Porta = $u.Porta; Locale = $u.Locale; Pid = $u.Pid; Dal = $u.Da; Cosa = 'risposta'; Min = 40; Risposta = $null; Byte = 0; Chiuso = $null }
 }
+# le attese che contano per il blocco: quelle aperte, e il pagamento con il POS di quel momento anche se ha gia risposto (se risponde in 3 o 4 secondi arriva prima che io guardi: vale piu di una domanda al Paypod ancora aperta).
+# Se invece in questo momento aspetta davvero il database o la stampante, conta quello
+function AtteseDel($b, $t0, $lista) {
+    $l = @(TogliSfondo $lista $t0 $b.Nato); $l
+    if ($b.Tipo -eq 'nr' -and ($b.Fine -or -not @($l | Where-Object { $_.Tipo -in 'SQL', 'STAMPANTE' -and ((Get-Date) - $_.Dal).TotalSeconds -gt 1.5 }).Count)) { TogliSfondo @(AttesaPassata $t0 $(if ($b.Fine) { $b.Fine } else { Get-Date })) $t0 $b.Nato }
+}
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
-    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); 
-        $l = @(Attese); if ($b.Fine -and $b.Tipo -eq 'nr') { $l += @(AttesaPassata $dal $b.Fine) }   # (se il POS ha gia risposto, vale piu di un altra domanda ancora aperta)
-        $b.Attesa = AttesaDelBlocco @(TogliSfondo $l $dal $b.Nato) $dal ($b.Tipo -ne 'nr') }
+    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); $b.Attesa = AttesaDelBlocco @(AtteseDel $b $dal @(Attese)) $dal ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
@@ -5321,7 +5325,7 @@ function AggiornaAttesa($b) {
                 if ($f.Testo -like 'collegamento*' -and $f.Locale -eq $a.Locale -and $f.Da -gt $a.Dal -and -not $a.Chiuso) { $a.Chiuso = $f.Da }
             } elseif ($sp -and $f.Locale -ne $a.Locale -and -not $sp[[string]$f.Locale + '|' + $f.Da.Ticks]) { continue }
             elseif ($(if ($min -ge 40) { [RegNet]::Esito($f) } else { $f.Max -ge $min }) -and $f.A -gt $a.Dal -and ($min -eq 1 -or $f.Da -gt $a.Dal)) {
-                if ($a.Tipo -eq 'POS' -and $a.Risposta -and $f.In -eq $a.Byte -and $chiesto -le $a.Risposta) { continue }   # lo stesso esito ripetuto: vale il primo
+                if ($a.Tipo -eq 'POS' -and $a.Risposta -and (StessoEsito $f $a.Byte) -and $chiesto -le $a.Risposta) { continue }   # lo stesso esito ripetuto: vale il primo
                 if (-not $a.Risposta -or $f.A -gt $a.Risposta) { $a.Risposta = $f.A; $a.Byte = $f.In }
             }
         }
@@ -5474,6 +5478,8 @@ function InAttesa($a, $fine) {
     $(if ($u) { ' L ultimo messaggio del POS e delle ' + (OraDi $u.A) + ' (' + $(if ([RegNet]::Avanza($u)) { 'solo un avviso, non l esito' } else { [string]$u.In + ' byte' }) + ').' } else { '' }) +
     $(if ($giu) { ' Mentre aspettava il POS e sparito dalla rete alle ' + (OraDi $giu) + $(if ($su) { ' ed e tornato alle ' + (OraDi $su) } else { '' }) + ': guarda il cavo, lo switch o il Wi-Fi del POS.' } else { '' })
 }
+# lo stesso esito mandato di nuovo: la misura e uguale, o quasi (insieme possono arrivare un avviso da 22 byte e il "ricevuto" da 3)
+function StessoEsito($f, $byte) { $f.In -eq $byte -or ([RegNet]::Esito($f) -and [math]::Abs($f.In - $byte) -in 3, 22, 25) }
 # dopo l esito delle $t: TS Retail ha detto "ricevuto" al POS? O il POS lo ha dovuto ripetere? (si vede solo con gli eventi esatti)
 function DopoEsito($ip, $t, $byte, $fine) {
     if (-not [RegNet]::Esatto) { return '' }
@@ -5481,7 +5487,7 @@ function DopoEsito($ip, $t, $byte, $fine) {
     foreach ($f in [RegNet]::Fatti($t.AddSeconds(-1), $fine)) {
         if ($f.Testo -or $f.Ip -ne $ip -or $f.Da -le $t.AddSeconds(-0.2)) { continue }
         if ($f.Out -gt 0) { $conf = $f; break }
-        if ($f.In -eq $byte -and ($f.Da - $u).TotalSeconds -ge 0.8) { $volte++; $u = $f.A }
+        if ((StessoEsito $f $byte) -and ($f.Da - $u).TotalSeconds -ge 0.8) { $volte++; $u = $f.A }
     }
     if ($conf) { if ($conf.Out -le 10 -and ($conf.Da - $t).TotalSeconds -le 15) { return ' TS Retail gli ha anche risposto "ricevuto" alle ' + (OraDi $conf.Da) + ': l esito lo aveva.' } }
     elseif ($volte -gt 1) { return ' Il POS lo ha mandato ' + $volte + ' volte, perche TS Retail non gli ha risposto: l esito e arrivato al PC ma il programma non lo ha letto.' }
@@ -5501,7 +5507,7 @@ function VerdettoBase($s, $b) {
     foreach ($f in [RegNet]::Fatti($x0, $fine)) {
         if ($f.Testo -or ($f.Max -lt 40 -and $f.Out -lt 10) -or (ChiE $f.Ip $f.Porta).Tipo -ne 'POS') { continue }
         if ($f.Out -ge 10) { $chiesto = $true }
-        if (-not [RegNet]::Esito($f) -or (-not $chiesto -and $f.In -eq $pos.In)) { continue }   # (lo stesso esito ripetuto: vale il primo)
+        if (-not [RegNet]::Esito($f) -or (-not $chiesto -and $pos -and (StessoEsito $f $pos.In))) { continue }   # (lo stesso esito ripetuto: vale il primo)
         if (-not $sol.ContainsKey($f.Ip)) { $h = Abitudine $f.Ip 0 $x0 $b.Nato; $sol[$f.Ip] = $(if ($h) { 1.5 * $h.In } else { 0 }) }
         if ($f.In -gt $sol[$f.Ip]) { $pos = $f; $chiesto = $false }
     }
@@ -6027,7 +6033,7 @@ function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $vivo = -not $s.P.HasExited
     $b.ListaAttese = @(Attese); if (-not $b.ListaAttese.Count -and -not $vivo) { $b.ListaAttese = @($s.UltAttese) }
     $b.ListaAttese = @(TogliSfondo $b.ListaAttese $inizio $b.Nato)
-    $b.Attesa = AttesaDelBlocco $b.ListaAttese $inizio ($tipo -ne 'nr')
+    $b.Attesa = AttesaDelBlocco @(AtteseDel $b $inizio $b.ListaAttese) $inizio ($tipo -ne 'nr')
     if ($vivo) {
         $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'; [void]$pids.Add([uint32]$s.P.Id)
         $x = [RegVita]::Leggi([uint32]$s.P.Id); $pr = $(if ($x) { [RegFin]::Una($x.H) })
