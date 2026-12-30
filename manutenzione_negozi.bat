@@ -5127,6 +5127,8 @@ function Abitudine($ip, $porta, $t0, $nato) {
     if ($i -ge $t0) { return }
     $h = [RegNet]::Abitudini($ip, $porta, $i, $t0); if (-not $h.Volte -or ($corta -and ($h.Primo - $i).TotalSeconds -gt 40)) { return }
     $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds
+    # programma o registratore partiti da poco: bastano 4 domande tutte uguali e senza pause da quando e partito
+    if ($corta -and $h.Sec -ge 6 -and $h.Domande -ge 4 -and $h.Out1 -eq $h.MaxOut -and $h.Cinque -ge [math]::Floor($h.Sec / 5)) { return $h }
     if ($h.Sec -lt 30 -or $h.Quarti -lt [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { return }
     # e senza pause (ogni 5 secondi), o con domande tutte della stessa misura: tanti scontrini uno dietro l altro non sono uno stato chiesto di continuo
     if ($h.Cinque -ge 0.85 * [math]::Floor($h.Sec / 5) -or $h.Out -le 1.3 * $h.Out1) { $h }
@@ -5366,20 +5368,26 @@ function DiChi($m) {
     $n = [IO.Path]::GetFileName($m) -replace '\.ni\.(dll|exe)$', '.$1'
     if ($m -like ($env:SystemRoot + '\*') -and $n -match '^(mscorlib|System|Microsoft|Windows|Presentation|UIAutomation|Accessibility|SMDiagnostics|CustomMarshalers)') { '' } else { $n }
 }
+function Funzioni($t) { try { foreach ($x in $t.StackTrace) { if ([string]$x.Kind -eq 'ManagedMethod') { $d = [string]$x.DisplayString; if ($d -and $d -notlike 'DomainBoundILStubClass*') { (DiChi ([string]$x.Method.Type.Module.FileName)) + '|' + $d } } } } catch { } }
 # (nell altro processo) tutte le funzioni aperte, thread per thread
 function ScriviPila($id, $tid, $file) {
-    $r = New-Object System.Collections.Generic.List[string]; $dt = $null
+    $r = New-Object System.Collections.Generic.List[string]; $dt = $null; $tid = [uint32]$tid
     try {
         if (-not (PilaBuona)) { Remove-Item -LiteralPath $pilaDll -Force; throw 'libreria rovinata, la riscarico' }
         [void][Reflection.Assembly]::LoadFrom($pilaDll)
         $dt = [Microsoft.Diagnostics.Runtime.DataTarget]::AttachToProcess([int]$id, [uint32]3000, [Microsoft.Diagnostics.Runtime.AttachFlag]::Passive)
         if (-not $dt.ClrVersions.Count) { throw 'non e un programma .NET' }
-        $rt = $dt.ClrVersions[0].CreateRuntime(); $r.Add('V|' + $dt.ClrVersions[0].Version); $tutti = @($rt.Threads | Where-Object { $_.IsAlive })
-        foreach ($t in @($tutti | Where-Object { $_.OSThreadId -eq [uint32]$tid }) + @($tutti | Where-Object { $_.OSThreadId -ne [uint32]$tid })) {
-            $f = @(); try { $f = @(foreach ($x in $t.StackTrace) { if ([string]$x.Kind -eq 'ManagedMethod') { $d = [string]$x.DisplayString; if ($d -and $d -notlike 'DomainBoundILStubClass*') { (DiChi ([string]$x.Method.Type.Module.FileName)) + '|' + $d } } }) } catch { }
-            if ($t.OSThreadId -eq [uint32]$tid) { $r.Add('O|' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')); if (-not $f.Count) { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') } }
-            if ($f.Count) { $r.Add('T|' + $t.OSThreadId + $(if ($t.OSThreadId -eq [uint32]$tid) { '|finestra' } else { '|' })); foreach ($d in $f | Select-Object -First 80) { $r.Add('F|' + $d) } }
+        $rt = $dt.ClrVersions[0].CreateRuntime(); $r.Add('V|' + $dt.ClrVersions[0].Version)
+        # il thread della finestra. Se sta lavorando (non aspetta) una lettura puo fermarsi a meta strada: ne faccio fino a 12 e tengo la piu completa
+        $f = @(); $ora = Get-Date
+        for ($k = 0; $k -lt 12; $k++) {
+            if ($k) { Start-Sleep -Milliseconds 30; $rt.Flush() }
+            $t = @($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0]; if (-not $t) { break }
+            $g = @(Funzioni $t); if ($g.Count -gt $f.Count) { $f = $g; $ora = Get-Date }
+            if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait') { break }
         }
+        if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) } } else { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') }
+        foreach ($t in $rt.Threads) { if (-not $t.IsAlive -or $t.OSThreadId -eq $tid) { continue }; $f = @(Funzioni $t); if ($f.Count) { $r.Add('T|' + $t.OSThreadId + '|'); foreach ($d in $f | Select-Object -First 60) { $r.Add('F|' + $d) } } }
     } catch { $r.Add('E|' + $_.Exception.Message) }
     if ($dt) { $dt.Dispose() }
     [IO.File]::WriteAllLines($file + '.x', $r.ToArray()); Move-Item -LiteralPath ($file + '.x') -Destination $file -Force
@@ -5454,11 +5462,13 @@ function RighePila($s, $b) {
     $d = $b.Dove; if (-not $d) { $e = @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Errore }) | Select-Object -First 1; if ($e) { '  non letto: ' + $e.Letta.Errore }; return }
     '  Letto alle ' + ($d.Ore -join ', ') + $(if ($d.Quante -gt 1) { $(if ($d.Uguali) { ': sempre nello stesso punto' } else { ': il punto cambiava, stava girando in un ciclo o lavorando' }) } else { '' })
     '  Che cosa faceva: ' + $d.Cosa + $(if ($d.Punto) { ', funzione ' + (InChiaro $d.Punto) } else { '' })
-    '  Le funzioni aperte (la prima e quella che stava eseguendo, chiamata da quella sotto):'
-    foreach ($f in $d.Fin | Select-Object -First 25) { '     ' + (InChiaro $f) }
-    if ($d.Fin.Count -gt 25) { '     ... altre ' + ($d.Fin.Count - 25) }
+    if ($d.Punto) {
+        $x = @(foreach ($f in $d.Fin) { if ($f -notmatch $cornice) { break }; Corta $f }); if ($x.Count) { '  In quel momento eseguiva: ' + ((@($x | Select-Object -First 4)) -join '  chiamata da  ') + $(if ($x.Count -gt 4) { ' ...' } else { '' }) }
+        $x = @($d.Fin | Where-Object { $_ -notmatch $cornice }); if ($x.Count -gt 1) { '  Come ci e arrivato (solo le funzioni di ' + $prog + ', dalla piu vicina):'; foreach ($f in $x | Select-Object -Skip 1 -First 15) { '     ' + (InChiaro $f) }; if ($x.Count -gt 16) { '     ... altre ' + ($x.Count - 16) } }
+    }
     # gli altri lavori aperti di TS Retail
     $n = 0; foreach ($t in $d.Altri) { $p = PuntoPila $t.F; if (-not $p.Punto -or ++$n -gt 8) { continue }; if ($n -eq 1) { '  Altri lavori aperti di ' + $prog + ':' }; '     ' + (Corta $p.Punto) + ': ' + $p.Cosa }
+    '  (tutte le funzioni aperte, thread per thread: dove_era_fermo.txt)'
 }
 function FinePila($b) {
     foreach ($q in $b.Pile) { if (-not $q.P.HasExited -and -not $q.P.WaitForExit(6000)) { Stop-Process -Id $q.P.Id -Force } }

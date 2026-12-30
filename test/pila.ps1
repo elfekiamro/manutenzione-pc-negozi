@@ -17,8 +17,8 @@ function Dentro($nome, $x, $cosa, $fun, $foto = $true) {
     if (-not $x) { return }
     $c = "$blocchi\" + $x.Cartella; $r = Rapporto $x; $d = [string](Get-Content "$c\dove_era_fermo.txt" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
     Controlla ($nome + ': che cosa faceva e in quale funzione') ($r -match ('Dentro il programma: ' + $cosa + ', nella funzione ' + $fun))
-    Controlla ($nome + ': le funzioni aperte, con il file del programma') ($r -match '--- Dove era fermo, dentro il programma ---' -and $r -match 'Application\.Run\(' -and $r -match ('\[' + [regex]::Escape((Split-Path $exe -Leaf)) + '\]'))
-    Controlla ($nome + ': file per chi programma') ($d -match 'thread della finestra:' -and $d -match 'thread \d+:')
+    Controlla ($nome + ': le funzioni aperte, con il file del programma') ($r -match '--- Dove era fermo, dentro il programma ---' -and $r -match 'Come ci e arrivato' -and $r -match ('Cassa\.Main\(System\.String\[\]\)   \[' + [regex]::Escape((Split-Path $exe -Leaf)) + '\]'))
+    Controlla ($nome + ': file per chi programma') ($d -match 'thread della finestra:' -and $d -match 'Application\.Run\(' -and $d -match 'thread \d+:')
     if ($foto) { Controlla ($nome + ': foto dei tocchi') ((Test-Path "$c\tocchi_prima.jpg") -and $r -match 'CASSA .*\(foto \d+\)') }
     Controlla ($nome + ': niente file a meta') (@(Get-ChildItem $c | Where-Object { $_.Name -like 'pila*' }).Count -eq 0)
 }
