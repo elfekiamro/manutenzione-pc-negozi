@@ -5103,9 +5103,17 @@ function Stampe($da, $a, $nato, $scontrini = $false) {
         if ($f.Out -gt 0) { $tieni[$f.Locale] = $f.Out -gt $solito[$k] }; if ($tieni[$f.Locale]) { $f }
     }
 }
+# programma o registratore partiti da meno di un minuto: non so ancora che cosa chiede di solito alla stampante. Mentre aspettava il POS non stampava: le domande di quella misura sono lo stato, anche dopo
+function SenzaStato($lista, $b) {
+    $a = $b.Attesa; $dal = $reteDal; if ($b.Nato -and $b.Nato -gt $dal) { $dal = $b.Nato }
+    if (-not $a -or $a.Tipo -notin 'POS', 'PAYPOD' -or -not $a.Risposta -or ($b.Inizio - $dal).TotalSeconds -ge 60) { return $lista }
+    $n = @{}; $tieni = @{}
+    foreach ($f in [RegNet]::Fatti($dal, $a.Risposta)) { if (-not $f.Testo -and $f.Out -gt 0) { $k = $f.Ip + '|' + $f.Porta + '|' + $f.Out; $n[$k] = 1 + [int]$n[$k] } }
+    foreach ($f in $lista) { if ($f.Out -gt 0) { $tieni[$f.Locale] = [int]$n[$f.Ip + '|' + $f.Porta + '|' + $f.Out] -lt 3 }; if ($tieni[$f.Locale] -ne $false) { $f } }
+}
 # il blocco finisce con la stampa dello scontrino (la stampante ha risposto fino alla fine)? Da che ora a che ora
 function UltimaStampa($b, $fine) {
-    $sp = @(Stampe $b.Inizio.AddSeconds(-2) $fine.AddSeconds(1) $b.Nato)
+    $sp = @(SenzaStato (Stampe $b.Inizio.AddSeconds(-2) $fine.AddSeconds(1) $b.Nato) $b)
     $ul = @($sp | Where-Object { $_.In -gt 0 } | ForEach-Object { $_.A } | Sort-Object)[-1]
     if (-not $ul -or ($fine - $ul).TotalSeconds -gt 6) { return }
     # indietro fino a dove comincia: dopo una risposta la richiesta seguente parte subito, se passano piu di 3 secondi era un altra cosa
@@ -5155,7 +5163,7 @@ function VerdettoBase($s, $b) {
         if (-not $sol.ContainsKey($f.Ip)) { $h = Abitudine $f.Ip 0 $x0 $b.Nato; $sol[$f.Ip] = $(if ($h) { 1.5 * $h.In } else { 0 }) }
         if ($f.In -gt $sol[$f.Ip]) { $pos = $f }
     }
-    if ($pos) { foreach ($f in @(Stampe $pos.Da $fine $b.Nato $true)) { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
+    if ($pos) { foreach ($f in @(SenzaStato (Stampe $pos.Da $fine $b.Nato $true) $b)) { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
     # hanno tutte la misura delle solite, ma dopo l esito sono molte piu del solito: e uno scontrino
     if ($pos -and -not $st) {
         foreach ($ip in @([RegNet]::Nomi.Keys)) {
@@ -5540,9 +5548,10 @@ $fpmNota = Join-Path $dir 'fpmate.txt'   # cartella|usato|con esito|toglie i fil
 $fpmVita = 600; if ($env:REG_FPVITA) { $fpmVita = [int]$env:REG_FPVITA }
 function LeggiFpMate {
     $c = @(Get-Item -Path (Join-Path $env:ProgramData 'EPSON\EpsonFpMate\Settings.xml'), (Join-Path $env:SystemDrive '\Users\*\AppData\Local\VirtualStore\ProgramData\EPSON\EpsonFpMate\Settings.xml') | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    if (-not $c -and $fpm.Vivo -and -not $fpm.Riga) { $fpm.Riga = 'x'; RegScrivi 'EpsonFpMate e aperto ma non trovo la sua configurazione (Settings.xml)' }
     # uguale a prima: niente da fare (se la cartella non c era riprovo ogni 10 minuti)
     if (-not $c -or ($fpm.Conf -eq $c.FullName -and $fpm.Quando -eq $c.LastWriteTime -and -not [RegPasso]::Rotto -and ($fpm.In.Count -or (Get-Date) -lt $fpm.Riprova))) { return }
-    $fpm.Conf = $c.FullName; $fpm.Quando = $c.LastWriteTime; $fpm.Riprova = (Get-Date).AddMinutes(10); $in = @(); $es = @(); $sicure = @()
+    $fpm.Conf = $c.FullName; $fpm.Quando = $c.LastWriteTime; $fpm.Riprova = (Get-Date).AddMinutes(10); $in = @(); $es = @(); $sicure = @(); $voci = @()
     $x = New-Object System.Xml.XmlDocument; $x.XmlResolver = $null; $fs = $null
     try { $fs = New-Object IO.FileStream($c.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); $x.Load($fs) } catch { RegScrivi ('EpsonFpMate: configurazione non letta (' + $_.Exception.Message + ')') }
     if ($fs) { $fs.Close() }
@@ -5555,6 +5564,7 @@ function LeggiFpMate {
         if ($nome -cmatch 'Log(s|ging|file|File)?(?![a-z])|LOG|(?<![A-Za-z])log' -or $nome -match 'trace|crash|backup|archiv|storic|processed|temp|cert|firmware|update') { continue }
         $d = $v.TrimEnd('\'); if (-not (Test-Path -LiteralPath $d -PathType Container)) { if ($d -notmatch '\.\w{1,5}$') { continue }; $d = [string](Split-Path $d); if (-not $d -or -not (Test-Path -LiteralPath $d -PathType Container)) { continue } }
         if ($d -match '(?i)^[A-Z]:$|^[A-Z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)' -or $d -eq (Split-Path $c.FullName) -or $d -like '*\EPSON\EpsonFpMate') { continue }
+        $voci += @(($nome -split ' ') | Where-Object { $_ } | Select-Object -Unique) -join '/'
         if ($nome -match '(?i)out|result|esit|risp') { if ($es -notcontains $d) { $es += $d } }
         else { if ($in -notcontains $d) { $in += $d }; if ($nome -match 'input|ingress|source|watch|scan') { $sicure += $d } }
     }
@@ -5564,7 +5574,7 @@ function LeggiFpMate {
     $y = @([string](Get-Content -LiteralPath $fpmNota -TotalCount 1) -split '\|')
     if ($y.Count -ge 4 -and $y[0] -eq ($fpm.In -join ',')) { $fpm.Usato = $y[1] -eq '1'; $fpm.ConEsito = $y[2] -eq '1'; $fpm.Toglie = $y[3] -eq '1' } else { $fpm.Usato = $false; $fpm.ConEsito = $false; $fpm.Toglie = $false }
     $x = 'EpsonFpMate: scontrini in ' + $(if ($fpm.In.Count) { $fpm.In -join ', ' } else { '(cartella non trovata)' }) + $(if ($fpm.Esiti.Count) { ', esiti in ' + ($fpm.Esiti -join ', ') } else { '' })
-    if ($x -ne $fpm.Riga) { $fpm.Riga = $x; RegScrivi $x }
+    if ($x -ne $fpm.Riga) { $fpm.Riga = $x; RegScrivi ($x + $(if ($voci.Count) { '   (voci: ' + ($voci -join ', ') + ')' } else { '' })) }
 }
 function ScontrinoFile($f) { $f.File -match '(?i)\.(txt|xml)$' }
 # l ultimo scontrino lasciato da TS Retail tra due momenti: quando, quando EpsonFpMate lo ha tolto, quando ha scritto l esito
@@ -5664,7 +5674,8 @@ function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
     if (-not $fpm.Usato -or -not $cassaAperta) { return }
     if ($fpm.Perso -and -not $fpm.Detto -and ($ora - $fpm.Perso).TotalSeconds -ge 20) {
         $fpm.Detto = $true; RegScrivi 'EpsonFpMate si e chiuso'
-        $e = ErroreDaEventi @{ Nome = 'EpsonFpMate' } @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $fpm.Perso.AddMinutes(-1) } | Where-Object { [string]$_.Message -match 'EpsonFpMate' })
+        $da = $fpm.Perso.AddMinutes(-1); if ($fpm.Nato -gt $da) { $da = $fpm.Nato }   # solo gli errori di questa apertura
+        $e = ErroreDaEventi @{ Nome = 'EpsonFpMate' } @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $da } | Where-Object { [string]$_.Message -match 'EpsonFpMate' })
         ScriviProblema $fpm.Perso 'PROGRAMMA CHIUSO' 0 'EPSONFPMATE' ('EpsonFpMate (il programma che passa gli scontrini alla stampante) si e chiuso' + $(if ($e) { ' per errore (' + $e + ')' } else { '' }) + ' e non si e riaperto: finche e chiuso gli scontrini non escono') ''
     }
     # uno scontrino lasciato da piu di 25 secondi e ancora li (un minuto e mezzo se la stampante sta lavorando). Se la cassa e bloccata lo dice gia il suo rapporto. Massimo 8 al giorno

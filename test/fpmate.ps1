@@ -28,7 +28,7 @@ function CassaFile($sec = 20) {
 }
 function Rapporto($x) { [string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) }
 function Registro($rx) { @(Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match $rx }).Count }
-Controlla 'cartelle lette dalla configurazione' ((Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$') -ge 1)
+Controlla 'cartelle lette dalla configurazione' ((Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT  ') -ge 1)
 
 Titolo '1) vendite normali: niente da salvare'
 $c = CassaFile
@@ -100,7 +100,7 @@ Clic $c.B['Carta senza scontrino']
 $x = Atteso 'nessuno scontrino, senza averne visti passare prima' 70 'BLOCCO' 'TS RETAIL' 'nessuno scontrino nemmeno a EpsonFpMate'
 
 Titolo '12) configurazione scritta in altri modi, rovinata, cartella sparita'
-$rx = 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$'
+$rx = 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT  '
 foreach ($k in 'setting', 'add', 'annidati') {
     $n1 = Registro 'cartella non trovata'; Set-Content $conf '<vuota/>' -Encoding UTF8; for ($i = 0; $i -lt 50 -and (Registro 'cartella non trovata') -le $n1; $i++) { Start-Sleep 1 }
     $n0 = Registro $rx; Set-Content $conf $stili[$k] -Encoding UTF8
