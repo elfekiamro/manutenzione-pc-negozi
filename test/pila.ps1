@@ -42,9 +42,10 @@ if ($x) {
     Mostra-Foto ("$blocchi\" + $x.Cartella + '\tocchi_prima.jpg') 'tocchi1'
 }
 Titolo '2) in un ciclo'
+# (a 64 bit la funzione di un thread che lavora senza mai aspettare si legge solo per fortuna: una volta su 80. A 32 bit, come TS Retail, si: guarda il punto 7)
 Clic $c.B['Ciclo']
-$x = Atteso 'ciclo' 60 'BLOCCO' 'TS RETAIL' ('stava lavorando da solo .*Era nella funzione ' + $suo + ': stava lavorando')
-Dentro 'ciclo' $x 'stava lavorando' $suo
+$x = Atteso 'ciclo' 60 'BLOCCO' 'TS RETAIL' 'stava lavorando da solo'
+if ($x -and $x.Testo -match 'Era nella funzione') { Dentro 'ciclo' $x 'stava lavorando' $suo } elseif ($x) { Controlla 'ciclo: dice che non e riuscito a leggere la funzione' ((Rapporto $x) -match 'Dentro il programma: stava lavorando, ma non sono riuscito a leggere in quale funzione') }
 Titolo '3) database fermo, senza passare dalla rete'
 Clic $c.B['Database fermo']
 $x = Atteso 'colpa al database' 60 'BLOCCO' 'DATABASE' ('aspettava una risposta dal database \(funzione ' + $suo + '\)')
@@ -79,6 +80,9 @@ $exe = 'C:\TeamSystem\TSRetail\CassaFinta32.exe'
 $c = Cassa; Start-Sleep 38; Clic $c.B['Blocco interno']
 $x = Atteso '32 bit: verdetto con la funzione' 60 'BLOCCO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 Dentro '32 bit' $x $pausa $suo
+Clic $c.B['Ciclo']
+$x = Atteso '32 bit: in un ciclo' 60 'BLOCCO' 'TS RETAIL' ('stava lavorando da solo .*Era nella funzione ' + $suo + ': stava lavorando')
+Dentro '32 bit, ciclo' $x 'stava lavorando' $suo
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
 $c = Cassa 85; Clic $c.B['POS muto']   # (le prove partono dopo 60 secondi; la prima lettura a 32 bit su un disco lento ne prende anche 12)
 $x = Atteso '32 bit: POS muto, la colpa resta al POS' 130 'BLOCCO' 'POS' 'non ha mandato l esito|non ha ancora mandato l esito'
