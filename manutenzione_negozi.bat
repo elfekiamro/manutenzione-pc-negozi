@@ -1390,10 +1390,16 @@ function RiepilogoProblemi {
     Log ('Problemi della cassa dall ultimo riepilogo: ' + $seri.Count)
     if (LeggiGoogle) {
         $ok = $true
+        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $fu) 'senza_attesa.txt'))) { Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 480) }   # ogni PC in un momento diverso (il file serve solo per i test)
         for ($n = 0; $n -lt [math]::Min($seri.Count, 60) -and $ok; $n += 6) {
             $righe = @($seri | Select-Object -Skip $n -First 6 | ForEach-Object { $te = $_.Testo; if ($te.Length -gt 260) { $te = $te.Substring(0, 260) + '...' }; , @($_.Quando.ToString('yyyy-MM-dd HH:mm:ss'), $_.Tipo, [string]$_.Sec, $_.Colpa, $te, $_.Cartella) })
-            $q = ChiamaGoogle (@{ tipo = 'problemi'; pc = $env:COMPUTERNAME; negozio = (NomeNegozio); dati = (ConvertTo-Json -InputObject $righe -Compress -Depth 3) }) 60
-            $ok = [bool]($q -and $q.Trim().StartsWith('OK'))
+            # di notte chiamano tutti i PC insieme: se Google fa aspettare riprovo, se lo script e vecchio no
+            for ($k = 0; $k -lt 4; $k++) {
+                $q = ChiamaGoogle (@{ tipo = 'problemi'; pc = $env:COMPUTERNAME; negozio = (NomeNegozio); dati = (ConvertTo-Json -InputObject $righe -Compress -Depth 3) }) 60
+                $ok = [bool]($q -and $q.Trim().StartsWith('OK'))
+                if ($ok -or ($q -and $q.Trim().StartsWith('ERRORE'))) { break }
+                Start-Sleep -Seconds (Get-Random -Minimum 10 -Maximum 60)
+            }
         }
         if ($ok) { Log 'Problemi della cassa mandati a Google (riepilogo unico dei negozi)'; return }
     }
@@ -4277,15 +4283,18 @@ public static class RegW {
 public class RegVista {
   int[] rif, prec; byte[] rumore = new byte[4800];
   public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
+  public string Cosa = "";              // quanti quadretti e dove (solo per i test)
   // Conta anche un solo quadretto, ma deve restare diverso per due foto di fila: se no il cerchio che Windows disegna sotto il dito sembrerebbe un cambiamento.
   // L orologio e il cursore cambiano anche quando nessuno tocca: li imparo e non li conto
   public bool Guarda(int[] ora, bool nessunoTocca) {
     if (ora == null) return false;
     if (rif == null) { rif = (int[])ora.Clone(); prec = ora; Dal = DateTime.Now; return true; }
-    int veri = 0, tutti = 0, adesso = 0;
-    for (int i = 0; i < ora.Length; i++) { if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) veri++; } }
+    int veri = 0, tutti = 0, adesso = 0, primo = -1;
+    for (int i = 0; i < ora.Length; i++) { if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) { veri++; if (primo < 0) primo = i; } } }
+    // appena scatta il minuto un cambiamento piccolo e l orologio (i suoi minuti cambiano troppo di rado per impararli subito)
+    bool minuto = veri <= 8 && DateTime.Now.Second <= 5;
     if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8 && rumore[i] < 200) rumore[i]++; rif[i] = ora[i]; }
-    prec = ora; bool cambia = veri > 0 || adesso >= 150; if (cambia) Dal = DateTime.Now; return cambia;
+    prec = ora; bool cambia = (veri > 0 && !minuto) || adesso >= 150; if (cambia) { Dal = DateTime.Now; Cosa = veri + " quadretti, da colonna " + primo % 80 + " riga " + primo / 80 + ", adesso " + adesso; } return cambia;
   }
   public void Riparti() { Dal = DateTime.Now; }
 }
@@ -4970,6 +4979,12 @@ function PcLento($b, $fine) {
     if ($l.Count) { 'il PC era al limite: ' + ($l -join '; ') + '.' } else { '' }
 }
 function Verdetto($s, $b) {
+    $r = VerdettoBase $s $b
+    # si stava aprendo e non aspettava ne POS ne stampante: sta solo caricando
+    if (-not $r.Normale -and $b.Esito -eq 'ripartito' -and -not $b.Segnalato -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE' -and (SiApre $s $b)) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
+    $r
+}
+function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
@@ -4987,7 +5002,6 @@ function Verdetto($s, $b) {
         elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
-    if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b)) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = $prog + ' si stava aprendo'; return $r }
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
     if ($b.FwDisp) { $r.Colpa = 'FIREWALL'; $r.Perche = 'il firewall di Windows ha bloccato ' + $b.FwDisp + '. Rilancia FAI TUTTO (opzione 1) su questo PC.' + $conPos; return $r }
     if ($a -and -not $a.Risposta) {
@@ -5136,7 +5150,9 @@ function AvviaDump($s, $b) {
     if ($b.Dump -or -not $s.P -or $s.P.HasExited) { return }
     $fc = Join-Path $dir 'copie_oggi.txt'; $g = (Get-Date).ToString('yyyy-MM-dd'); $c = @(Get-Content -LiteralPath $fc); $oggi = $(if ($c.Count -eq 2 -and $c[0] -eq $g) { [int]$c[1] } else { 0 })
     $libero = (Get-PSDrive C).Free / 1GB
-    if ($oggi -ge 3) { $b.Dump = 'non fatta: gia 3 oggi'; return }
+    # 3 al giorno; fino a 6 per i blocchi lunghi o segnalati (riprovo finche il blocco dura)
+    $lungo = $b.Segnalato -or $b.Tipo -eq 'taskmgr' -or ((Get-Date) - $b.Inizio).TotalSeconds -ge 25
+    if ($oggi -ge $(if ($lungo) { 6 } else { 3 })) { if ($lungo) { $b.Dump = 'non fatta: gia ' + $oggi + ' oggi' }; return }
     if ($libero -lt 10) { $b.Dump = 'non fatta: poco spazio su C (' + [math]::Round($libero, 1) + ' GB)'; return }
     $pd = ProcDump
     if (-not $pd) { $b.Dump = 'non fatta: ProcDump non disponibile'; return }
@@ -5320,18 +5336,18 @@ function Chiudi($s, $esito, $fine, $testo) {
     RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
     Pulisci
-    # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga, ne per la stampa della chiusura); il resto nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
+    # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga, per la stampa della chiusura, ne mentre il programma si apre); il resto nel riepilogo della notte
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO' -and -not ($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec))) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
-# solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi normali, 40 segnalati o chiusi a mano, 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
+# solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi normali, 40 segnalati o chiusi a mano, 40 errori), copie della memoria: le ultime 3, non piu vecchie di 7 giorni
 function Pulisci {
     foreach ($che in 'blocco_*', 'errore_*') {
-        $i = 0; $n = @{ $true = 0; $false = 0 }
+        $copie = 0; $n = @{ $true = 0; $false = 0 }
         foreach ($b in @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like $che } | Sort-Object Name -Descending)) {
-            $i++; $imp = Test-Path -LiteralPath (Join-Path $b.FullName 'importante.txt'); $n[$imp]++
+            $imp = Test-Path -LiteralPath (Join-Path $b.FullName 'importante.txt'); $n[$imp]++
             if ($n[$imp] -gt 40 -or $b.CreationTime -lt (Get-Date).AddDays(-30)) { Remove-Item -LiteralPath $b.FullName -Recurse -Force; continue }
-            if ($i -gt 3 -or $b.CreationTime -lt (Get-Date).AddDays(-7)) { Get-ChildItem -LiteralPath $b.FullName -Filter '*.dmp' | Remove-Item -Force }
+            $dm = @(Get-ChildItem -LiteralPath $b.FullName -Filter '*.dmp'); if ($dm.Count) { $copie++; if ($copie -gt 3 -or $b.CreationTime -lt (Get-Date).AddDays(-7)) { $dm | Remove-Item -Force } }
         }
     }
     if ((Get-Item -LiteralPath $log).Length -gt 200KB) { $u = @(Get-Content -LiteralPath $log | Select-Object -Last 300); $u | Set-Content -LiteralPath $log -Encoding UTF8 }
@@ -5575,7 +5591,8 @@ function Guarda {
         if ($s -and (-not $s.B -or $s.B.Tipo -eq 'ferma') -and $princ1.ContainsKey([uint32]$pf)) {
             if (-not $vista.ContainsKey($pf)) { $vista[$pf] = New-Object RegVista }
             $v = $vista[$pf]
-            [void]$v.Guarda([RegW]::Impronta($princ1[[uint32]$pf]), ([RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-4).Ticks)[0] -eq 0))
+            $toccano = [RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-4).Ticks)[0] -gt 0
+            if ($v.Guarda([RegW]::Impronta($princ1[[uint32]$pf]), -not $toccano) -and $env:REG_DEBUG -and $toccano) { RegScrivi ('debug: la finestra cambia: ' + $v.Cosa) }
             if (-not $s.B) {
                 # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi
                 $t = [RegW]::Tocchi([uint32]$pf, $v.Dal.Ticks)

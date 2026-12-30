@@ -241,6 +241,7 @@ Get-Content "$M\email_finte.txt" -ErrorAction SilentlyContinue | Where-Object { 
 Remove-Item "$M\email_finte.txt", "$M\avvisi_inviati.txt" -Force -ErrorAction SilentlyContinue
 
 Titolo 'GOOGLE FINTO: web app finta su http://localhost:8765 (risponde come lo script Google) + AnyDesk finto'
+New-Item -ItemType Directory -Force "$M\blocchi" | Out-Null; Set-Content "$M\blocchi\senza_attesa.txt" 'test'   # niente attesa a caso prima di mandare i problemi a Google
 New-Item -ItemType Directory -Force "$env:ProgramData\AnyDesk" | Out-Null
 Set-Content "$env:ProgramData\AnyDesk\system.conf" -Encoding ASCII -Value @('ad.anynet.alias=', 'ad.anynet.id=987654321')
 Remove-Item "$M\web_richieste.txt", "$M\web_stop.txt", "$M\web_modo.txt" -Force -ErrorAction SilentlyContinue

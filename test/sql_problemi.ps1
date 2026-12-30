@@ -79,6 +79,7 @@ $porta = 8099
 $srv = [powershell]::Create().AddScript({ param($porta, $f) $h = New-Object System.Net.HttpListener; $h.Prefixes.Add("http://localhost:$porta/"); $h.Start(); while ($true) { $c = $h.GetContext(); $u = [uri]::UnescapeDataString($c.Request.Url.Query); Add-Content $f $u -Encoding UTF8; $r = $(if ($u -match 'tipo=problemi' -and (Test-Path "$f.vecchio")) { 'ERRORE: tipo sconosciuto' } elseif ($u -match 'tipo=aggiornamento') { 'NESSUNO' } else { 'OK' }); $b = [Text.Encoding]::UTF8.GetBytes($r); $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close() } }).AddArgument($porta).AddArgument("$env:TEMP\google_finto.txt")
 [void]$srv.BeginInvoke(); Start-Sleep 2
 Set-Content "$M\google.txt" "http://localhost:$porta/exec" -Encoding ASCII
+Set-Content "$M\blocchi\senza_attesa.txt" "test"   # niente attesa a caso prima di mandare i problemi a Google
 Bat 18 | Out-Null   # scrive controllo_giornaliero.ps1
 $az = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File $M\controllo_giornaliero.ps1"
 function Notte { Register-ScheduledTask -TaskName 'prova_notte' -Action $az -Principal (New-ScheduledTaskPrincipal -UserId SYSTEM -RunLevel Highest) -Force | Out-Null; Start-ScheduledTask 'prova_notte'; Start-Sleep 3; for ($i = 0; $i -lt 150 -and (Get-ScheduledTask 'prova_notte').State -eq 'Running'; $i++) { Start-Sleep 2 } }

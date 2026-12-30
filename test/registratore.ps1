@@ -184,6 +184,7 @@ $n = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Segnala
 Write-Host ('   tocco: ' + [T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]))
 foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
 $x = Atteso 'finestra che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
+if (-not $x) { Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'la finestra cambia' } | Select-Object -Last 12 | Write-Host }
 
 Titolo 'I2) prima viva ma ferma, poi Non risponde: conta solo il blocco vero, il resto e una nota'
 Clic @($c.B['Paga normale'][0], ($c.B['Paga normale'][1] - 60)); Start-Sleep 6
