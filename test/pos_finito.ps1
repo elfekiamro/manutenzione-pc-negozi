@@ -1,7 +1,7 @@
 # Il cliente ha pagato, il POS ha dato il suo scontrino, ma TS Retail resta ad aspettare: l esito e arrivato al PC o no? Con un POS come quelli italiani (avvisi da 22 byte, esito da 74)
 $ErrorActionPreference = 'Continue'
 $tr = Get-Content '.\test\riapri.ps1' -Raw; . ([scriptblock]::Create($tr.Substring(0, $tr.IndexOf("Titolo '1) bloccata"))))
-Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470')
+Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470', 'POS 17 valuta|127.0.0.55|1470')
 # questo POS non e in elenco: sta solo nelle impostazioni di TS Retail, con il suo tempo massimo
 $cfg = 'C:\TeamSystem Software\Retail 6.2\FrontEnd\POSConfig'; New-Item -ItemType Directory -Force $cfg | Out-Null
 Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSEND_TIMEOUT=10000`r`nRECEIVE_TIMEOUT=10000`r`nENABLE_PRINT_ECR=false`r`nENABLE_LOG_FILE=false`r`nTHREAD_SLEEP=1500`r`nSTOPWATCH_TIMER=45000" -NoNewline
@@ -18,7 +18,7 @@ function Cassa17($sec) {
     $p = Start-Process $exe -ArgumentList @([string]$sec, 'pos17') -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
     for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
     Start-Sleep 1; [void][T]::SetForegroundWindow($h); $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
-    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito', 'POS17 ciclo', 'POS17 ciclo buono', 'POS17 ciclo sordo', 'POS17 ciclo imprevisto') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
+    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito', 'POS17 ciclo', 'POS17 ciclo buono', 'POS17 ciclo sordo', 'POS17 ciclo imprevisto', 'POS17 ciclo valuta') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
     Start-Sleep 36; @{ P = $p; B = $d }
 }
 $perso = 'Il POS ha finito e ha dato il suo scontrino.*l esito non .*arrivato.*solo un avviso, non l esito.*si e perso tra il POS e questo PC'
@@ -63,11 +63,11 @@ $p = Cassa2 $v; if ($p) { Controlla 'aperta con gli stessi argomenti' ((Get-CimI
 
 Titolo '2d) l esito e arrivato, ma il programma aspetta ancora il POS: anche qui basta staccare'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ignora l esito']; Start-Sleep 18; $n = ApriNota
-if ((Premi '^CHIUDI E RIAPRI TS RETAIL') -and (Premi 'SI, CHIUDI E RIAPRI')) { $x = Aspetta 'ripartito senza chiuderlo.*il cliente HA GIA PAGATO: chiudi la vendita' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'ripartito senza chiuderlo.*il cliente HA GIA PAGATO: chiudi la vendita' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'SEGNALATO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte.*bloccato altri'
 Titolo '2e) esito arrivato, programma fermo per altro: staccare non basta'
 Start-Sleep 5; Clic $c.B['POS17 non legge']; Start-Sleep 14; $n = ApriNota
-if ((Premi '^CHIUDI E RIAPRI TS RETAIL') -and (Premi 'SI, CHIUDI E RIAPRI')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
 
 # --- come TS Retail 6.2: chiede di continuo se e arrivato qualcosa, senza un tempo massimo, e se il collegamento cade non se ne accorge ---
@@ -109,6 +109,11 @@ Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nST
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo sordo']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'chiusa e riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+Titolo '2m) carta in valuta estera: il POS manda un esito diverso, TS Retail non lo riconosce'
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo valuta']; Start-Sleep 20; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
+$x = Atteso 'cambio valuta' 60 'SEGNALATO' 'TS RETAIL, CAMBIO VALUTA' 'ha risposto alle [\d:]+ \(120 byte.*Il POS lo ha mandato 3 volte, perche TS Retail non gli ha risposto.*dati del cambio valuta \(DCC: carta in valuta estera\)'
+if ($x) { Controlla 'che cosa fare' ((Rapporto $x) -match 'Cosa fare: chiedi alla banca del POS di disattivare il DCC') }
 Titolo '2l) all errore di rete il programma si chiude da solo: la riapre'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo imprevisto']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited -and (Cassa2 $v)); [void](Premi '^OK$') }

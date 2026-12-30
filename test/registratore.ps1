@@ -16,7 +16,7 @@ function Atteso($nome, $secondi, $tipo, $colpa, $rx) {
     $n = @(Nuove $secondi)
     $x = @($n | Where-Object { $_.Tipo -eq $tipo -and $_.Colpa -eq $colpa -and $_.Testo -match $rx }) | Select-Object -First 1
     Controlla $nome ([bool]$x) $(if (-not $x) { 'aspettavo ' + $tipo + ' / ' + $colpa + ' / ' + $rx } else { '' })
-    if ($x -and $x.Cartella) { Mostra $x.Cartella }
+    if ($x -and $x.Cartella) { Mostra $x.Cartella } elseif (-not $x) { foreach ($z in @($n | Select-Object -Last 2)) { if ($z.Cartella) { foreach ($q in @(Get-Content ("$blocchi\" + $z.Cartella + '\RAPPORTO.txt') -Encoding UTF8 -ErrorAction SilentlyContinue | Select-String '--- Dove era fermo|^Perche|^CAUSA|--- Il programma durante' -Context 0, 9)) { Write-Host ('      ? ' + ([string]$q -replace '\r?\n', "`r`n      ? ")) } } } }
     $x
 }
 function Mostra($c, $righe = 60) { $f = "$blocchi\$c\RAPPORTO.txt"; if (Test-Path $f) { Get-Content $f -Encoding UTF8 | Select-Object -First $righe | ForEach-Object { Write-Host ('      | ' + $_) }; Write-Host ('      file: ' + ((Get-ChildItem "$blocchi\$c" | ForEach-Object { $_.Name + ' ' + [math]::Round($_.Length / 1KB) + 'KB' }) -join ', ')) } }

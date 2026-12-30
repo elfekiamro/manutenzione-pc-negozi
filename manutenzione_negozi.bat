@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-4"
+set "VERSIONE=30/12/2026-5"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -5482,6 +5482,8 @@ function DopoEsito($ip, $t, $byte, $fine) {
     elseif ($volte -gt 1) { return ' Il POS lo ha mandato ' + $volte + ' volte, perche TS Retail non gli ha risposto: l esito e arrivato al PC ma il programma non lo ha letto.' }
     ''
 }
+# l esito con i dati del cambio valuta (DCC: carta in valuta estera): nel protocollo 17 ha il codice V invece di E, ed e lungo 120 byte invece di 74 (a volte insieme a un avviso o al "ricevuto"). La parte POS di TS Retail 6.2 riconosce solo E
+function EsitoValuta($b, $byte) { [bool]($b.Valuta -or $byte -in 120, 123, 142, 145) }
 function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
@@ -5569,7 +5571,10 @@ function VerdettoBase($s, $b) {
             return $r
         }
         $r.Perche = '"' + $a.Nome + $(if ($a.Byte -lt 0) { '" ha chiuso il collegamento alle ' + (OraDi $a.Risposta) + ' (di solito succede dopo l esito, ' + $att + ' secondi dopo la richiesta), ma ' } else { '" ha risposto alle ' + (OraDi $a.Risposta) + ' (' + $a.Byte + ' byte, dopo ' + $att + ' secondi), ma ' }) + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
-        if ($a.Tipo -eq 'POS') { $r.Perche += (OltreIlTempo $a $att) + (DopoEsito $a.Ip $a.Risposta $a.Byte $fine) }
+        if ($a.Tipo -eq 'POS') {
+            $de = DopoEsito $a.Ip $a.Risposta $a.Byte $fine; $r.Perche += (OltreIlTempo $a $att) + $de
+            if ($io -eq 'TS RETAIL' -and $de -notmatch 'l esito lo aveva' -and (EsitoValuta $b $a.Byte)) { $r.Colpa = 'TS RETAIL, CAMBIO VALUTA'; $r.Perche += ' Questo esito ha dentro i dati del cambio valuta (DCC: carta in valuta estera). TS Retail riconosce solo l esito normale: questo lo ignora e resta ad aspettare, anche se il cliente ha pagato.' }
+        }
         if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (OraDi $st.Da) + $(if ($stR) { ', che ha risposto.' } elseif ([RegNet]::Esatto) { ', ma la stampante NON ha risposto.' } else { '.' }) } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
         return $r
     }
@@ -5827,10 +5832,13 @@ function LogProgramma($b) {
     foreach ($f in $file) {
         try {
             $fs = New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-            if ($fs.Length -gt 60KB) { [void]$fs.Seek(-60KB, [IO.SeekOrigin]::End) }
-            $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::Default, $true); $t = $sr.ReadToEnd(); $sr.Close(); $fs.Close()
+            $n = [int][math]::Min(60KB, $fs.Length); [void]$fs.Seek(-$n, [IO.SeekOrigin]::End); $y = New-Object byte[] $n; $n = $fs.Read($y, 0, $n); $fs.Close()
+            $da = 0; if ($n -ge 60KB) { while ($da -lt $n -and $y[$da] -ne 10) { $da++ } }   # (dalla prima riga intera)
+            $t = $(try { (New-Object Text.UTF8Encoding($false, $true)).GetString($y, $da, $n - $da) } catch { [Text.Encoding]::Default.GetString($y, $da, $n - $da) })
+            $t = $t -replace '\x00+', '' -replace '[\x01-\x08\x0B\x0C\x0E-\x1F\uFEFF]', ' '   # il registro del POS e pieno di zeri
+            if ($f.Name -like 'POSLog*' -and $t.Substring([math]::Max(0, $t.LastIndexOf('Invio richiesta di pagamento'))) -match 'Answer String:\s*\d{8}0V\d\d') { $b.Valuta = $true }   # l ultimo pagamento ha avuto un esito con il cambio valuta
             $out.Add('===== ' + $f.FullName + ' (modificato alle ' + $f.LastWriteTime.ToString('HH:mm:ss') + ') =====')
-            foreach ($r in @($t -split "`r?`n" | Select-Object -Last 80)) { $out.Add((($r -replace '(?i)(password|passwd|pwd|secret|token)("?\s*[=:]\s*"?)[^;,\s"]+', '$1$2***') -replace '\b(\d{6})\d{5,9}(\d{4})\b', '$1*****$2')) }
+            foreach ($r in @($t.TrimEnd() -split "`r?`n" | Select-Object -Last 80)) { $out.Add((($r.TrimEnd() -replace '(?i)(password|passwd|pwd|secret|token)("?\s*[=:]\s*"?)[^;,\s"]+', '$1$2***') -replace '\b(\d{6})\d{5,9}(\d{4})\b', '$1*****$2')) }
             $out.Add('')
         } catch { }
     }
@@ -5935,6 +5943,7 @@ function Cronologia($s, $b, $fine) {
 }
 # una riga per chi gestisce il negozio
 function CosaFare($colpa) {
+    if ($colpa -like '*CAMBIO VALUTA') { return 'chiedi alla banca del POS di disattivare il DCC (cambio valuta) su questo terminale: senza, il POS manda sempre l esito normale. A TeamSystem chiedi di leggere anche l esito con il cambio valuta (nel protocollo 17 ha il codice V invece di E), e manda il file dell opzione 4, poi 4.' }
     if ($colpa -like 'TS RETAIL*') { return 'manda a TeamSystem il file che si crea con l opzione 4, poi 4: dentro c e l ora esatta e quello che serve a loro.' }
     if ($colpa -like 'RETE*') { return 'guarda se l apparecchio e acceso e se il cavo di rete e attaccato, anche allo switch. Se ha cambiato IP correggilo: opzione 3, poi 2.' }
     if ($colpa -like '*ESITO NON ARRIVATO') { return 'chiama l assistenza del POS e di loro data e ora: il terminale ha finito ma l esito non e arrivato alla cassa. Guarda anche se il display del POS chiede ancora qualcosa (per esempio la seconda copia). A TeamSystem chiedi un tempo massimo di attesa e la richiesta dell ultimo esito al POS: nel protocollo 17 dei POS c e gia (comando G).' }
@@ -5955,7 +5964,9 @@ function ScriviRapporto($s, $b) {
     $r.Add('CAUSA PROBABILE: ' + $b.Verd.Colpa)
     $r.Add('Perche: ' + $b.Verd.Perche)
     $fn = Join-Path $b.Cart 'nota.txt'; if (Test-Path -LiteralPath $fn) { $r.Add('Chi era alla cassa dice: ' + ((@(Get-Content -LiteralPath $fn -Encoding UTF8)) -join ' ')) }
-    $x = CosaFare $b.Verd.Colpa; if ($x) { $r.Add('Cosa fare: ' + $x) }
+    $x = CosaFare $b.Verd.Colpa
+    if ($b.Verd.Colpa -like 'POS*' -and $b.Dove -and $b.Dove.Punto -match 'waitAnswer' -and $x -notmatch 'TeamSystem') { $x += ' Manda anche a TeamSystem il file che si crea con l opzione 4, poi 4: senza un tempo massimo la cassa resta ferma ogni volta che un messaggio del POS si perde.' }
+    if ($x) { $r.Add('Cosa fare: ' + $x) }
     $r.Add('')
     $r.Add('Negozio:      ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME + '    (utente ' + $env:USERNAME + ')')
     $r.Add('Cosa:         ' + $b.Motivo)
@@ -5997,7 +6008,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Valuta = $false; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -6325,13 +6336,17 @@ function ApriCome($i) {
     if ($p) { RegScrivi ('riaperto ' + $i.Nome + $(if ([RegFilm]::Elevato($p.Handle) -ne $i.Elev) { ' (ma con altri permessi di prima)' } else { '' })) } else { RegScrivi ('non riesco a riaprire ' + $i.Nome) }
     $p
 }
+# il collegamento con il POS che TS Retail tiene ancora aperto: c e solo durante un pagamento
+function PosAperto($id) { @([RegNet]::Situazione() | Where-Object { $_.Pid -eq $id -and $_.Stato -in 5, 8 -and $_.Out -gt 0 -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' } | Sort-Object Richiesta) | Select-Object -Last 1 }
 # per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando
 function ScriviAdesso($s) {
     $r = '0|||0|||'
     if ($s -and $s.Apri -and -not $s.P.HasExited) {
-        $x = [RegVita]::Leggi([uint32]$s.P.Id); $bl = $x -and $x.Bloccata; $chi = ''
-        if ($s.B -and (AttesaCliente $s.B)) { $chi = $(if ($s.B.Attesa) { '"' + $s.B.Attesa.Nome + '" dalle ' + (OraDi $s.B.Attesa.Dal) } else { 'la cassa automatica' }) }
-        $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi, $(if (@($aperte.Values | Where-Object { $_.Apri }).Count -gt 1) { [string]$s.Titolo -replace '[|\r\n]', ' ' } else { '' }), $(if ($chi -and $s.B.Attesa) { $s.B.Attesa.Tipo } else { '' })) -join '|'   # (il titolo della finestra solo se ce ne sono due aperti)
+        $x = [RegVita]::Leggi([uint32]$s.P.Id); $bl = $x -and $x.Bloccata; $chi = ''; $tipo = ''
+        if ($s.B -and (AttesaCliente $s.B)) { $chi = $(if ($s.B.Attesa) { '"' + $s.B.Attesa.Nome + '" dalle ' + (OraDi $s.B.Attesa.Dal) } else { 'la cassa automatica' }); if ($s.B.Attesa) { $tipo = $s.B.Attesa.Tipo } }
+        # il POS ha gia risposto, ma TS Retail e fermo con quel collegamento ancora aperto: si sblocca allo stesso modo
+        elseif ($bl) { $c = PosAperto $s.P.Id; if ($c) { $chi = '"' + (ChiE $c.Ip $c.Porta).Nome + '" dalle ' + (OraDi $c.Richiesta); $tipo = 'POS' } }
+        $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi, $(if (@($aperte.Values | Where-Object { $_.Apri }).Count -gt 1) { [string]$s.Titolo -replace '[|\r\n]', ' ' } else { '' }), $tipo) -join '|'   # (il titolo della finestra solo se ce ne sono due aperti)
     }
     Set-Content -LiteralPath $fileAdesso -Value $r -Encoding UTF8
 }
@@ -6364,7 +6379,7 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     # e fermo e ha un collegamento aperto con il POS (che ha gia finito, o e spento): prima stacco solo quello. TS Retail riceve un errore di rete, come se il cavo del POS si togliesse per un attimo, e di solito riparte con la vendita ancora aperta
     $pc = $null
     if ($bl -and $asp) { if ($b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE') { $pc = $b.Attesa } }
-    elseif ($bl) { $pc = @([RegNet]::Situazione() | Where-Object { $_.Pid -eq $id -and $_.Stato -in 5, 8 -and $_.Out -gt 0 -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' } | Sort-Object Richiesta) | Select-Object -Last 1 }
+    elseif ($bl) { $pc = PosAperto $id }
     if ($pc) {
         $nome = (ChiE $pc.Ip $pc.Porta).Nome
         $riparte = { param($sec) $f = (Get-Date).AddSeconds($sec); $no = $true; while ($no -and (Get-Date) -lt $f -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }; -not $no -and -not $s.P.HasExited }
