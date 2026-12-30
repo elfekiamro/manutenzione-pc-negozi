@@ -69,6 +69,13 @@ class Cassa : Form {
     P("Contanti", () => { Stampa("127.0.0.61"); t.Text = "contanti " + DateTime.Now.Ticks; });
     P("Chiude piano", () => { chiudePiano = true; Close(); });
     P("Chiusa da Windows", () => { Thread.Sleep(9000); Environment.Exit(unchecked((int)0xCFFFFFFF)); });
+    // un database che accetta il collegamento e poi non risponde piu, senza passare dalla rete (come SQL sullo stesso PC)
+    P("Database fermo", () => {
+      var tubo = new System.IO.Pipes.NamedPipeServerStream("dbfinto", System.IO.Pipes.PipeDirection.InOut, 9, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous, 8192, 8192); tubo.BeginWaitForConnection(x => { }, null);
+      try { using (var c = new System.Data.SqlClient.SqlConnection(@"Server=np:\\.\pipe\dbfinto;Database=x;Integrated Security=true;Connect Timeout=" + sec)) c.Open(); } catch { } tubo.Dispose(); t.Text = "database ok " + DateTime.Now.Ticks;
+    });
+    // la casella in alto diventa una password e ci si scrive toccando i pulsanti
+    P("Password", () => { t.UseSystemPasswordChar = !t.UseSystemPasswordChar; t.Focus(); });
   }
   // come i programmi fatti in Delphi: una finestra visibile di 0 x 0 punti possiede quella vera; e il display del cliente sta in un altro thread, sempre sopra
   static Form display;

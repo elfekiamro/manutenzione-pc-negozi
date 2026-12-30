@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-1"
+set "VERSIONE=30/12/2026-2"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -1224,7 +1224,7 @@ function InviaEmail($cfg, $a, $oggetto, $testo, $allegato, $tentativi) {
             $m.Body = $testo
             $m.BodyEncoding = [Text.Encoding]::UTF8
             $m.BodyTransferEncoding = [System.Net.Mime.TransferEncoding]::Base64
-            if ($allegato -and (Test-Path -LiteralPath $allegato)) { $m.Attachments.Add((New-Object System.Net.Mail.Attachment($allegato))) }
+            foreach ($x in @($allegato)) { if ($x -and (Test-Path -LiteralPath $x)) { $m.Attachments.Add((New-Object System.Net.Mail.Attachment($x))) } }
             $s = New-Object System.Net.Mail.SmtpClient('smtp.gmail.com', 587)
             $s.EnableSsl = $true
             $s.Timeout = 60000
@@ -1395,7 +1395,7 @@ function RiepilogoProblemi {
         $ok = $true
         if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $fu) 'senza_attesa.txt'))) { Start-Sleep -Seconds (Get-Random -Minimum 0 -Maximum 480) }   # ogni PC in un momento diverso (il file serve solo per i test)
         for ($n = 0; $n -lt [math]::Min($seri.Count, 60) -and $ok; $n += 6) {
-            $righe = @($seri | Select-Object -Skip $n -First 6 | ForEach-Object { $te = $_.Testo; if ($te.Length -gt 260) { $te = $te.Substring(0, 260) + '...' }; , @($_.Quando.ToString('yyyy-MM-dd HH:mm:ss'), $_.Tipo, [string]$_.Sec, $_.Colpa, $te, $_.Cartella) })
+            $righe = @($seri | Select-Object -Skip $n -First 6 | ForEach-Object { $te = $_.Testo; if ($te.Length -gt 260) { $k = $te.IndexOf('Era nella funzione'); $co = $(if ($k -gt 0 -and $te.Length - $k -lt 180) { $te.Substring($k) } else { '' }); $te = $te.Substring(0, 256 - $co.Length) + '... ' + $co }; , @($_.Quando.ToString('yyyy-MM-dd HH:mm:ss'), $_.Tipo, [string]$_.Sec, $_.Colpa, $te, $_.Cartella) })
             # di notte chiamano tutti i PC insieme: se Google fa aspettare riprovo, se lo script e vecchio no
             for ($k = 0; $k -lt 4; $k++) {
                 $q = ChiamaGoogle (@{ tipo = 'problemi'; pc = $env:COMPUTERNAME; negozio = (NomeNegozio); dati = (ConvertTo-Json -InputObject $righe -Compress -Depth 3) }) 60
@@ -2488,6 +2488,12 @@ function RiassuntoProblemi($lista) {
         $colpe = @($g.Group | Group-Object Colpa | Sort-Object Count -Descending | ForEach-Object { $_.Name + ' ' + $_.Count }) -join ', '
         $g.Name + ': ' + $g.Count + '   (' + $colpe + ')'
     }
+    FunzioniFerme $lista
+}
+# in quali funzioni di TS Retail si e fermato, e quante volte (lo scrive il registratore)
+function FunzioniFerme($lista) {
+    $f = @(foreach ($p in $lista) { if ([string]$p.Testo -match '[Nn]ella funzione (\S+?):|\(funzione (\S+?)\)') { $(if ($Matches[1]) { $Matches[1] } else { $Matches[2] }) } })
+    if ($f.Count) { 'Dove si ferma TS Retail (funzioni del programma): ' + (@($f | Group-Object | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count + $(if ($_.Count -eq 1) { ' volta' } else { ' volte' }) }) -join ', ') }
 }
 function RigaProblema($p) { $p.Quando.ToString('dd/MM HH:mm:ss') + '  ' + $p.Tipo + $(if ($p.Sec -gt 0) { ' ' + $p.Sec + ' s' } else { '' }) + '  [' + $p.Colpa + ']  ' + $p.Testo }
 # --- Firewall: regole che bloccano la cassa e dispositivi del negozio ---
@@ -4081,11 +4087,13 @@ function PerAssistenza {
     $tm = $tmp + 'm'; $dmp = @(); $spazio = 15MB; $senzaFoto = 0
     foreach ($b in @($blocchi | Sort-Object @{ Expression = { Test-Path -LiteralPath (Join-Path $_.FullName 'importante.txt') }; Descending = $true }, @{ Expression = 'Name'; Descending = $true })) {
         $c = Join-Path $tmp $b.Name; New-Item -ItemType Directory -Force -Path $c | Out-Null
+        $manca = 0
         foreach ($f in @(Get-ChildItem -LiteralPath $b.FullName -File)) {
             if ($f.Extension -eq '.dmp') { $dmp += $f; New-Item -ItemType Directory -Force -Path (Join-Path $tm $b.Name) | Out-Null; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $tm $b.Name) }
-            elseif ($f.Extension -eq '.jpg' -and $f.Length -gt $spazio) { $senzaFoto++ }
+            elseif ($f.Extension -eq '.jpg' -and $f.Length -gt $spazio) { $manca = 1 }
             else { if ($f.Extension -eq '.jpg') { $spazio -= $f.Length }; Copy-Item -LiteralPath $f.FullName -Destination $c }
         }
+        $senzaFoto += $manca
     }
     Copy-Item -LiteralPath $log -Destination $tmp -Force
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
@@ -4096,6 +4104,8 @@ function PerAssistenza {
         '  RAPPORTO.txt       prima riga la causa probabile, poi tutto in ordine di tempo: cosa e stato toccato, cosa e stato mandato e ricevuto da POS,',
         '                     stampante fiscale, Paypod e database (ora, numero di byte), stato del programma e del PC',
         '  schermo.jpg        lo schermo in quel momento',
+        '  tocchi_prima.jpg   lo schermo a ogni tocco prima del problema (cerchio rosso = dove hanno toccato)',
+        '  dove_era_fermo.txt le funzioni .NET di TS Retail aperte durante il blocco, thread per thread',
         '  log_programma.txt  le ultime righe dei registri di TS Retail in quel momento',
         $(if ($senzaFoto) { '  Per tenere piccolo questo file mancano le foto di ' + $senzaFoto + ' problemi piu vecchi: sono sul PC.' } else { '' }),
         $(if ($dmp.Count) { '  La copia della memoria di TS Retail durante il blocco (per chi lo programma) e in un file a parte: chiedetela, e grande.' } else { '' }), $ver) | Where-Object { $_ -ne $null }
@@ -4273,7 +4283,7 @@ public static class RegW {
   }
   // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano, 5 = segnalazione, 6 = tocco sullo schermo
   static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
-    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); long q = DateTime.Now.Ticks; RegNome.Chiedi(q, d.pt); Coda.Enqueue(new long[] { q, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); long q = DateTime.Now.Ticks; if (!RegNome.Segreto(q)) { RegNome.Chiedi(q, d.pt); RegFilm.Chiedi(q, d.pt); } Coda.Enqueue(new long[] { q, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
     return CallNextHookEx(hm, n, w, l);
   }
   static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
@@ -4388,6 +4398,17 @@ public static class RegNome {
     return n.Length > 0 ? t + " \"" + n + "\"" : "";
   }
   static void Lavora() { foreach (var x in coda.GetConsumingEnumerable()) { try { string s = Leggi(x[1], x[2]); if (s.Length > 0) Nomi[x[0]] = s; } catch { } } }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int Dim; public uint F; public IntPtr Attiva, Fuoco, Cattura, Menu, Sposta, Cursore; public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GTI g);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int i);
+  // stanno scrivendo in una casella password (codice dell operatore)? Allora non salvo ne il nome del tasto ne la foto
+  public static bool Segreto(long quando) {
+    try {
+      var g = new GTI(); g.Dim = Marshal.SizeOf(typeof(GTI)); if (!GetGUIThreadInfo(0, ref g) || g.Fuoco == IntPtr.Zero || (GetWindowLong(g.Fuoco, -16) & 0x20) == 0) return false;
+      var c = new StringBuilder(100); GetClassName(g.Fuoco, c, 100); if (!c.ToString().ToLower().Contains("edit")) return false;
+      Nomi[quando] = "(stava scrivendo una password: non registro quale tasto)"; return true;
+    } catch { return false; }
+  }
   // chiamato dal tocco: deve essere velocissimo
   public static void Chiedi(long quando, RegW.PT p) {
     try {
@@ -4849,9 +4870,59 @@ public static class RegPasso {
   }
   public static Fatto[] Fatti(DateTime da, DateTime a) { lock (fatti) { var l = new List<Fatto>(); foreach (var f in fatti) if (f.T >= da && f.T <= a) l.Add(f); return l.ToArray(); } }
 }
+// Una foto dello schermo a ogni tocco sulla cassa, un attimo prima che il programma risponda: le ultime 40, piccole, solo in memoria. Se c e un problema diventano tocchi_prima.jpg
+public static class RegFilm {
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern int SetStretchBltMode(IntPtr dc, int m);
+  [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int sw, int sh, uint op);
+  [DllImport("kernel32.dll")] static extern bool IsWow64Process(IntPtr h, out bool w);
+  public static bool A32(IntPtr processo) { bool w; return IsWow64Process(processo, out w) && w; }   // il programma e a 32 bit?
+  class Foto { public long Id; public int L, A; public byte[] Jpg; }
+  static List<Foto> foto = new List<Foto>(); static ConcurrentQueue<long[]> chieste = new ConcurrentQueue<long[]>(); static AutoResetEvent via = new AutoResetEvent(false);
+  public static HashSet<uint> Pids = new HashSet<uint>(); static DateTime ultima = DateTime.MinValue; static System.Drawing.Imaging.ImageCodecInfo jpg;
+  // dal gancio del mouse: deve tornare subito
+  public static void Chiedi(long id, RegW.PT p) { if (chieste.Count < 3) { chieste.Enqueue(new long[] { id, p.X, p.Y }); via.Set(); } }
+  public static void Avvia() {
+    foreach (var c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
+    var t = new Thread(() => { while (true) { via.WaitOne(); long[] x; while (chieste.TryDequeue(out x)) { try { Scatta(x); } catch { } } } }); t.IsBackground = true; t.Start();
+  }
+  static void Salva(System.Drawing.Bitmap b, System.IO.Stream s, long q) { var p = new System.Drawing.Imaging.EncoderParameters(1); p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q); b.Save(s, jpg, p); }
+  static void Scatta(long[] x) {
+    var ora = DateTime.Now; if ((ora - ultima).TotalMilliseconds < 300 || (ora.Ticks - x[0]) / 10000 > 600) return;   // tocchi troppo vicini, o la foto arriverebbe tardi
+    RegW.PT q; q.X = (int)x[1]; q.Y = (int)x[2]; if (!Pids.Contains(RegW.Pid(RegW.WindowFromPoint(q)))) return;   // solo i programmi della cassa
+    ultima = ora; var s = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(q.X, q.Y)).Bounds; int w = Math.Min(720, s.Width), h = s.Height * w / s.Width;
+    using (var b = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+      using (var g = System.Drawing.Graphics.FromImage(b)) {
+        IntPtr d = g.GetHdc(), sc = GetDC(IntPtr.Zero); SetStretchBltMode(d, 4); bool ok = StretchBlt(d, 0, 0, w, h, sc, s.X, s.Y, s.Width, s.Height, 0x00CC0020); ReleaseDC(IntPtr.Zero, sc); g.ReleaseHdc(d); if (!ok) return;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; float fx = (q.X - s.X) * (float)w / s.Width, fy = (q.Y - s.Y) * (float)h / s.Height;
+        using (var p = new System.Drawing.Pen(System.Drawing.Color.Red, 3)) g.DrawEllipse(p, fx - 16, fy - 16, 32, 32);
+      }
+      using (var m = new System.IO.MemoryStream()) { Salva(b, m, 60L); lock (foto) { foto.Add(new Foto { Id = x[0], L = w, A = h, Jpg = m.ToArray() }); if (foto.Count > 40) foto.RemoveAt(0); } }
+    }
+  }
+  // gli ultimi tocchi fotografati tra due momenti (il numero di un tocco e la sua ora)
+  public static long[] Scegli(DateTime da, DateTime a, int quanti) { var l = new List<long>(); lock (foto) foreach (var f in foto) if (f.Id >= da.Ticks && f.Id <= a.Ticks) l.Add(f.Id); if (l.Count > quanti) l.RemoveRange(0, l.Count - quanti); return l.ToArray(); }
+  // tutte in una sola immagine, 3 per riga, con sotto l ora e il nome del pulsante
+  public static bool Componi(string file, long[] id, string[] scritte) {
+    var l = new List<Foto>(); lock (foto) foreach (long i in id) { var f = foto.Find(y => y.Id == i); if (f != null) l.Add(f); } if (l.Count == 0) return false;
+    int w = 0, h = 0; foreach (var f in l) { w = Math.Max(w, f.L); h = Math.Max(h, f.A); } int col = Math.Min(3, l.Count), righe = (l.Count + col - 1) / col, alto = h + 30;
+    using (var b = new System.Drawing.Bitmap(col * (w + 6), righe * alto, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+      using (var g = System.Drawing.Graphics.FromImage(b)) using (var fn = new System.Drawing.Font("Segoe UI", 11, System.Drawing.FontStyle.Bold)) {
+        g.Clear(System.Drawing.Color.FromArgb(40, 40, 40));
+        for (int k = 0; k < l.Count; k++) {
+          int x = k % col * (w + 6), y = k / col * alto; using (var m = new System.IO.MemoryStream(l[k].Jpg)) using (var i = System.Drawing.Image.FromStream(m)) g.DrawImage(i, x, y + 26, l[k].L, l[k].A);
+          int n = Array.IndexOf(id, l[k].Id); g.DrawString((k + 1) + ")  " + (n >= 0 && n < scritte.Length ? scritte[n] : ""), fn, System.Drawing.Brushes.White, new System.Drawing.RectangleF(x + 4, y + 3, w - 8, 21));
+        }
+      }
+      using (var s = System.IO.File.Create(file)) Salva(b, s, 60L);
+    }
+    return true;
+  }
+}
 '@
     [void][RegW]::SetProcessDPIAware()
-    [RegNome]::Avvia(); [RegW]::Avvia()
+    [RegNome]::Avvia(); [RegFilm]::Avvia(); [RegW]::Avvia()
     # pulsante "!" sullo schermo (per toglierlo: file pulsante_no.txt nella cartella blocchi)
     if (-not (Test-Path -LiteralPath (Join-Path $dir 'pulsante_no.txt'))) { [PulsanteBlocco]::Avvia((Join-Path $dir 'pulsante_posizione.txt')) }
     $nomi = @{ 13 = 'INVIO'; 27 = 'ESC'; 9 = 'TAB'; 8 = 'CANCELLA'; 46 = 'CANC'; 32 = 'SPAZIO'; 37 = 'SINISTRA'; 38 = 'SU'; 39 = 'DESTRA'; 40 = 'GIU'; 33 = 'PAG SU'; 34 = 'PAG GIU'; 107 = '+ (tastierino)'; 109 = '- (tastierino)'; 106 = '* (tastierino)'; 111 = '/ (tastierino)'; 18 = 'ALT'; 164 = 'ALT'; 165 = 'ALT GR'; 91 = 'WINDOWS' }
@@ -5149,6 +5220,7 @@ function Verdetto($s, $b) {
     # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando
     if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
     $null = ConFpMate $s $b $r   # lo scontrino passa da EpsonFpMate?
+    $null = ConPila $s $b $r   # dove era fermo, dentro il programma
     $r
 }
 function VerdettoBase($s, $b) {
@@ -5264,6 +5336,150 @@ function VerdettoBase($s, $b) {
     $r
 }
 
+# --- Dove e fermo TS Retail: le funzioni aperte dentro il programma ---
+# TS Retail e un programma .NET: con una libreria di Microsoft (ClrMD) leggo dalla sua memoria, senza fermarlo, quale funzione sta eseguendo il thread della finestra.
+# E la cosa che serve a chi lo programma. Lo fa un altro processo, a 32 o 64 bit come il programma
+$pilaDll = Join-Path $dir 'Microsoft.Diagnostics.Runtime.dll'; $pilaHash = '1F8B333DBE4C9EC7D70FEBF159962C7FD7424C870B4CF63532B7F73563316B6D'; $pilaProva = $null
+function PilaBuona($f = $pilaDll) { (Test-Path -LiteralPath $f) -and (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -eq $pilaHash }
+# la scarica un altro processo: se Internet e lento il registratore non deve fermarsi ad aspettare. Al massimo una prova all ora
+function ChiediPila {
+    if ((Test-Path -LiteralPath $pilaDll) -or ($script:pilaProva -and ((Get-Date) - $script:pilaProva).TotalMinutes -lt 60)) { return }
+    $script:pilaProva = Get-Date
+    Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'libreria') -WindowStyle Hidden
+}
+function ScaricaPila {
+    if (PilaBuona) { return }
+    $zf = Join-Path $dir 'pila.zip'; $nf = $pilaDll + '.tmp'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Diagnostics.Runtime/1.1.142101' -OutFile $zf -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $za = [IO.Compression.ZipFile]::OpenRead($zf); $e = $za.Entries | Where-Object { $_.FullName -eq 'lib/net45/Microsoft.Diagnostics.Runtime.dll' } | Select-Object -First 1
+        if ($e) { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $nf, $true) }; $za.Dispose()
+        if (PilaBuona $nf) { Move-Item -LiteralPath $nf -Destination $pilaDll -Force; RegScrivi 'libreria per leggere dove si ferma TS Retail: pronta' } else { RegScrivi 'libreria per leggere dove si ferma TS Retail: non e quella giusta, eliminata' }
+    } catch { RegScrivi ('libreria per leggere dove si ferma TS Retail: non scaricata (Internet?): ' + $_.Exception.Message) }
+    Remove-Item -LiteralPath $zf, $nf -Force
+}
+# il file dove sta una funzione: vuoto se e di Windows o .NET, ? se non si sa. (In NativeImages Windows tiene gia compilati anche altri programmi)
+function DiChi($m) {
+    if (-not $m) { return '?' }
+    $n = [IO.Path]::GetFileName($m) -replace '\.ni\.(dll|exe)$', '.$1'
+    if ($m -like ($env:SystemRoot + '\*') -and $n -match '^(mscorlib|System|Microsoft|Windows|Presentation|UIAutomation|Accessibility|SMDiagnostics|CustomMarshalers)') { '' } else { $n }
+}
+# (nell altro processo) tutte le funzioni aperte, thread per thread
+function ScriviPila($id, $tid, $file) {
+    $r = New-Object System.Collections.Generic.List[string]; $dt = $null
+    try {
+        if (-not (PilaBuona)) { Remove-Item -LiteralPath $pilaDll -Force; throw 'libreria rovinata, la riscarico' }
+        [void][Reflection.Assembly]::LoadFrom($pilaDll)
+        $dt = [Microsoft.Diagnostics.Runtime.DataTarget]::AttachToProcess([int]$id, [uint32]3000, [Microsoft.Diagnostics.Runtime.AttachFlag]::Passive)
+        if (-not $dt.ClrVersions.Count) { throw 'non e un programma .NET' }
+        $rt = $dt.ClrVersions[0].CreateRuntime(); $r.Add('V|' + $dt.ClrVersions[0].Version); $tutti = @($rt.Threads | Where-Object { $_.IsAlive })
+        foreach ($t in @($tutti | Where-Object { $_.OSThreadId -eq [uint32]$tid }) + @($tutti | Where-Object { $_.OSThreadId -ne [uint32]$tid })) {
+            $f = @(); try { $f = @(foreach ($x in $t.StackTrace) { if ([string]$x.Kind -eq 'ManagedMethod') { $d = [string]$x.DisplayString; if ($d -and $d -notlike 'DomainBoundILStubClass*') { (DiChi ([string]$x.Method.Type.Module.FileName)) + '|' + $d } } }) } catch { }
+            if ($t.OSThreadId -eq [uint32]$tid) { $r.Add('O|' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')); if (-not $f.Count) { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') } }
+            if ($f.Count) { $r.Add('T|' + $t.OSThreadId + $(if ($t.OSThreadId -eq [uint32]$tid) { '|finestra' } else { '|' })); foreach ($d in $f | Select-Object -First 80) { $r.Add('F|' + $d) } }
+        }
+    } catch { $r.Add('E|' + $_.Exception.Message) }
+    if ($dt) { $dt.Dispose() }
+    [IO.File]::WriteAllLines($file + '.x', $r.ToArray()); Move-Item -LiteralPath ($file + '.x') -Destination $file -Force
+}
+# durante il blocco: fino a 3 letture, per vedere se resta nello stesso punto
+function AvviaPila($s, $b) {
+    if (-not $b.Cart -or $b.Fine -or $b.Pile.Count -ge 3 -or -not $s.P -or $s.P.HasExited -or -not (Test-Path -LiteralPath $pilaDll)) { return }
+    if ($b.Pile.Count) { $u = $b.Pile[-1]; if (-not $u.P.HasExited -or ((Get-Date) - $u.T).TotalSeconds -lt $(if ($b.Pile.Count -eq 1) { 7 } else { 20 })) { return } }
+    $x = [RegVita]::Leggi([uint32]$s.P.Id); $h = $(if ($x) { $x.H } else { [RegFin]::Principali()[[uint32]$s.P.Id] }); if (-not $h) { return }
+    $ps = Join-Path $env:SystemRoot ($(if ([RegFilm]::A32($s.P.Handle)) { 'SysWOW64' } else { 'System32' }) + '\WindowsPowerShell\v1.0\powershell.exe')
+    $f = Join-Path $b.Cart ('pila' + ($b.Pile.Count + 1) + '.tmp')
+    $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'pila', [string]$s.P.Id, [string][RegFin]::Una($h).Thread, ('"' + $f + '"')) -WindowStyle Hidden -PassThru
+    if ($p) { $null = $p.Handle; $b.Pile += @{ T = (Get-Date); P = $p; F = $f; Letta = $null } }
+}
+# quello che hanno letto: le letture fatte quando il blocco era gia finito non servono
+function LeggiPile($b) {
+    foreach ($q in $b.Pile) {
+        if ($q.Letta -or -not (Test-Path -LiteralPath $q.F)) { continue }
+        $r = @{ Ora = $null; Fin = @(); Altri = @(); Errore = '' }; $t = $null
+        foreach ($l in [IO.File]::ReadAllLines($q.F)) {
+            $c = $l.Substring(0, 1); $v = $l.Substring([math]::Min(2, $l.Length))
+            if ($c -eq 'O') { $r.Ora = [datetime]::ParseExact($v, 'yyyy-MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) }
+            elseif ($c -eq 'E') { $r.Errore = $v }
+            elseif ($c -eq 'T') { $t = @{ Id = ($v -split '\|')[0]; Fin = $v -like '*|finestra'; F = New-Object System.Collections.Generic.List[string] }; if (-not $t.Fin) { $r.Altri += $t } }
+            elseif ($c -eq 'F' -and $t) { $t.F.Add($v); if ($t.Fin) { $r.Fin = $t.F } }   # file del programma (vuoto se e di Windows o .NET)|funzione
+        }
+        $q.Letta = $r
+    }
+    @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Fin.Count -and $_.Letta.Ora -and (-not $b.Fine -or $_.Letta.Ora -le $b.Fine) } | ForEach-Object { $_.Letta })
+}
+$cornice = '^\||^(System|Microsoft|DevExpress|Infragistics|Telerik)\.[^|]*\||\|(System|Microsoft|MS|DevExpress|DynamicClass)\.'   # Windows, .NET e le librerie dei componenti: la prima funzione che non e qui dentro e di TS Retail
+function Corta($f) { ($f -replace '^[^|]*\|', '') -replace '\(.*$', '' }
+function InChiaro($f) { $c = $f -split '\|', 2; $c[1] + $(if ($c[0] -and $c[0] -ne '?') { '   [' + $c[0] + ']' } else { '' }) }
+# la prima funzione di TS Retail, e che cosa stava facendo in quel momento
+function PuntoPila($fr) {
+    $sopra = @(); $punto = ''; foreach ($f in $fr) { if ($f -notmatch $cornice) { $punto = $f; break }; $sopra += Corta $f }
+    $t = $sopra -join "`n"
+    $cosa = $(
+        if ($t -match 'MessageBox|ShowDialog|Application\.RunDialog|ShowPopup') { 'aveva una finestra aperta e aspettava una risposta' }
+        elseif ($t -match '(?m)Application\.Run$') { 'libero' }
+        elseif ($t -match 'SqlClient|SNINative') { 'aspettava il database' }
+        elseif ($t -match 'DevExpress\.Xpo') { 'preparava i dati letti dal database' }
+        elseif ($t -match 'System\.Net\.') { 'aspettava una risposta dalla rete' }
+        elseif ($t -match 'System\.IO\.Ports') { 'aspettava una porta seriale' }
+        elseif ($t -match 'Diagnostics\.Process\.') { 'aspettava un altro programma' }
+        elseif ($t -match 'Thread\.Sleep') { 'era in pausa, in un attesa scritta nel programma' }
+        elseif ($t -match 'Threading\.(Monitor|WaitHandle|ManualResetEvent|SemaphoreSlim|Tasks\.|Thread\.Join|SpinWait|ReaderWriter)|Control\.(MarshaledInvoke|Invoke|WaitForWaitHandle)') { 'aspettava un altro suo lavoro, in un altro thread' }
+        elseif ($t -match 'System\.IO\.|Win32Native') { 'lavorava su un file' }
+        elseif ($t -match 'System\.Drawing|DevExpress\.(XtraGrid|XtraEditors|Utils\.Drawing|Skins)|Paint') { 'disegnava lo schermo' }
+        elseif ($t -match 'InteropServices') { 'era dentro un componente esterno' }
+        else { 'stava lavorando' })
+    @{ Punto = $punto; Cosa = $cosa; Sopra = $sopra }
+}
+# la lettura che conta (l ultima durante il blocco) e se il punto era sempre lo stesso
+function DovePila($b) {
+    $l = @(LeggiPile $b); if (-not $l.Count) { return }
+    $x = @($l | Where-Object { (PuntoPila $_.Fin).Cosa -ne 'libero' }); if ($x.Count) { $l = $x }   # libero = in quel momento era gia ripartito
+    $u = $l[-1]; $p = PuntoPila $u.Fin; if ($p.Cosa -eq 'libero') { $p.Punto = ''; $p.Cosa = 'non faceva niente, aspettava che toccassero' }
+    $uguali = @($l | Where-Object { (@($_.Fin) -join '|') -eq (@($u.Fin) -join '|') }).Count -eq $l.Count
+    @{ Punto = $p.Punto; Cosa = $p.Cosa; Fin = $u.Fin; Altri = $u.Altri; Ore = @($l | ForEach-Object { OraDi $_.Ora }); Uguali = $uguali; Quante = $l.Count }
+}
+# nel verdetto: solo quando la colpa e del programma. Se era fermo dentro una richiesta al database, la colpa e quella
+function ConPila($s, $b, $r) {
+    $b.Dove = DovePila $b; $d = $b.Dove
+    if (-not $d -or -not $d.Punto -or $r.Normale -or $b.Crash -or $r.Colpa -notin 'TS RETAIL', 'DA VEDERE', 'PC LENTO', 'PROGRAMMA LOCALE', $s.Etichetta) { return }
+    if ($d.Cosa -eq 'aspettava il database' -and $r.Colpa -eq 'TS RETAIL' -and $b.Tipo -eq 'nr') { $r.Colpa = 'DATABASE'; $r.Perche = 'TS Retail aspettava una risposta dal database (funzione ' + (Corta $d.Punto) + ').' + $r.Pos; return }
+    $r.Perche = $r.Perche.TrimEnd() + $(if ($r.Perche -match '\.\s*$|\)\s*$') { ' ' } else { '. ' }) + 'Era nella funzione ' + (Corta $d.Punto) + ': ' + $d.Cosa + '.'
+}
+# le righe per il rapporto, e il file con tutti i thread
+function RighePila($s, $b) {
+    $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
+    $d = $b.Dove; if (-not $d) { $e = @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Errore }) | Select-Object -First 1; if ($e) { '  non letto: ' + $e.Letta.Errore }; return }
+    '  Letto alle ' + ($d.Ore -join ', ') + $(if ($d.Quante -gt 1) { $(if ($d.Uguali) { ': sempre nello stesso punto' } else { ': il punto cambiava, stava girando in un ciclo o lavorando' }) } else { '' })
+    '  Che cosa faceva: ' + $d.Cosa + $(if ($d.Punto) { ', funzione ' + (InChiaro $d.Punto) } else { '' })
+    '  Le funzioni aperte (la prima e quella che stava eseguendo, chiamata da quella sotto):'
+    foreach ($f in $d.Fin | Select-Object -First 25) { '     ' + (InChiaro $f) }
+    if ($d.Fin.Count -gt 25) { '     ... altre ' + ($d.Fin.Count - 25) }
+    # gli altri lavori aperti di TS Retail
+    $n = 0; foreach ($t in $d.Altri) { $p = PuntoPila $t.F; if (-not $p.Punto -or ++$n -gt 8) { continue }; if ($n -eq 1) { '  Altri lavori aperti di ' + $prog + ':' }; '     ' + (Corta $p.Punto) + ': ' + $p.Cosa }
+}
+function FinePila($b) {
+    foreach ($q in $b.Pile) { if (-not $q.P.HasExited -and -not $q.P.WaitForExit(6000)) { Stop-Process -Id $q.P.Id -Force } }
+    $l = @(LeggiPile $b)
+    if ($l.Count) {
+        $r = @('Dove era fermo il programma durante il blocco: le funzioni .NET aperte, thread per thread (la prima riga e quella che stava eseguendo)', '')
+        foreach ($x in $l) { $r += '===== ' + $x.Ora.ToString('dd/MM/yyyy HH:mm:ss.fff') + ' ====='; $r += 'thread della finestra:'; $r += @($x.Fin | ForEach-Object { '   ' + (InChiaro $_) }); foreach ($t in $x.Altri) { $r += 'thread ' + $t.Id + ':'; $r += @($t.F | ForEach-Object { '   ' + (InChiaro $_) }) }; $r += '' }
+        Set-Content -LiteralPath (Join-Path $b.Cart 'dove_era_fermo.txt') -Value $r -Encoding UTF8
+    }
+    foreach ($q in $b.Pile) { Remove-Item -LiteralPath $q.F, ($q.F + '.x') -Force }
+}
+
+# gli ultimi 12 tocchi prima del problema, una foto per tocco, in una sola immagine. Da i numeri dei tocchi, per scriverli anche nella cronologia
+function SalvaTocchi($cart, $quando) {
+    $id = @([RegFilm]::Scegli($quando.AddMinutes(-3), $quando.AddSeconds(2), 12)); if (-not $id.Count) { return }
+    $att = @{}; foreach ($e in $attivita.ToArray()) { if ($e.Id) { $att[[long]$e.Id] = $e } }
+    $te = @(foreach ($i in $id) { $e = $att[[long]$i]; $n = $(if ($e) { NomeTocco $e } else { '' }); (New-Object DateTime ([long]$i)).ToString('HH:mm:ss') + $(if ($n) { '  ' + $n } else { '' }) })
+    if ([RegFilm]::Componi((Join-Path $cart 'tocchi_prima.jpg'), [long[]]$id, [string[]]$te)) { $id }
+}
+function FotoTocco($b, $e) { $k = $(if ($e.Id -and $b.Tocchi) { [array]::IndexOf([long[]]$b.Tocchi, [long]$e.Id) } else { -1 }); if ($k -ge 0) { ' (foto ' + ($k + 1) + ')' } else { '' } }
+
 # --- raccolta delle prove e rapporto ---
 # registri scritti da TS Retail stesso (solo lettura): ultime righe dei file toccati negli ultimi 15 minuti, senza password e numeri di carta
 $cartLog = $null
@@ -5347,7 +5563,7 @@ function FineDump($b) {
 function Cronologia($s, $b, $fine) {
     $da = $b.Inizio.AddMinutes(-3); $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $v = New-Object System.Collections.Generic.List[object]
-    foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($n = NomeTocco $x) { '  -> ' + $n } else { '' }) }) }
+    foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($n = NomeTocco $x) { '  -> ' + $n } else { '' }) + (FotoTocco $b $x) }) }
     $altri = 0; $fatti = @([RegNet]::Fatti($da, $fine)); $quanti = @{}; $visti = @{}; $saltati = @{}
     # scambi tutti uguali con un apparecchio, almeno 10 volte (TS Retail che chiede lo stato di continuo): i primi 2, gli ultimi 4 e quanti altri. Il resto si vede (se piu di 40: i primi 6 e gli ultimi 30)
     foreach ($f in $fatti) { if (-not $f.Testo) { $k = $f.Ip + '|' + $f.Out + '|' + $f.In; $quanti[$k] = 1 + [int]$quanti[$k] } }
@@ -5408,11 +5624,13 @@ function ScriviRapporto($s, $b) {
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
     $u = UltimaAzione $s $b.Inizio $false
     if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto)' } else { '' })) }
+    if ($b.Dove) { $r.Add('Dentro il programma: ' + $b.Dove.Cosa + $(if ($b.Dove.Punto) { ', nella funzione ' + (Corta $b.Dove.Punto) } else { '' })) }
     $r.Add('Programma:    ' + $s.Nome + $(if ($s.Versione) { ' versione ' + $s.Versione } else { '' }) + '   ' + $s.Path)
     $r.Add('Aperto dalle: ' + $s.Avviato + '    Finestra: ' + $s.Titolo)
     $r.Add(''); $r.Add('--- Cosa e successo, in ordine (3 minuti prima, fino alla fine) ---')
     foreach ($x in @(Cronologia $s $b $fine)) { $r.Add($x) }
     if ([RegNet]::Negato) { $r.Add('  (i byte scambiati non si vedono: questo utente di Windows non e amministratore)') }
+    $x = @(RighePila $s $b); if ($x.Count) { $r.Add(''); $r.Add('--- Dove era fermo, dentro il programma ---'); foreach ($y in $x) { $r.Add($y) } }
     $r.Add(''); $r.Add('--- Il programma durante il blocco ---')
     if ($b.Stato.Count) { foreach ($x in $b.Stato) { $r.Add($x) } } else { $r.Add('programma gia chiuso') }
     if ($b.Modale) { $r.Add('Finestra che aspetta una risposta: ' + $b.Modale) }
@@ -5428,12 +5646,14 @@ function ScriviRapporto($s, $b) {
     if ($b.Eventi.Count) { $r.Add(''); $r.Add('--- Errori di Windows ---'); foreach ($x in $b.Eventi) { $r.Add($x) } }
     $r.Add(''); $r.Add('--- File in questa cartella ---')
     if ($b.Foto) { $r.Add('schermo.jpg: foto dello schermo durante il blocco') }
+    if ($b.Tocchi.Count) { $r.Add('tocchi_prima.jpg: lo schermo a ogni tocco, gli ultimi ' + $b.Tocchi.Count + ' prima del problema (cerchio rosso = dove hanno toccato; il numero e quello scritto nella cronologia)') }
+    if (Test-Path -LiteralPath (Join-Path $b.Cart 'dove_era_fermo.txt')) { $r.Add('dove_era_fermo.txt: le funzioni aperte di tutti i thread del programma, per chi lo ha scritto') }
     if ($b.Log.Count) { $r.Add('log_programma.txt: ultime righe dei registri del programma: ' + ($b.Log -join ', ')) }
     if ($b.Dump) { $r.Add('Copia della memoria: ' + $b.Dump) }
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -5473,7 +5693,8 @@ function CreaCartella($s, $b) {
 }
 function Raccogli($s, $b) {
     if ($b.Raccolto) { return }
-    $b.Raccolto = $true; CreaCartella $s $b
+    $b.Raccolto = $true; CreaCartella $s $b; AvviaPila $s $b
+    $b.Tocchi = @(SalvaTocchi $b.Cart $b.Inizio)
     if ($b.Fine) { FirewallAdesso $b; LogProgramma $b; return }   # gia finito: il resto non serve piu
     if (-not $s.P.HasExited) {
         $s.P.Refresh(); $x = [RegVita]::Leggi([uint32]$s.P.Id)
@@ -5499,7 +5720,7 @@ function Segui($s) {
         if ($sec -lt 40 -and (StaStampando $b)) { return }
         Raccogli $s $b; return
     }
-    CopiaSeServe $s $b
+    AvviaPila $s $b; CopiaSeServe $s $b
 }
 # la copia della memoria: mentre il cliente paga il blocco e normale, solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo. Non se intanto e ripartito
 function CopiaSeServe($s, $b) {
@@ -5511,12 +5732,12 @@ function CopiaSeServe($s, $b) {
     if ($sec -lt 40 -and (StaStampando $b)) { return }
     AvviaDump $s $b
 }
-function Annulla($s) { FineDump $s.B; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }
+function Annulla($s) { FineDump $s.B; if ($s.B.Pile.Count) { FinePila $s.B }; if ($s.B.Cart) { Remove-Item -LiteralPath $s.B.Cart -Recurse -Force }; $s.B = $null }
 function Chiudi($s, $esito, $fine, $testo) {
     $b = $s.B; $b.Fine = $fine; $b.Esito = $esito; $b.FineTesto = $testo
     # gli ultimi dati di rete arrivano con 1-3 secondi di ritardo; senza gli eventi esatti guardo i collegamenti ogni 300 ms: aspetto due giri
     if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) } else { Start-Sleep -Milliseconds 900 }
-    AggiornaAttesa $b
+    AggiornaAttesa $b; if ($b.Pile.Count) { FinePila $b }
     $sec = [int]($fine - $b.Inizio).TotalSeconds
     $v = Verdetto $s $b
     if ($v.Normale -and -not $b.Segnalato) {
@@ -5728,8 +5949,9 @@ function EmailRapporto($cart) {
     if ($c.Count -eq 2 -and $c[0] -eq $oggi) { $n = [int]$c[1] }
     if ($n -ge 10) { return }
     $testo = (Get-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Raw) + "`r`n`r`nCartella sul PC: " + $cart + "`r`nPer l assistenza: Diagnosi (4) > 4 sul PC, oppure l icona 'Blocchi cassa - file per assistenza'."
-    if ($env:REG_EMAIL) { @(('A: ' + $cfg.Avvisi), ('Oggetto: [BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto), $testo) | Add-Content -LiteralPath $env:REG_EMAIL -Encoding UTF8; return }   # solo per i test
-    if (InviaEmail $cfg $cfg.Avvisi ('[BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto) $testo (Join-Path $cart 'schermo.jpg') 2) {
+    $file = @('schermo.jpg', 'tocchi_prima.jpg', 'dove_era_fermo.txt' | ForEach-Object { Join-Path $cart $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($env:REG_EMAIL) { @(('A: ' + $cfg.Avvisi), ('Oggetto: [BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto), $testo, ('Allegati: ' + (@($file | Split-Path -Leaf) -join ', '))) | Add-Content -LiteralPath $env:REG_EMAIL -Encoding UTF8; return }   # solo per i test
+    if (InviaEmail $cfg $cfg.Avvisi ('[BLOCCO CASSA] ' + $cfg.Negozio + ' - ' + $env:COMPUTERNAME + ' - ' + $oggetto) $testo $file 2) {
         @($oggi, [string]($n + 1)) | Set-Content -LiteralPath $fc -Encoding ASCII
     } else { RegScrivi ('Email del blocco non mandata: ' + $script:ErroreEmail) }
 }
@@ -5797,11 +6019,12 @@ function Messaggi {
         New-Item -ItemType Directory -Force -Path $cart | Out-Null
         [IO.File]::WriteAllBytes((Join-Path $cart 'schermo.jpg'), $m.Foto)
         $p = Get-Process -Id $m.Pid; $s = @{ P = $p; Nome = [string]$p.ProcessName; Path = [string]$p.Path; Etichetta = $(if ($p.Path -match $altriRx) { $p.ProcessName.ToUpper() } else { 'TS RETAIL' }) }
-        $b = @{ Inizio = $m.Quando; Motivo = ('MESSAGGIO DI ERRORE: ' + $breve); Fine = $null; Cart = $cart }
+        $b = @{ Inizio = $m.Quando; Motivo = ('MESSAGGIO DI ERRORE: ' + $breve); Fine = $null; Cart = $cart; Tocchi = @(SalvaTocchi $cart $m.Quando) }
         $r = @(('MESSAGGIO DI ERRORE sullo schermo della cassa: ' + $breve), ('Riguarda: ' + $colpa), '', ('Negozio:   ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME), ('Quando:    ' + $m.Quando.ToString('dd/MM/yyyy HH:mm:ss')), ('Programma: ' + $s.Nome + '   ' + $s.Path), ('Pulsanti:  ' + $m.Pulsanti), '', '--- Cosa e successo prima (3 minuti) ---')
         $r += @(Cronologia $s $b $m.Quando.AddSeconds(2)); $r += @('', '--- Apparecchi della cassa in rete (ping) ---')
         foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' })) }
         $ev = @(EventiWindows $s $m.Quando.AddMinutes(-5)); if ($ev.Count) { $r += @('', '--- Errori di Windows ---') + $ev }
+        $r += @('', '--- File in questa cartella ---', 'schermo.jpg: lo schermo con il messaggio'); if ($b.Tocchi.Count) { $r += 'tocchi_prima.jpg: lo schermo a ogni tocco, gli ultimi ' + $b.Tocchi.Count + ' prima del messaggio (cerchio rosso = dove hanno toccato; il numero e quello scritto nella cronologia)' }
         $r | Set-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Encoding UTF8
         LogProgramma $b
         $erroriVisti[$k] = @{ Giorno = $ora.Date; Ultimo = $ora; Volte = 1; Cart = (Split-Path $cart -Leaf) }
@@ -5874,7 +6097,7 @@ function Guarda {
     [RegVita]::Soglia = $sogliaSec; [RegMsg]::Errore = New-Object System.Text.RegularExpressions.Regex $errRx
     if ($env:REG_ETW -notin '0', 'tabella') { [RegEtw]::Avvia() }; [RegNet]::SoloTabella = ($env:REG_ETW -eq 'tabella')
     [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia(); $script:reteDal = Get-Date
-    $null = ProcDump
+    $null = ProcDump; ChiediPila
     Pulisci
     $aperte = @{}; $noti = @{}; $vista = @{}; $ferme = @{ Giorno = $null; Volte = 0 }
     $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''
@@ -5905,7 +6128,7 @@ function Guarda {
                 $ti = [RegFin]::Una($princ1[[uint32]$id]).Titolo; if ($ti) { $aperte[$id].Titolo = $ti }
             }
         }
-        [RegNet]::Pids = $cassa; [RegMsg]::Pids = $cassa; [RegVita]::Pids = $conFin
+        [RegNet]::Pids = $cassa; [RegMsg]::Pids = $cassa; [RegFilm]::Pids = $cassa; [RegVita]::Pids = $conFin
         if ($env:REG_DEBUG -and $giro % 5 -eq 0) { RegScrivi ('debug: cassa ' + (@($aperte.Values | ForEach-Object { $_.Nome + '/' + $_.P.Id }) -join ' ') + ', memoria ' + [math]::Round((Get-Process -Id $PID).WorkingSet64 / 1MB) + ' MB') }
         # Task Manager aperto con la cassa accesa: di solito serve a chiuderla. Preparo le prove adesso, prima che la chiudano
         if ($tm) {
@@ -6003,6 +6226,7 @@ function Guarda {
             ImparaRete; LeggiFpMate
             if ($giro % 300 -eq 0) { foreach ($id in @($noti.Keys)) { if (-not $vivi.ContainsKey($id)) { $noti.Remove($id) } } }
             if ($giro % 150 -eq 0 -or $giro -eq 15) { [RegPc]::LiberaMemoria() }
+            if ($giro % 150 -eq 0 -and -not @($aperte.Values | Where-Object { $_.B }).Count) { ChiediPila }
         }
         Start-Sleep -Milliseconds $(if ([RegNet]::Veloce) { 1000 } else { 2000 })
     }
@@ -6012,6 +6236,8 @@ switch ($modo) {
     'nota' { Nota $false }
     'notasola' { Nota $true }
     'assistenza' { PerAssistenza }
+    'pila' { ScriviPila $args[1] $args[2] $args[3] }
+    'libreria' { ScaricaPila }
     'email' { EmailRapporto ([string]$args[1]) }
     default { Guarda }
 }
