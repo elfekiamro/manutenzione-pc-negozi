@@ -4064,10 +4064,15 @@ function PerAssistenza {
     $tmp = Join-Path $env:TEMP ('blocchi_' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     # le copie della memoria sono grandi: in un file a parte, cosi quello con i rapporti si puo mandare per email
-    $tm = $tmp + 'm'; $dmp = @()
-    foreach ($b in $blocchi) {
+    # le foto: prima quelle dei problemi segnalati o chiusi a mano, poi le piu recenti, fino a 15 MB in tutto
+    $tm = $tmp + 'm'; $dmp = @(); $spazio = 15MB; $senzaFoto = 0
+    foreach ($b in @($blocchi | Sort-Object @{ Expression = { Test-Path -LiteralPath (Join-Path $_.FullName 'importante.txt') }; Descending = $true }, @{ Expression = 'Name'; Descending = $true })) {
         $c = Join-Path $tmp $b.Name; New-Item -ItemType Directory -Force -Path $c | Out-Null
-        foreach ($f in @(Get-ChildItem -LiteralPath $b.FullName -File)) { if ($f.Extension -eq '.dmp') { $dmp += $f; New-Item -ItemType Directory -Force -Path (Join-Path $tm $b.Name) | Out-Null; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $tm $b.Name) } else { Copy-Item -LiteralPath $f.FullName -Destination $c } }
+        foreach ($f in @(Get-ChildItem -LiteralPath $b.FullName -File)) {
+            if ($f.Extension -eq '.dmp') { $dmp += $f; New-Item -ItemType Directory -Force -Path (Join-Path $tm $b.Name) | Out-Null; Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $tm $b.Name) }
+            elseif ($f.Extension -eq '.jpg' -and $f.Length -gt $spazio) { $senzaFoto++ }
+            else { if ($f.Extension -eq '.jpg') { $spazio -= $f.Length }; Copy-Item -LiteralPath $f.FullName -Destination $c }
+        }
     }
     Copy-Item -LiteralPath $log -Destination $tmp -Force
     $fp = FileProblemi; if (Test-Path -LiteralPath $fp) { Copy-Item -LiteralPath $fp -Destination $tmp -Force }
@@ -4079,6 +4084,7 @@ function PerAssistenza {
         '                     stampante fiscale, Paypod e database (ora, numero di byte), stato del programma e del PC',
         '  schermo.jpg        lo schermo in quel momento',
         '  log_programma.txt  le ultime righe dei registri di TS Retail in quel momento',
+        $(if ($senzaFoto) { '  Per tenere piccolo questo file mancano le foto di ' + $senzaFoto + ' problemi piu vecchi: sono sul PC.' } else { '' }),
         $(if ($dmp.Count) { '  La copia della memoria di TS Retail durante il blocco (per chi lo programma) e in un file a parte: chiedetela, e grande.' } else { '' }), $ver) | Where-Object { $_ -ne $null }
     @('PROBLEMI DELLA CASSA - ' + (NomeNegozio) + ' - ' + $env:COMPUTERNAME + ' - ultimi 30 giorni, al ' + (Get-Date -Format 'dd/MM/yyyy HH:mm')) + $perChi + @('') + @(RiassuntoProblemi $pr) + @(RigheAttese (Get-Date).AddDays(-30)) + @('', 'Elenco:') + @($pr | Sort-Object Quando -Descending | ForEach-Object { '  ' + (RigaProblema $_) + $(if ($_.Cartella) { '   (cartella ' + $_.Cartella + ')' } else { '' }) }) | Set-Content -LiteralPath (Join-Path $tmp '0_LEGGIMI.txt') -Encoding UTF8
     [IO.Compression.ZipFile]::CreateFromDirectory($tmp, $z, [IO.Compression.CompressionLevel]::Optimal, $false)
@@ -5105,7 +5111,7 @@ function EventiWindows($s, $da) {
 }
 function AvviaDump($s, $b) {
     if ($b.Dump -or -not $s.P -or $s.P.HasExited) { return }
-    $oggi = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.dmp' | Where-Object { $_.LastWriteTime -gt (Get-Date).Date }).Count
+    $fc = Join-Path $dir 'copie_oggi.txt'; $g = (Get-Date).ToString('yyyy-MM-dd'); $c = @(Get-Content -LiteralPath $fc); $oggi = $(if ($c.Count -eq 2 -and $c[0] -eq $g) { [int]$c[1] } else { 0 })
     $libero = (Get-PSDrive C).Free / 1GB
     if ($oggi -ge 3) { $b.Dump = 'non fatta: gia 3 oggi'; return }
     if ($libero -lt 10) { $b.Dump = 'non fatta: poco spazio su C (' + [math]::Round($libero, 1) + ' GB)'; return }
@@ -5114,7 +5120,7 @@ function AvviaDump($s, $b) {
     $b.DumpFile = Join-Path $b.Cart ($s.Nome + '_' + (Get-Date -Format 'HHmmss') + '.dmp')
     # -r: copia la memoria da un clone, il programma non viene fermato
     $b.DumpProc = Start-Process -FilePath $pd -ArgumentList @('-accepteula', '-ma', '-r', [string]$s.P.Id, ('"' + $b.DumpFile + '"')) -WindowStyle Hidden -PassThru
-    $b.Dump = 'in corso'
+    $b.Dump = 'in corso'; @($g, [string]($oggi + 1)) | Set-Content -LiteralPath $fc -Encoding ASCII
 }
 function FineDump($b) {
     if ($b.DumpProc) { if (-not $b.DumpProc.WaitForExit(90000)) { Stop-Process -Id $b.DumpProc.Id -Force } }
@@ -5285,6 +5291,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     ScriviRapporto $s $b; $v = $b.Verd; $s.B = $null
     $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Segnalato) { 'SEGNALATO' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } else { 'BLOCCO' })
     ScriviProblema $b.Inizio $tipo $sec $v.Colpa $v.Perche (Split-Path $b.Cart -Leaf)
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash) { Set-Content -LiteralPath (Join-Path $b.Cart 'importante.txt') -Value 'segnalato, chiuso a mano o andato in errore: si tiene piu a lungo degli altri' -Encoding ASCII }
     RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
     Pulisci
@@ -5292,13 +5299,13 @@ function Chiudi($s, $esito, $fine, $testo) {
     if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
-# solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi e 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
+# solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi normali, 40 segnalati o chiusi a mano, 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
 function Pulisci {
     foreach ($che in 'blocco_*', 'errore_*') {
-        $i = 0
+        $i = 0; $n = @{ $true = 0; $false = 0 }
         foreach ($b in @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like $che } | Sort-Object Name -Descending)) {
-            $i++
-            if ($i -gt 40 -or $b.CreationTime -lt (Get-Date).AddDays(-30)) { Remove-Item -LiteralPath $b.FullName -Recurse -Force; continue }
+            $i++; $imp = Test-Path -LiteralPath (Join-Path $b.FullName 'importante.txt'); $n[$imp]++
+            if ($n[$imp] -gt 40 -or $b.CreationTime -lt (Get-Date).AddDays(-30)) { Remove-Item -LiteralPath $b.FullName -Recurse -Force; continue }
             if ($i -gt 3 -or $b.CreationTime -lt (Get-Date).AddDays(-7)) { Get-ChildItem -LiteralPath $b.FullName -Filter '*.dmp' | Remove-Item -Force }
         }
     }
@@ -5407,7 +5414,9 @@ function Messaggi {
         Pulisci
     }
 }
-# apparecchi che spariscono dalla rete e tornano (entro 2 ore: piu a lungo = spento apposta, es. negozio chiuso), due apparecchi con lo stesso IP
+# apparecchi che spariscono dalla rete e tornano (entro 2 ore: piu a lungo = spento apposta, es. negozio chiuso), due apparecchi con lo stesso IP.
+# Se uno sparisce di continuo (es. POS in Wi-Fi) scrivo le prime 5 volte del giorno, poi una ogni 10
+$reteOggi = @{}
 function NovitaRete($cassaAperta) {
     $n = $null
     while ([RegNet]::Novita.TryDequeue([ref]$n)) {
@@ -5416,8 +5425,10 @@ function NovitaRete($cassaAperta) {
         elseif ($n[0] -eq 'torna') {
             $sec = [int]$n[3]; RegScrivi ('RETE: "' + $n[1] + '" (' + $n[2] + ') risponde di nuovo dopo ' + $sec + ' secondi')
             if ($sec -ge 10 -and $sec -le 7200 -and $cassaAperta) {
+                $o = $reteOggi[$n[2]]; if (-not $o -or $o.Giorno -ne $dal.Date) { $o = @{ Giorno = $dal.Date; Volte = 0 }; $reteOggi[$n[2]] = $o }
+                $o.Volte++; if ($o.Volte -gt 5 -and $o.Volte % 10) { continue }
                 $insieme = @([RegNet]::Bersagli | Where-Object { $_.Ip -ne $n[2] -and $giu.ContainsKey($_.Ip) -and [math]::Abs(($giu[$_.Ip] - $dal).TotalSeconds) -le 20 } | ForEach-Object { $_.Nome })
-                ScriviProblema $dal 'RETE' $sec $(if ($insieme.Count) { 'RETE DEL NEGOZIO' } else { $n[1] }) ('"' + $n[1] + '" (' + $n[2] + ') non ha risposto in rete per ' + $sec + ' secondi' + $(if ($insieme.Count) { ', insieme a ' + ($insieme -join ', ') + ': cavo del PC, switch o router' } else { ': spento, cavo o switch' })) ''
+                ScriviProblema $dal 'RETE' $sec $(if ($insieme.Count) { 'RETE DEL NEGOZIO' } else { $n[1] }) ('"' + $n[1] + '" (' + $n[2] + ') non ha risposto in rete per ' + $sec + ' secondi' + $(if ($insieme.Count) { ', insieme a ' + ($insieme -join ', ') + ': cavo del PC, switch o router' } else { ': spento, cavo o switch' }) + $(if ($o.Volte -gt 5) { ' (oggi ' + $o.Volte + ' volte)' } else { '' })) ''
             }
         } elseif ($n[0] -eq 'mac') {
             RegScrivi ('RETE: "' + $n[1] + '" (' + $n[2] + ') cambia scheda di rete: ' + $n[4])
