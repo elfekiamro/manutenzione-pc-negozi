@@ -62,12 +62,13 @@ $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'Il P
 $p = Cassa2 $v; if ($p) { Controlla 'aperta con gli stessi argomenti' ((Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.Id)).CommandLine -match 'CassaFinta\.exe" 120 pos17\s*$') }
 
 Titolo '2d) l esito e arrivato, ma il programma aspetta ancora il POS: anche qui basta staccare'
-Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ignora l esito']; Start-Sleep 18; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'ripartito senza chiuderlo.*il cliente HA GIA PAGATO: chiudi la vendita' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ignora l esito']; $t1 = Get-Date
+Controlla 'la finestra si apre da sola' ([bool](Aspetta 'POS 17" alle [\d:]+ ha risposto, ma il programma non ha letto la risposta' 60)) ('dopo ' + [int]((Get-Date) - $t1).TotalSeconds + ' secondi dalla richiesta'); FotoSchermo 'proposta'
+if (Premi '^SBLOCCA TS RETAIL') { $x = Aspetta 'ripartito senza chiuderlo.*il cliente HA GIA PAGATO: chiudi la vendita' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'SEGNALATO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte.*bloccato altri'
 Titolo '2e) esito arrivato, programma fermo per altro: staccare non basta'
-Start-Sleep 5; Clic $c.B['POS17 non legge']; Start-Sleep 14; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
+Start-Sleep 5; Clic $c.B['POS17 non legge']; [void](Aspetta 'non ha letto la risposta' 60); [void](Premi '^NO, NON ADESSO'); Start-Sleep 3; Controlla 'dico di no: non tocca niente e non lo richiede' (-not (Finestra) -and -not $c.P.HasExited); Start-Sleep 12; Controlla 'non si riapre da sola' (-not (Finestra))
+$n = ApriNota; if ((Premi '^SBLOCCA TS RETAIL') -and (Premi '^SBLOCCA TS RETAIL$')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
 
 # --- come TS Retail 6.2: chiede di continuo se e arrivato qualcosa, senza un tempo massimo, e se il collegamento cade non se ne accorge ---
@@ -109,11 +110,11 @@ Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nST
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo sordo']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'chiusa e riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
-Titolo '2m) carta in valuta estera: il POS manda un esito diverso, TS Retail non lo riconosce'
-Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo valuta']; Start-Sleep 20; $n = ApriNota
-if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
-$x = Atteso 'cambio valuta' 60 'SEGNALATO' 'TS RETAIL, CAMBIO VALUTA' 'ha risposto alle [\d:]+ \(120 byte.*Il POS lo ha mandato 3 volte, perche TS Retail non gli ha risposto.*dati del cambio valuta \(DCC: carta in valuta estera\)'
-if ($x) { Controlla 'che cosa fare' ((Rapporto $x) -match 'Cosa fare: chiedi alla banca del POS di disattivare il DCC') }
+Titolo '2m) cambio valuta attivo sul POS: l esito ha un altra forma, TS Retail non lo riconosce'
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo valuta']; $n = Aspetta 'ha risposto, ma il programma non ha letto la risposta' 60; Controlla 'la finestra si apre da sola' ([bool]$n)
+if (Premi '^SBLOCCA TS RETAIL') { $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS' 60; Controlla 'sbloccata senza chiuderla' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
+$x = Atteso 'cambio valuta' 60 'SEGNALATO' 'TS RETAIL, CAMBIO VALUTA' 'ha risposto alle [\d:]+ \(120 byte.*Il POS lo ha mandato 3 volte, perche TS Retail non gli ha risposto.*nella forma con il cambio valuta.*Nel registro del POS questo pagamento e RIUSCITO \(56,49 euro\)'
+if ($x) { Controlla 'che cosa fare' ((Rapporto $x) -match 'Cosa fare: sul POS cerca nel menu "Abilitazione DCC", scegli DISATTIVO') }
 Titolo '2l) all errore di rete il programma si chiude da solo: la riapre'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo imprevisto']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited -and (Cassa2 $v)); [void](Premi '^OK$') }
@@ -128,6 +129,12 @@ Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNo
 for ($i = 0; $i -lt 40 -and (Finestra); $i++) { Start-Sleep 1 }; Controlla 'la finestra si chiude da sola' (-not (Finestra)) ('dopo ' + $i + ' secondi')
 $x = Atteso 'con la nota' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' $perso; if ($x) { Controlla 'la nota e nel rapporto' ((Rapporto $x) -match 'Chi era alla cassa dice:.*POS ok, scontrino NON stampato') }
 
+Titolo '3a) dopo SALVA il pulsante "!" risponde subito'
+Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNota
+[void](Premi 'Il programma non risponde ai tocchi'); [void](Premi '^SALVA$'); Controlla 'dopo SALVA chiede se sbloccarlo' ([bool](Aspetta 'Guarda il POS: ha gia finito' 8)); [void](Premi 'STA ANCORA PAGANDO'); [void](Premi '^ANNULLA$'); Start-Sleep 1; $t2 = Get-Date; $n = ApriNota
+Controlla 'la finestra si riapre subito' ([bool]$n) ('dopo ' + [int]((Get-Date) - $t2).TotalSeconds + ' secondi')
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'ripartito senza chiuderlo' 60; Controlla 'sbloccata' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$') }
+$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
 Titolo '3b) tocca la nota, SALVA, e poi SI: sbloccata'
 Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNota
 [void](Premi 'Pagamento con bancomat: POS ok'); [void](Premi '^SALVA$'); [void](Premi 'SI, IL POS HA FINITO')

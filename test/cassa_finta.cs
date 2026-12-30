@@ -26,9 +26,11 @@ class Cassa : Form {
   }
   // come la parte POS di TS Retail 6.2 (funzione waitAnswer, vista ferma a Torino il 30/12/2026): chiede di continuo se e arrivato qualcosa, senza pause e senza un tempo massimo. Se il collegamento cade non se ne accorge
   [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] static void waitAnswer(NetworkStream s, bool sordo) { while (true) { try { while (!s.DataAvailable) { } return; } catch { if (!sordo) throw; } } }
-  static bool Pos17Ciclo(string ip, bool sordo) {
+  // il registro che la parte POS di TS Retail scrive se glielo chiedono (ENABLE_LOG_FILE=true): ogni risposta e una riga lunga piena di zeri
+  static void Registro(string r) { try { System.IO.File.AppendAllText(@"C:\TeamSystem Software\Retail 6.2\FrontEnd\POSConfig\POSLogFile" + DateTime.Now.ToString("ddMMyyyy") + ".txt", r + "\r\n"); } catch { } }
+  static bool Pos17Ciclo(string ip, bool sordo, bool registro = false) {
     var c = new TcpClient(); c.Connect(ip, 1470);
-    try { var s = c.GetStream(); s.Write(new byte[170], 0, 170); var b = new byte[2000]; while (true) { waitAnswer(s, sordo); int n = s.Read(b, 0, 2000); if (n >= 70 && n < 100) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); return true; } } } finally { c.Close(); }   // (120 byte = esito con il cambio valuta: non lo riconosce)
+    try { var s = c.GetStream(); s.Write(new byte[170], 0, 170); if (registro) Registro("Invio richiesta di pagamento euro --> 56,49\r\nAttesa carta\r\nPayment Request -> ACK received."); var b = new byte[2000]; while (true) { waitAnswer(s, sordo); int n = s.Read(b, 0, 2000); if (registro) { Thread.Sleep(1500); Registro("Answer String: " + (n < 100 ? "OPERAZIONE IN CORSO" : "\u0002" + "025987860V00000512345******0000CLI1234563641600200000000070000270000409000000056490" + new string('\0', 24) + "0000000000\u0003_") + new string('\0', 1900)); } if (n >= 70 && n < 100) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); return true; } } } finally { c.Close(); }   // (120 byte = esito con il cambio valuta: non lo riconosce)
   }
   void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   // lo scontrino passa da EpsonFpMate: lascio un file nella sua cartella e aspetto l esito (al massimo sec + 5 secondi), sempre nel thread della finestra
@@ -64,7 +66,7 @@ class Cassa : Form {
       P("POS17 con tempo", () => { Pos17Tempo("127.0.0.54", 45); t.Text = "tempo finito " + DateTime.Now.Ticks; });
       P("POS17 ciclo", () => { try { Pos17Ciclo("127.0.0.54", false); } catch (Exception e) { var x = e as SocketException; t.Text = "errore POS " + (x != null ? x.ErrorCode.ToString() : e.GetType().Name); } });
       P("POS17 ciclo buono", () => { try { if (Pos17Ciclo("127.0.0.52", false)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; } } catch (Exception e) { t.Text = "errore POS buono " + e.GetType().Name; } });
-      P("POS17 ciclo valuta", () => { try { Pos17Ciclo("127.0.0.55", false); } catch (Exception e) { var x = e as SocketException; t.Text = "errore POS " + (x != null ? x.ErrorCode.ToString() : e.GetType().Name); } });
+      P("POS17 ciclo valuta", () => { try { Pos17Ciclo("127.0.0.55", false, true); } catch (Exception e) { var x = e as SocketException; t.Text = "errore POS " + (x != null ? x.ErrorCode.ToString() : e.GetType().Name); } });
       P("POS17 ciclo sordo", () => { Pos17Ciclo("127.0.0.54", true); });
       P("POS17 ciclo imprevisto", () => { Pos17Ciclo("127.0.0.54", false); });
       P("POS17 non legge", () => { Pos17("127.0.0.52", sec, false); t.Text = "non letto " + DateTime.Now.Ticks; });
