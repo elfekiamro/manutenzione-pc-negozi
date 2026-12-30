@@ -28,6 +28,7 @@ function CassaFile($sec = 20) {
 }
 function Rapporto($x) { [string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) }
 function Registro($rx) { @(Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match $rx }).Count }
+Set-Content "$blocchi\fpmate_no.txt" 'x'   # prima provo che cosa dice quando resta chiuso; che lo riapra da solo lo provo dopo
 Controlla 'cartelle lette dalla configurazione' ((Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT  ') -ge 1)
 
 Titolo '1) vendite normali: niente da salvare'
@@ -98,6 +99,31 @@ Titolo '11) dopo un riavvio del registratore ricorda come passano gli scontrini'
 Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $reg = AvviaRegistratore '2'; Start-Sleep 35; [void][T]::SetForegroundWindow([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita'))
 Clic $c.B['Carta senza scontrino']
 $x = Atteso 'nessuno scontrino, senza averne visti passare prima' 70 'BLOCCO' 'TS RETAIL' 'nessuno scontrino nemmeno a EpsonFpMate'
+
+Titolo '11b) EpsonFpMate si chiude: lo riapre il registratore'
+Remove-Item "$blocchi\fpmate_no.txt" -Force
+function FpVivo { Get-Process EpsonFpMate -ErrorAction SilentlyContinue | Select-Object -First 1 }
+function ChiudiFp { $p = FpVivo; if ($p) { Start-Sleep ([math]::Max(0, 25 - ((Get-Date) - $p.StartTime).TotalSeconds)); Stop-Process -Id $p.Id -Force } }   # aperto da poco non conta (REG_FPVITA)
+ChiudiFp
+$x = Atteso 'riaperto da solo' 60 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'si e chiuso: l ho riaperto io alle [\d:]+'
+$p = FpVivo; Controlla 'di nuovo aperto, con la priorita di prima' ($p -and $p.PriorityClass -eq 'Normal') ([string]$p.PriorityClass)
+Start-Sleep 4; Clic $c.B['Carta']; Start-Sleep 16; Controlla 'le vendite funzionano: niente da salvare' (@(Nuove 2).Count -eq 0)
+Write-Host '   va in errore da solo'
+Start-Sleep 12; Modo 'errore'; for ($i = 0; $i -lt 60 -and (FpVivo); $i++) { Start-Sleep 1; Get-Process WerFault, WerFaultSecure -ErrorAction SilentlyContinue | Stop-Process -Force }; Modo 'normale'
+$x = Atteso 'errore: riaperto da solo' 90 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'si e chiuso per errore \(.*InvalidOperationException.*\): l ho riaperto io'
+Start-Sleep 3
+Write-Host '   nella cartella c e uno scontrino vecchio'
+if (-not (FpVivo)) { AvviaFp }; Modo 'ignora'; Clic $c.B['Contanti']; Start-Sleep 66; $null = @(Nuove 1)
+ChiudiFp
+$x = Atteso 'scontrino vecchio: non lo riapre' 60 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'non si e riaperto: finche e chiuso gli scontrini non escono. Non lo riapro da solo: nella sua cartella c e uno scontrino delle .* mai stampato'
+Start-Sleep 5; Controlla 'resta chiuso' (-not (FpVivo))
+Remove-Item 'C:\Scontrini\IN\*' -Force; Modo 'normale'; AvviaFp; Start-Sleep 3
+ChiudiFp
+$x = Atteso 'terza volta: riaperto' 60 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'l ho riaperto io'
+ChiudiFp
+$x = Atteso 'dopo tre volte al giorno basta' 60 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'Non lo riapro da solo: oggi l ho gia riaperto 3 volte'
+Controlla 'resta chiuso (3 volte)' (-not (FpVivo))
+Set-Content "$blocchi\fpmate_no.txt" 'x'; AvviaFp; Start-Sleep 3
 
 Titolo '12) configurazione scritta in altri modi, rovinata, cartella sparita'
 $rx = 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT  '

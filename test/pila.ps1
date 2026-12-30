@@ -18,7 +18,7 @@ function Dentro($nome, $x, $cosa, $fun, $foto = $true) {
     $c = "$blocchi\" + $x.Cartella; $r = Rapporto $x; $d = [string](Get-Content "$c\dove_era_fermo.txt" -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
     Controlla ($nome + ': che cosa faceva e in quale funzione') ($r -match ('Dentro il programma: ' + $cosa + ', nella funzione ' + $fun))
     Controlla ($nome + ': le funzioni aperte, con il file del programma') ($r -match '--- Dove era fermo, dentro il programma ---' -and $r -match 'Come ci e arrivato' -and $r -match ('Cassa\.Main\(System\.String\[\]\)   \[' + [regex]::Escape((Split-Path $exe -Leaf)) + '\]'))
-    Controlla ($nome + ': file per chi programma') ($d -match 'thread della finestra:' -and $d -match 'Application\.Run\(' -and $d -match 'thread \d+:')
+    Controlla ($nome + ': file per chi programma') ($d -match 'thread della finestra:' -and $d -match 'RunMessageLoop\(' -and $d -match 'thread \d+:')
     if ($foto) { Controlla ($nome + ': foto dei tocchi') ((Test-Path "$c\tocchi_prima.jpg") -and $r -match 'CASSA .*\(foto \d+\)') }
     Controlla ($nome + ': niente file a meta') (@(Get-ChildItem $c | Where-Object { $_.Name -like 'pila*' }).Count -eq 0)
 }
@@ -65,7 +65,7 @@ if ($x) { $r = Rapporto $x; Controlla 'foto dei tocchi anche per gli errori' ((T
 Tasto 0x0D; Start-Sleep 2; $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
 
 Titolo '6) chiusa da Task Manager mentre era ferma'
-$c = Cassa 60; Clic $c.B['Blocco interno']; Start-Sleep 11
+$c = Cassa 60; Start-Sleep 38; Clic $c.B['Blocco interno']; Start-Sleep 11
 Start-Process taskmgr.exe; Start-Sleep 7; Stop-Process -Id $c.P.Id -Force
 $x = Atteso 'chiusa a mano' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -76,7 +76,7 @@ Controlla 'email con foto, tocchi e funzioni' ($em -match 'blocco chiuso a mano'
 Titolo '7) cassa a 32 bit'
 $exe = 'C:\TeamSystem\TSRetail\CassaFinta32.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:winexe /platform:x86 "/out:$exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "$root\test\cassa_finta.cs"
-$c = Cassa; Clic $c.B['Blocco interno']
+$c = Cassa; Start-Sleep 38; Clic $c.B['Blocco interno']
 $x = Atteso '32 bit: verdetto con la funzione' 60 'BLOCCO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 Dentro '32 bit' $x $pausa $suo
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
@@ -87,12 +87,12 @@ Dentro '32 bit, POS' $x 'aspettava una risposta dalla rete' 'Cassa\.Pos'
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
 
 Titolo '8) libreria rovinata: il rapporto si fa lo stesso, poi la riscarica'
-Set-Content $dll 'rovinata'; $c = Cassa; Clic $c.B['Blocco interno']
+Set-Content $dll 'rovinata'; $c = Cassa; Start-Sleep 38; Clic $c.B['Blocco interno']
 $x = Atteso 'senza funzione' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'
 if ($x) { Controlla 'come prima, senza la funzione' ($x.Testo -notmatch 'Era nella funzione' -and (Rapporto $x) -match 'non letto: libreria rovinata') }
 Controlla 'tolta' (-not (Test-Path $dll))
 Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $reg = AvviaRegistratore 'c'
-for ($i = 0; $i -lt 120 -and -not (Test-Path $dll); $i++) { Start-Sleep 1 }; Controlla 'riscaricata' (Test-Path $dll) ('dopo ' + $i + ' secondi'); Start-Sleep 15
+for ($i = 0; $i -lt 120 -and -not (Test-Path $dll); $i++) { Start-Sleep 1 }; Controlla 'riscaricata' (Test-Path $dll) ('dopo ' + $i + ' secondi'); Start-Sleep 38
 Clic $c.B['Blocco interno']
 $x = Atteso 'di nuovo con la funzione' 60 'BLOCCO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 5

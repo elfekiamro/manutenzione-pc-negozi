@@ -2492,7 +2492,7 @@ function RiassuntoProblemi($lista) {
 }
 # in quali funzioni di TS Retail si e fermato, e quante volte (lo scrive il registratore)
 function FunzioniFerme($lista) {
-    $f = @(foreach ($p in $lista) { if ([string]$p.Testo -match '[Nn]ella funzione (\S+?):|\(funzione (\S+?)\)') { $(if ($Matches[1]) { $Matches[1] } else { $Matches[2] }) } })
+    $f = @(foreach ($p in $lista) { if ([string]$p.Testo -match 'Era nella funzione ([^:(]+?)(?: \(.+?\))?: |\(funzione (.+?)\)\.') { $(if ($Matches[1]) { $Matches[1] } else { $Matches[2] }) } })
     if ($f.Count) { 'Dove si ferma TS Retail (funzioni del programma): ' + (@($f | Group-Object | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { $_.Name + ' ' + $_.Count + $(if ($_.Count -eq 1) { ' volta' } else { ' volte' }) }) -join ', ') }
 }
 function RigaProblema($p) { $p.Quando.ToString('dd/MM HH:mm:ss') + '  ' + $p.Tipo + $(if ($p.Sec -gt 0) { ' ' + $p.Sec + ' s' } else { '' }) + '  [' + $p.Colpa + ']  ' + $p.Testo }
@@ -4034,29 +4034,70 @@ function Nota($soloNota) {
     $f = New-Object System.Windows.Forms.Form
     $f.Text = 'Cassa bloccata: cosa e successo?'; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'; $f.Font = $fn
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
-    $pan = New-Object System.Windows.Forms.FlowLayoutPanel; $pan.FlowDirection = 'TopDown'; $pan.AutoSize = $true; $pan.Padding = '12,12,12,12'
-    $tit = New-Object System.Windows.Forms.Label; $tit.Text = 'Tocca quello che e successo (anche piu di uno), poi SALVA'; $tit.AutoSize = $true; $tit.Margin = '3,3,3,10'
-    $pan.Controls.Add($tit)
+    $grande = New-Object System.Drawing.Font('Segoe UI', 15, [System.Drawing.FontStyle]::Bold); $rosso = [System.Drawing.Color]::FromArgb(200, 30, 30); $verde = [System.Drawing.Color]::LightGreen
+    function Pagina { $x = New-Object System.Windows.Forms.FlowLayoutPanel; $x.FlowDirection = 'TopDown'; $x.WrapContents = $false; $x.AutoSize = $true; $x.Padding = '12,12,12,12'; $x }
+    function Tasto($testo, $l, $a, $colore) { $x = New-Object System.Windows.Forms.Button; $x.Text = $testo; $x.Width = $l; $x.Height = $a; if ($colore) { $x.BackColor = $colore }; if ($colore -eq $rosso) { $x.ForeColor = 'White'; $x.Font = $grande }; $x }
+    function Scritta($testo, $sopra) { $x = New-Object System.Windows.Forms.Label; $x.Text = $testo; $x.AutoSize = $true; $x.MaximumSize = '700,0'; $x.Margin = ('3,' + $sopra + ',3,6'); $x }
+    # pagina 1: chiudi e riapri, oppure che cosa e successo
+    $pan = Pagina
+    $bc = Tasto "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)" 700 70 $null; $bc.Enabled = $false; $pan.Controls.Add($bc)
+    $pan.Controls.Add((Scritta 'Tocca quello che e successo (anche piu di uno), poi SALVA' 8))
     $scelte = New-Object System.Collections.Generic.List[object]
     foreach ($t in @('Pagamento con bancomat: POS ok, scontrino NON stampato', 'Il programma si e bloccato durante il pagamento', 'Il programma non risponde ai tocchi', 'Il programma si e sbloccato da solo', 'Chiuso con Task Manager', 'Riavviato il PC')) {
-        $b = New-Object System.Windows.Forms.Button; $b.Text = $t; $b.Width = 700; $b.Height = 58; $b.TextAlign = 'MiddleLeft'; $b.Tag = $false; $b.BackColor = [System.Drawing.Color]::WhiteSmoke
+        $b = New-Object System.Windows.Forms.Button; $b.Text = $t; $b.Width = 700; $b.Height = 50; $b.TextAlign = 'MiddleLeft'; $b.Tag = $false; $b.BackColor = [System.Drawing.Color]::WhiteSmoke
         $b.Add_Click({ $this.Tag = -not $this.Tag; $this.BackColor = $(if ($this.Tag) { [System.Drawing.Color]::LightGreen } else { [System.Drawing.Color]::WhiteSmoke }) })
         $pan.Controls.Add($b); $scelte.Add($b)
     }
-    $alt = New-Object System.Windows.Forms.Label; $alt.Text = 'Altro (se vuoi scrivere):'; $alt.AutoSize = $true; $alt.Margin = '3,12,3,3'; $pan.Controls.Add($alt)
-    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.Width = 700; $tb.Height = 70; $pan.Controls.Add($tb)
-    $riga = New-Object System.Windows.Forms.FlowLayoutPanel; $riga.AutoSize = $true; $riga.Margin = '0,12,0,0'
-    $bk = New-Object System.Windows.Forms.Button; $bk.Text = 'TASTIERA'; $bk.Width = 200; $bk.Height = 60
+    $pan.Controls.Add((Scritta 'Altro (se vuoi scrivere):' 8))
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Multiline = $true; $tb.Width = 700; $tb.Height = 46; $pan.Controls.Add($tb)
+    $riga = New-Object System.Windows.Forms.FlowLayoutPanel; $riga.AutoSize = $true; $riga.Margin = '0,8,0,0'
+    $bk = Tasto 'TASTIERA' 200 60 $null
     $bk.Add_Click({ $tb.Focus(); $tt = Join-Path $env:CommonProgramFiles 'microsoft shared\ink\TabTip.exe'; Start-Process osk.exe; if (-not $?) { Start-Process $tt } })
-    $bs = New-Object System.Windows.Forms.Button; $bs.Text = 'SALVA'; $bs.Width = 260; $bs.Height = 60; $bs.BackColor = [System.Drawing.Color]::LightGreen; $bs.DialogResult = 'OK'
-    $ba = New-Object System.Windows.Forms.Button; $ba.Text = 'ANNULLA'; $ba.Width = 200; $ba.Height = 60; $ba.DialogResult = 'Cancel'
+    $bs = Tasto 'SALVA' 260 60 $verde; $bs.DialogResult = 'OK'
+    $ba = Tasto 'ANNULLA' 200 60 $null; $ba.DialogResult = 'Cancel'
     $riga.Controls.AddRange(@($bk, $bs, $ba)); $pan.Controls.Add($riga)
-    $f.Controls.Add($pan); $f.AcceptButton = $bs; $f.CancelButton = $ba
+    # pagina 2: sei sicuro? Se la cassa sta aspettando il cliente che paga lo dico
+    $pan2 = Pagina; $pan2.Visible = $false; $dom = Scritta '' 6; $pan2.Controls.Add($dom)
+    $si = Tasto 'SI, CHIUDI E RIAPRI' 700 80 $rosso; $si.Margin = '3,16,3,10'; $pan2.Controls.Add($si)
+    $non = Tasto 'NO, TORNA INDIETRO' 700 80 $verde; $pan2.Controls.Add($non)
+    # pagina 3: come e andata
+    $pan3 = Pagina; $pan3.Visible = $false; $esi = Scritta '' 6; $pan3.Controls.Add($esi)
+    $fatto = Tasto 'OK' 700 80 $verde; $fatto.Margin = '3,16,3,3'; $fatto.Visible = $false; $fatto.DialogResult = 'OK'; $pan3.Controls.Add($fatto)
+    $f.Controls.AddRange(@($pan, $pan2, $pan3)); $f.AcceptButton = $bs; $f.CancelButton = $ba
+    $st = @{ Pagina = 1; Id = 0; Bloccata = $false; Da = $null; Nuovo = 0; Nata = (Get-Date) }
+    $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
+    $chiedi = {
+        $a = LeggiAdesso
+        if (-not $a) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto)" }; return }
+        $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)"; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
+        $x = $(if ($a.Aspetta) { 'ATTENZIONE: TS Retail sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
+            elseif ($a.Bloccata) { 'TS Retail non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
+            else { 'Per Windows TS Retail risponde ancora. Se puoi, chiudilo dalla sua X. Se non ci riesci lo chiudo io e lo riapro: la vendita aperta in questo momento si puo perdere.' })
+        if ($dom.Text -ne $x) { $dom.Text = $x; $dom.ForeColor = $(if ($a.Aspetta) { $rosso } else { [System.Drawing.SystemColors]::ControlText }); $si.Text = $(if ($a.Aspetta) { 'CHIUDI LO STESSO' } else { 'SI, CHIUDI E RIAPRI' }); $non.Text = $(if ($a.Aspetta) { 'ASPETTO' } else { 'NO, TORNA INDIETRO' }) }
+    }
+    $bc.Add_Click({ & $chiedi; if ($bc.Enabled) { & $vai 2 } })
+    $non.Add_Click({ & $vai 1 })
+    $si.Add_Click({
+        Remove-Item -LiteralPath $fileEsito -Force; Set-Content -LiteralPath $fileChiudi -Value ([string]$st.Id + '|' + [int]$st.Bloccata) -Encoding ASCII; $st.Da = Get-Date
+        $esi.Text = 'Salvo le prove, chiudo TS Retail e lo riapro. Aspetta senza toccare niente...'; & $vai 3
+    })
+    # ogni secondo: TS Retail e aperto? sta aspettando qualcuno? ho finito?
+    $og = New-Object System.Windows.Forms.Timer; $og.Interval = 1000
+    $og.Add_Tick({
+        if ($st.Pagina -lt 3) { & $chiedi; return }
+        if ($fatto.Visible) { if ($st.Chiudi -and (Get-Date) -gt $st.Chiudi) { $f.DialogResult = 'OK'; $f.Close() }; return }
+        $x = @(); if (Test-Path -LiteralPath $fileEsito) { $x = @([string](Get-Content -LiteralPath $fileEsito -TotalCount 1 -Encoding UTF8) -split '\|', 3) }
+        if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
+        $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
+        $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen()
+    }); $og.Start(); & $chiedi
     # se nessuno tocca niente per 5 minuti, salvo quello che c e
     $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300000; $tm.Add_Tick({ $f.DialogResult = 'OK'; $f.Close() }); $tm.Start()
-    $r = $f.ShowDialog()
+    $r = $f.ShowDialog(); $og.Stop()
     Get-Process osk -ErrorAction SilentlyContinue | Stop-Process -Force
-    if ($r -ne 'OK') { return }
+    # TS Retail riaperto: lo porto davanti, cosi il lettore dei codici a barre scrive li
+    if ($st.Nuovo) { Add-Type -AssemblyName Microsoft.VisualBasic; for ($k = 0; $k -lt 40; $k++) { $p = Get-Process -Id $st.Nuovo; if (-not $p -or $p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 500 }; if ($p) { try { [Microsoft.VisualBasic.Interaction]::AppActivate($st.Nuovo) } catch { } } }
+    if ($r -ne 'OK' -and -not $st.Da) { return }
     $parti = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text })
     if ($tb.Text.Trim()) { $parti += $tb.Text.Trim() }
     $t = $parti -join '; '
@@ -4878,6 +4919,10 @@ public static class RegFilm {
   [DllImport("gdi32.dll")] static extern bool StretchBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int sw, int sh, uint op);
   [DllImport("kernel32.dll")] static extern bool IsWow64Process(IntPtr h, out bool w);
   public static bool A32(IntPtr processo) { bool w; return IsWow64Process(processo, out w) && w; }   // il programma e a 32 bit?
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr h, uint a, out IntPtr t);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, out int v, int n, out int r);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static bool Elevato(IntPtr processo) { IntPtr t; int v = 0, r; if (!OpenProcessToken(processo, 8, out t)) return false; bool ok = GetTokenInformation(t, 20, out v, 4, out r); CloseHandle(t); return ok && v != 0; }   // gira da amministratore?
   class Foto { public long Id; public int L, A; public byte[] Jpg; }
   static List<Foto> foto = new List<Foto>(); static ConcurrentQueue<long[]> chieste = new ConcurrentQueue<long[]>(); static AutoResetEvent via = new AutoResetEvent(false);
   public static HashSet<uint> Pids = new HashSet<uint>(); static DateTime ultima = DateTime.MinValue; static System.Drawing.Imaging.ImageCodecInfo jpg;
@@ -4889,7 +4934,7 @@ public static class RegFilm {
   }
   static void Salva(System.Drawing.Bitmap b, System.IO.Stream s, long q) { var p = new System.Drawing.Imaging.EncoderParameters(1); p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, q); b.Save(s, jpg, p); }
   static void Scatta(long[] x) {
-    var ora = DateTime.Now; if ((ora - ultima).TotalMilliseconds < 300 || (ora.Ticks - x[0]) / 10000 > 600) return;   // tocchi troppo vicini, o la foto arriverebbe tardi
+    var ora = DateTime.Now; if ((ora - ultima).TotalMilliseconds < 120 || (ora.Ticks - x[0]) / 10000 > 600) return;   // tocchi troppo vicini, o la foto arriverebbe tardi
     RegW.PT q; q.X = (int)x[1]; q.Y = (int)x[2]; if (!Pids.Contains(RegW.Pid(RegW.WindowFromPoint(q)))) return;   // solo i programmi della cassa
     ultima = ora; var s = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(q.X, q.Y)).Bounds; int w = Math.Min(720, s.Width), h = s.Height * w / s.Width;
     using (var b = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
@@ -5378,13 +5423,13 @@ function ScriviPila($id, $tid, $file) {
         $dt = [Microsoft.Diagnostics.Runtime.DataTarget]::AttachToProcess([int]$id, [uint32]3000, [Microsoft.Diagnostics.Runtime.AttachFlag]::Passive)
         if (-not $dt.ClrVersions.Count) { throw 'non e un programma .NET' }
         $rt = $dt.ClrVersions[0].CreateRuntime(); $r.Add('V|' + $dt.ClrVersions[0].Version)
-        # il thread della finestra. Se sta lavorando (non aspetta) una lettura puo fermarsi a meta strada: ne faccio fino a 12 e tengo la piu completa
+        # il thread della finestra. Se sta lavorando (non aspetta) una lettura puo fermarsi a meta strada e sembrare libero: ne faccio fino a 40 e tengo la piu completa
         $f = @(); $ora = Get-Date
-        for ($k = 0; $k -lt 12; $k++) {
+        for ($k = 0; $k -lt 40; $k++) {
             if ($k) { Start-Sleep -Milliseconds 30; $rt.Flush() }
             $t = @($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0]; if (-not $t) { break }
             $g = @(Funzioni $t); if ($g.Count -gt $f.Count) { $f = $g; $ora = Get-Date }
-            if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait') { break }
+            if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait' -or ($k -ge 5 -and $f.Count -and -not (Libero $f))) { break }
         }
         if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) } } else { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') }
         foreach ($t in $rt.Threads) { if (-not $t.IsAlive -or $t.OSThreadId -eq $tid) { continue }; $f = @(Funzioni $t); if ($f.Count) { $r.Add('T|' + $t.OSThreadId + '|'); foreach ($d in $f | Select-Object -First 60) { $r.Add('F|' + $d) } } }
@@ -5418,16 +5463,25 @@ function LeggiPile($b) {
     }
     @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Fin.Count -and $_.Letta.Ora -and (-not $b.Fine -or $_.Letta.Ora -le $b.Fine) } | ForEach-Object { $_.Letta })
 }
-$cornice = '^\||^(System|Microsoft|DevExpress|Infragistics|Telerik)\.[^|]*\||\|(System|Microsoft|MS|DevExpress|DynamicClass)\.'   # Windows, .NET e le librerie dei componenti: la prima funzione che non e qui dentro e di TS Retail
+$cornice = '^\||^(System|Microsoft|DevExpress|Infragistics|Telerik|log4net|NLog|Newtonsoft|RestSharp|FileHelpers)\.[^|]*\||\|(System|Microsoft|MS|DevExpress|DynamicClass)\.'   # Windows, .NET e le librerie dei componenti: la prima funzione che non e qui dentro e di TS Retail
 function Corta($f) { ($f -replace '^[^|]*\|', '') -replace '\(.*$', '' }
 function InChiaro($f) { $c = $f -split '\|', 2; $c[1] + $(if ($c[0] -and $c[0] -ne '?') { '   [' + $c[0] + ']' } else { '' }) }
+# la finestra stava solo aspettando un tocco: in cima c e il giro dei messaggi di Windows, e sotto non ce n e un altro (se no e una funzione che lo fa girare lei mentre aspetta)
+function Libero($fr) {
+    $sotto = $false; $giri = 0; $prima = $false
+    foreach ($f in $fr) { if ($f -notmatch $cornice) { $sotto = $true; continue }; $giro = $f -match 'RunMessageLoop\('; if ($giro) { $giri++; if (-not $sotto) { $prima = $true } }; if (-not $sotto -and $f -match 'MessageBox|ShowDialog|RunDialog|DoEvents') { return $false } }
+    $prima -and $giri -eq 1
+}
+# i pezzi di TS Retail, dal nome del file o della funzione: per chi legge il rapporto
+$parti = @(@('POSPayment|Protocol+o?17', 'la parte che parla con il POS'), @('CPICrane|Paypod', 'la parte della cassa automatica Paypod'), @('PrinterRT|FiscalPrinter|EpsonFp', 'la parte della stampante fiscale'), @('SyncDatabase|WebSync', 'la sincronizzazione dei dati'), @('Promotion', 'le promozioni'), @('Loyalty|GiftCard', 'le tessere fedelta'), @('TSReports|Printing', 'le stampe'), @('SecurityEngine|PrivacyLog', 'il controllo degli operatori'), @('ImportExport', 'importazione ed esportazione'), @('Barcode|BizerbaQR|LotModule', 'la lettura dei codici a barre'))
+function Parte($fr) { foreach ($f in @($fr | Where-Object { $_ -notmatch $cornice } | Select-Object -First 8)) { $x = $f -replace '\(.*$', ''; foreach ($p in $parti) { if ($x -match $p[0]) { return ' (' + $p[1] + ')' } } }; '' }
 # la prima funzione di TS Retail, e che cosa stava facendo in quel momento
 function PuntoPila($fr) {
     $sopra = @(); $punto = ''; foreach ($f in $fr) { if ($f -notmatch $cornice) { $punto = $f; break }; $sopra += Corta $f }
     $t = $sopra -join "`n"
     $cosa = $(
         if ($t -match 'MessageBox|ShowDialog|Application\.RunDialog|ShowPopup') { 'aveva una finestra aperta e aspettava una risposta' }
-        elseif ($t -match '(?m)Application\.Run$') { 'libero' }
+        elseif (Libero $fr) { 'libero' }
         elseif ($t -match 'SqlClient|SNINative') { 'aspettava il database' }
         elseif ($t -match 'DevExpress\.Xpo') { 'preparava i dati letti dal database' }
         elseif ($t -match 'System\.Net\.') { 'aspettava una risposta dalla rete' }
@@ -5438,6 +5492,7 @@ function PuntoPila($fr) {
         elseif ($t -match 'System\.IO\.|Win32Native') { 'lavorava su un file' }
         elseif ($t -match 'System\.Drawing|DevExpress\.(XtraGrid|XtraEditors|Utils\.Drawing|Skins)|Paint') { 'disegnava lo schermo' }
         elseif ($t -match 'InteropServices') { 'era dentro un componente esterno' }
+        elseif ($t -match 'DoEvents|RunMessageLoop') { 'girava aspettando qualcosa' }
         else { 'stava lavorando' })
     @{ Punto = $punto; Cosa = $cosa; Sopra = $sopra }
 }
@@ -5445,29 +5500,30 @@ function PuntoPila($fr) {
 function DovePila($b) {
     $l = @(LeggiPile $b); if (-not $l.Count) { return }
     $x = @($l | Where-Object { (PuntoPila $_.Fin).Cosa -ne 'libero' }); if ($x.Count) { $l = $x }   # libero = in quel momento era gia ripartito
-    $u = $l[-1]; $p = PuntoPila $u.Fin; if ($p.Cosa -eq 'libero') { $p.Punto = ''; $p.Cosa = 'non faceva niente, aspettava che toccassero' }
+    $u = $l[-1]; $p = PuntoPila $u.Fin; $pa = $(if ($p.Punto) { Parte $u.Fin } else { '' })
+    if ($p.Cosa -eq 'libero') { $p.Punto = ''; $pa = ''; $p.Cosa = $(if ($b.Cpu -ge 60) { 'stava lavorando, ma non sono riuscito a leggere in quale funzione' } else { 'non faceva niente, aspettava che toccassero' }) }
     $uguali = @($l | Where-Object { (@($_.Fin) -join '|') -eq (@($u.Fin) -join '|') }).Count -eq $l.Count
-    @{ Punto = $p.Punto; Cosa = $p.Cosa; Fin = $u.Fin; Altri = $u.Altri; Ore = @($l | ForEach-Object { OraDi $_.Ora }); Uguali = $uguali; Quante = $l.Count }
+    @{ Punto = $p.Punto; Parte = $pa; Cosa = $p.Cosa; Fin = $u.Fin; Altri = $u.Altri; Ore = @($l | ForEach-Object { OraDi $_.Ora }); Uguali = $uguali; Quante = $l.Count }
 }
 # nel verdetto: solo quando la colpa e del programma. Se era fermo dentro una richiesta al database, la colpa e quella
 function ConPila($s, $b, $r) {
     $b.Dove = DovePila $b; $d = $b.Dove
     if (-not $d -or -not $d.Punto -or $r.Normale -or $b.Crash -or $r.Colpa -notin 'TS RETAIL', 'DA VEDERE', 'PC LENTO', 'PROGRAMMA LOCALE', $s.Etichetta) { return }
     if ($d.Cosa -eq 'aspettava il database' -and $r.Colpa -eq 'TS RETAIL' -and $b.Tipo -eq 'nr') { $r.Colpa = 'DATABASE'; $r.Perche = 'TS Retail aspettava una risposta dal database (funzione ' + (Corta $d.Punto) + ').' + $r.Pos; return }
-    $r.Perche = $r.Perche.TrimEnd() + $(if ($r.Perche -match '\.\s*$|\)\s*$') { ' ' } else { '. ' }) + 'Era nella funzione ' + (Corta $d.Punto) + ': ' + $d.Cosa + '.'
+    $r.Perche = $r.Perche.TrimEnd() + $(if ($r.Perche -match '\.\s*$|\)\s*$') { ' ' } else { '. ' }) + 'Era nella funzione ' + (Corta $d.Punto) + $d.Parte + ': ' + $d.Cosa + '.'
 }
 # le righe per il rapporto, e il file con tutti i thread
 function RighePila($s, $b) {
     $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $d = $b.Dove; if (-not $d) { $e = @($b.Pile | Where-Object { $_.Letta -and $_.Letta.Errore }) | Select-Object -First 1; if ($e) { '  non letto: ' + $e.Letta.Errore }; return }
     '  Letto alle ' + ($d.Ore -join ', ') + $(if ($d.Quante -gt 1) { $(if ($d.Uguali) { ': sempre nello stesso punto' } else { ': il punto cambiava, stava girando in un ciclo o lavorando' }) } else { '' })
-    '  Che cosa faceva: ' + $d.Cosa + $(if ($d.Punto) { ', funzione ' + (InChiaro $d.Punto) } else { '' })
+    '  Che cosa faceva: ' + $d.Cosa + $(if ($d.Punto) { ', funzione ' + (InChiaro $d.Punto) + $d.Parte } else { '' })
     if ($d.Punto) {
         $x = @(foreach ($f in $d.Fin) { if ($f -notmatch $cornice) { break }; Corta $f }); if ($x.Count) { '  In quel momento eseguiva: ' + ((@($x | Select-Object -First 4)) -join '  chiamata da  ') + $(if ($x.Count -gt 4) { ' ...' } else { '' }) }
         $x = @($d.Fin | Where-Object { $_ -notmatch $cornice }); if ($x.Count -gt 1) { '  Come ci e arrivato (solo le funzioni di ' + $prog + ', dalla piu vicina):'; foreach ($f in $x | Select-Object -Skip 1 -First 15) { '     ' + (InChiaro $f) }; if ($x.Count -gt 16) { '     ... altre ' + ($x.Count - 16) } }
     }
     # gli altri lavori aperti di TS Retail
-    $n = 0; foreach ($t in $d.Altri) { $p = PuntoPila $t.F; if (-not $p.Punto -or ++$n -gt 8) { continue }; if ($n -eq 1) { '  Altri lavori aperti di ' + $prog + ':' }; '     ' + (Corta $p.Punto) + ': ' + $p.Cosa }
+    $n = 0; foreach ($t in $d.Altri) { $p = PuntoPila $t.F; if (-not $p.Punto -or ++$n -gt 8) { continue }; if ($n -eq 1) { '  Altri lavori aperti di ' + $prog + ':' }; '     ' + (Corta $p.Punto) + (Parte $t.F) + ': ' + $p.Cosa }
     '  (tutte le funzioni aperte, thread per thread: dove_era_fermo.txt)'
 }
 function FinePila($b) {
@@ -5634,7 +5690,7 @@ function ScriviRapporto($s, $b) {
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
     $u = UltimaAzione $s $b.Inizio $false
     if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto)' } else { '' })) }
-    if ($b.Dove) { $r.Add('Dentro il programma: ' + $b.Dove.Cosa + $(if ($b.Dove.Punto) { ', nella funzione ' + (Corta $b.Dove.Punto) } else { '' })) }
+    if ($b.Dove) { $r.Add('Dentro il programma: ' + $b.Dove.Cosa + $(if ($b.Dove.Punto) { ', nella funzione ' + (Corta $b.Dove.Punto) + $b.Dove.Parte } else { '' })) }
     $r.Add('Programma:    ' + $s.Nome + $(if ($s.Versione) { ' versione ' + $s.Versione } else { '' }) + '   ' + $s.Path)
     $r.Add('Aperto dalle: ' + $s.Avviato + '    Finestra: ' + $s.Titolo)
     $r.Add(''); $r.Add('--- Cosa e successo, in ordine (3 minuti prima, fino alla fine) ---')
@@ -5774,7 +5830,7 @@ function Chiudi($s, $esito, $fine, $testo) {
 # --- EpsonFpMate: il programma che passa gli scontrini alla stampante ---
 # TS Retail puo non parlare lui con la stampante: lascia lo scontrino (un file) in una cartella, EpsonFpMate lo prende, lo stampa e, se impostato cosi, scrive l esito
 # in un altra cartella. Allora se lo scontrino non esce bisogna sapere dove si e fermato. Le cartelle le leggo dalla configurazione di EpsonFpMate; conta solo se vedo passare davvero dei file
-$fpm = @{ Conf = ''; Quando = $null; In = @(); Esiti = @(); Stessa = $false; Usato = $false; ConEsito = $false; Toglie = $false; Vivo = $false; P = $null; Nato = $null; Perso = $null; Detto = $false; Msg = $null; Letti = (Get-Date); Visti = @{}; Detti = @{}; Giorno = $null; Volte = 0; Riprova = (Get-Date); Riga = '' }
+$fpm = @{ Conf = ''; Quando = $null; In = @(); Esiti = @(); Stessa = $false; Usato = $false; ConEsito = $false; Toglie = $false; Vivo = $false; P = $null; Nato = $null; Perso = $null; Detto = $false; Msg = $null; Letti = (Get-Date); Visti = @{}; Detti = @{}; Giorno = $null; Volte = 0; Riprova = (Get-Date); Riga = ''; Apri = $null; Riaperto = @() }
 $fpmNota = Join-Path $dir 'fpmate.txt'   # cartella|usato|con esito|toglie i file: lo ricordo anche dopo un riavvio
 $fpmVita = 600; if ($env:REG_FPVITA) { $fpmVita = [int]$env:REG_FPVITA }
 function LeggiFpMate {
@@ -5880,17 +5936,27 @@ function StatoFpMate {
     if ($fpm.Msg -and $fpm.Msg.T -gt (Get-Date).AddMinutes(-15)) { 'messaggio aperto alle ' + (OraDi $fpm.Msg.T) + ': ' + $fpm.Msg.Testo }
 }
 function MsgFpMate($m, $testo) { if ($testo -and (NomePid $m.Pid) -like 'EpsonFpMate*') { $testo = ([string]$testo -replace '\s+', ' ').Trim(); $fpm.Msg = @{ T = $m.Quando; Testo = '"' + $testo.Substring(0, [math]::Min(200, $testo.Length)) + '"' } } }
+# perche non riaprirlo da solo. Uno scontrino vecchio nella cartella uscirebbe appena lo riapro, e intanto forse lo hanno gia rifatto
+function PercheNo($ora) {
+    if (Test-Path -LiteralPath (Join-Path $dir 'fpmate_no.txt')) { return 'x' }   # per non riaprirlo mai: file fpmate_no.txt nella cartella blocchi
+    if (-not $fpm.Apri) { return 'non so come era stato aperto' }
+    $v = @(foreach ($c in $fpm.In) { Get-ChildItem -LiteralPath $c -File | Where-Object { $_.Name -match '(?i)\.(txt|xml)$' -and $_.LastWriteTime -lt $ora.AddSeconds(-60) } }) | Sort-Object LastWriteTime | Select-Object -First 1
+    if ($v) { return 'nella sua cartella c e uno scontrino delle ' + $v.LastWriteTime.ToString('dd/MM HH:mm:ss') + ' mai stampato, che uscirebbe subito' }
+    if (@(Get-Process | Where-Object { $_.ProcessName -match '(?i)^(msiexec|setup|install|.*installer|unins\d*)$' -and $_.MainWindowHandle -ne [IntPtr]::Zero }).Count) { return 'e in corso una installazione' }
+    $fpm.Riaperto = @($fpm.Riaperto | Where-Object { $_ -gt $ora.Date }); if ($fpm.Riaperto.Count -ge 3) { return 'oggi l ho gia riaperto 3 volte' }
+    ''
+}
 # a ogni giro: EpsonFpMate e aperto? che file passano? c e uno scontrino fermo?
 function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
     $p = @($proc | Where-Object { $_.ProcessName -eq 'EpsonFpMate' }) | Select-Object -First 1
     if ($p) {
         if ($fpm.Perso) { [void]$attivita.Add([pscustomobject]@{ T = $ora; Testo = 'EpsonFpMate si e riaperto'; Elem = '' }); $fpm.Perso = $null; $fpm.Detto = $false }
-        if (-not $fpm.P -or $fpm.P.Id -ne $p.Id) { $null = $p.Handle; $fpm.P = $p; $fpm.Nato = $ora; try { $fpm.Nato = $p.StartTime } catch { }; if ($fpm.Msg -and $fpm.Msg.T -lt $fpm.Nato) { $fpm.Msg = $null } }
+        if (-not $fpm.P -or $fpm.P.Id -ne $p.Id) { $null = $p.Handle; $fpm.P = $p; $fpm.Nato = $ora; try { $fpm.Nato = $p.StartTime } catch { }; $fpm.Apri = ComeAperto $p; if ($fpm.Msg -and $fpm.Msg.T -lt $fpm.Nato) { $fpm.Msg = $null } }
     }
     elseif ($fpm.P) {
         $fine = $ora; try { if ($fpm.P.ExitTime) { $fine = $fpm.P.ExitTime } } catch { }
         # aperto solo per un momento: in certe configurazioni parte per ogni scontrino e poi si chiude, e normale
-        if (($fine - $fpm.Nato).TotalSeconds -ge $fpmVita) { $fpm.Perso = $fine; [void]$attivita.Add([pscustomobject]@{ T = $fine; Testo = 'EpsonFpMate (passa gli scontrini alla stampante) si e chiuso'; Elem = '' }) }
+        if (($fine - $fpm.Nato).TotalSeconds -ge $fpmVita -or @($fpm.Riaperto | Where-Object { $_ -gt $ora.Date }).Count) { $fpm.Perso = $fine; [void]$attivita.Add([pscustomobject]@{ T = $fine; Testo = 'EpsonFpMate (passa gli scontrini alla stampante) si e chiuso'; Elem = '' }) }
         $fpm.P = $null
     }
     $fpm.Vivo = [bool]$p
@@ -5907,7 +5973,10 @@ function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
         $fpm.Detto = $true; RegScrivi 'EpsonFpMate si e chiuso'
         $da = $fpm.Perso.AddMinutes(-1); if ($fpm.Nato -gt $da) { $da = $fpm.Nato }   # solo gli errori di questa apertura
         $e = ErroreDaEventi @{ Nome = 'EpsonFpMate' } @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $da } | Where-Object { [string]$_.Message -match 'EpsonFpMate' })
-        ScriviProblema $fpm.Perso 'PROGRAMMA CHIUSO' 0 'EPSONFPMATE' ('EpsonFpMate (il programma che passa gli scontrini alla stampante) si e chiuso' + $(if ($e) { ' per errore (' + $e + ')' } else { '' }) + ' e non si e riaperto: finche e chiuso gli scontrini non escono') ''
+        $x = 'EpsonFpMate (il programma che passa gli scontrini alla stampante) si e chiuso' + $(if ($e) { ' per errore (' + $e + ')' } else { '' }); $quando = $fpm.Perso; $no = PercheNo $ora
+        if ($no) { $x += ' e non si e riaperto: finche e chiuso gli scontrini non escono' + $(if ($no -ne 'x') { '. Non lo riapro da solo: ' + $no } else { '' }) }
+        else { $fpm.Riaperto += $ora; if (ApriCome $fpm.Apri) { $x += ': l ho riaperto io alle ' + (OraDi (Get-Date)) } else { $x += ' e non riesco a riaprirlo: aprilo dalla sua icona. Finche e chiuso gli scontrini non escono' } }
+        ScriviProblema $quando 'PROGRAMMA CHIUSO' 0 'EPSONFPMATE' $x ''
     }
     # uno scontrino lasciato da piu di 25 secondi e ancora li (un minuto e mezzo se la stampante sta lavorando). Se la cassa e bloccata lo dice gia il suo rapporto. Massimo 8 al giorno
     if (-not $fpm.Toglie -or $inBlocco) { return }
@@ -5924,6 +5993,101 @@ function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
         ScriviProblema $f.T 'SCONTRINO FERMO' $sec $d.Colpa ('lo scontrino passato da TS Retail a EpsonFpMate alle ' + (OraDi $f.T) + ' e ancora li dopo ' + $sec + ' secondi. ' + $d.Testo) ''
     }
     if ($fpm.Visti.Count -gt 500) { $fpm.Visti = @{} }; if ($fpm.Detti.Count -gt 500) { $fpm.Detti = @{} }
+}
+
+# --- Chiudere e riaprire TS Retail, come con Task Manager ma a tocchi ---
+# Lo chiede chi e alla cassa: pulsante rosso "!", poi CHIUDI E RIAPRI TS RETAIL. Da solo il registratore non chiude mai la cassa.
+# La finestra della nota e un altro processo: si parlano con questi file
+$fileAdesso = Join-Path $dir 'adesso.txt'; $fileChiudi = Join-Path $dir 'chiudi.txt'; $fileEsito = Join-Path $dir 'riaperto.txt'
+# come e stato aperto un programma: file, argomenti, da amministratore o no. Lo guardo appena lo vedo, quando e bloccato puo essere tardi
+function ComeAperto($p) {
+    $i = @{ Nome = $p.ProcessName; Exe = [string]$p.Path; Arg = ''; Elev = $false }; if (-not $i.Exe) { return }
+    $c = ([string](Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.Id) -Property CommandLine).CommandLine).Trim()
+    if ($c -match '^"[^"]*"\s*(.*)$') { $i.Arg = $Matches[1] } elseif ($c.StartsWith($i.Exe, [StringComparison]::OrdinalIgnoreCase)) { $i.Arg = $c.Substring($i.Exe.Length).Trim() } elseif ($c -match '^\S+\s+(.*)$') { $i.Arg = $Matches[1] }
+    $i.Elev = [RegFilm]::Elevato($p.Handle); $i
+}
+# la cartella di lavoro scritta nel collegamento sul desktop o nel menu Start; se non c e, quella del programma
+function CartellaLavoro($i) {
+    $w = New-Object -ComObject WScript.Shell
+    foreach ($d in 'CommonDesktopDirectory', 'DesktopDirectory', 'CommonStartMenu', 'StartMenu') {
+        $c = [Environment]::GetFolderPath($d); if (-not $c) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $c -Filter '*.lnk' -File -Recurse:($d -like '*Menu'))) {
+            $l = $w.CreateShortcut($f.FullName); if ([string]$l.TargetPath -ne $i.Exe -or ([string]$l.Arguments).Trim() -ne $i.Arg) { continue }
+            $x = [Environment]::ExpandEnvironmentVariables([string]$l.WorkingDirectory).Trim('"'); if ($x -and (Test-Path -LiteralPath $x -PathType Container)) { return $x }
+        }
+    }
+    Split-Path $i.Exe
+}
+function NatoDopo($nome, $t, $sec) { for ($k = 0; $k -lt $sec * 2; $k++) { $p = @(Get-Process -Name $nome | Where-Object { $_.StartTime -gt $t }) | Select-Object -First 1; if ($p) { return $p }; Start-Sleep -Milliseconds 500 } }
+# lo apre il desktop di Windows, come quando si tocca l icona. Aperto dal registratore andrebbe piu piano (priorita bassa) e da amministratore. Se non parte: con una attivita di Windows
+function ApriCome($i) {
+    if (-not $i -or -not (Test-Path -LiteralPath $i.Exe)) { return }
+    $t = Get-Date; $cart = CartellaLavoro $i; $p = $null; $mia = (Get-Process -Id $PID).SessionId
+    $ex = @(Get-Process -Name explorer | Where-Object { $_.SessionId -eq $mia }) | Select-Object -First 1
+    if ($ex -and $env:REG_DESKTOP -ne '0' -and [RegFilm]::Elevato($ex.Handle) -eq $i.Elev) {
+        $lk = Join-Path $dir 'riapri.lnk'; $l = (New-Object -ComObject WScript.Shell).CreateShortcut($lk); $l.TargetPath = $i.Exe; $l.Arguments = $i.Arg; $l.WorkingDirectory = $cart; $l.Save()
+        Start-Process explorer.exe -ArgumentList ('"' + $lk + '"'); $p = NatoDopo $i.Nome $t 20
+    }
+    if (-not $p) {
+        $x = @{ Execute = $i.Exe; WorkingDirectory = $cart }; if ($i.Arg) { $x.Argument = $i.Arg }
+        $gr = (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')).Translate([System.Security.Principal.NTAccount]).Value
+        $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 5
+        $null = Register-ScheduledTask -TaskName 'Riapri cassa' -Action (New-ScheduledTaskAction @x) -Principal (New-ScheduledTaskPrincipal -GroupId $gr -RunLevel $(if ($i.Elev) { 'Highest' } else { 'Limited' })) -Settings $st -Force
+        Start-ScheduledTask -TaskName 'Riapri cassa'; $p = NatoDopo $i.Nome $t 20; Unregister-ScheduledTask -TaskName 'Riapri cassa' -Confirm:$false
+    }
+    if ($p) { RegScrivi ('riaperto ' + $i.Nome + $(if ([RegFilm]::Elevato($p.Handle) -ne $i.Elev) { ' (ma con altri permessi di prima)' } else { '' })) } else { RegScrivi ('non riesco a riaprire ' + $i.Nome) }
+    $p
+}
+# per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando
+function ScriviAdesso($s) {
+    $r = '0|||0|'
+    if ($s -and $s.P -and -not $s.P.HasExited) {
+        $x = [RegVita]::Leggi([uint32]$s.P.Id); $bl = $x -and $x.Bloccata; $chi = ''
+        if ($s.B -and (AttesaCliente $s.B)) { $chi = $(if ($s.B.Attesa) { '"' + $s.B.Attesa.Nome + '" dalle ' + (OraDi $s.B.Attesa.Dal) } else { 'la cassa automatica' }) }
+        $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi) -join '|'
+    }
+    Set-Content -LiteralPath $fileAdesso -Value $r -Encoding UTF8
+}
+function LeggiAdesso {
+    $f = Get-Item -LiteralPath $fileAdesso; if (-not $f -or ((Get-Date) - $f.LastWriteTime).TotalSeconds -gt 30) { return }
+    $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 5 -and [int]$x[0]) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4] } }
+}
+# $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no
+function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
+function ChiudiRiapri($id, $eraBloccata) {
+    $s = $aperte[$id]
+    if (-not $s -or $s.P.HasExited) { ScriviEsito 'no' 0 'TS Retail si era gia chiuso: aprilo dalla sua icona.'; return }
+    $x = [RegVita]::Leggi([uint32]$id); $bl = [bool]($x -and $x.Bloccata)
+    if ($eraBloccata -and -not $bl) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
+    RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'
+    if (-not $s.B) { $s.B = NuovoBlocco $s $(if ($bl) { 'nr' } else { 'segnalato' }) $(if ($bl) { 'la finestra del programma non risponde' } else { 'chi e alla cassa lo ha chiuso e riaperto' }) $(if ($bl) { $x.BloccoDal } else { Get-Date }) }
+    $b = $s.B; $b.Segnalato = $true; Raccogli $s $b; AvviaDump $s $b
+    # la copia della memoria si fa da un clone del programma: appena c e il clone (o ha gia finito) posso chiudere. Intanto finisce la lettura delle funzioni
+    $t = Get-Date
+    while (((Get-Date) - $t).TotalSeconds -lt 12) {
+        $copia = -not $b.DumpProc -or $b.DumpProc.HasExited -or @(Get-Process -Name $s.Nome | Where-Object { $_.Id -ne $id -and $_.StartTime -gt $b.Inizio }).Count
+        if ($copia -and -not @($b.Pile | Where-Object { -not $_.P.HasExited }).Count) { break }; Start-Sleep -Milliseconds 300
+    }
+    AggiornaAttesa $b; $asp = AttesaCliente $b; $v = Verdetto $s $b
+    $x = [RegVita]::Leggi([uint32]$id); if ($eraBloccata -and -not ($x -and $x.Bloccata)) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
+    # i programmi che ha aperto lui dalla sua stessa cartella (non EpsonFpMate)
+    $figli = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $id) | Where-Object { $_.ExecutablePath -and (Split-Path $_.ExecutablePath) -eq (Split-Path $s.Path) -and $_.Name -notmatch $altriRx })
+    $s.Pulsante = $true
+    if (-not $bl) { [void]$s.P.CloseMainWindow(); [void]$s.P.WaitForExit(5000) }   # risponde: prima glielo chiedo
+    if (-not $s.P.HasExited) { Stop-Process -Id $id -Force; [void]$s.P.WaitForExit(10000) }
+    if (-not $s.P.HasExited) { $s.Pulsante = $false; ScriviEsito 'no' $id 'TS Retail non si lascia chiudere: riavvia il PC.'; return }
+    foreach ($f in $figli) { Stop-Process -Id $f.ProcessId -Force }
+    Start-Sleep -Milliseconds 700; $p = ApriCome $s.Apri
+    # il pagamento: e da controllare?
+    $av = ''
+    if ($asp) { $av = 'Stava aspettando ' + $(if ($b.Attesa) { '"' + $b.Attesa.Nome + '"' } else { 'la cassa automatica' }) + ': guarda li se il cliente ha pagato, prima di rifare la vendita.' }
+    elseif ($v.PosT -and -not $v.Stampa) {
+        $y = $(if ($fpm.Usato) { Passaggio $v.PosT.AddSeconds(-3) (Get-Date) })
+        if (-not ($y -and $y.Dato)) { $av = 'Il POS aveva gia risposto alle ' + (OraDi $v.PosT) + ' e non vedo passare lo scontrino: guarda la ricevuta del POS e controlla lo scontrino di quella vendita.' }
+    }
+    if ($p) { ScriviEsito $(if ($av) { 'attenzione' } else { 'ok' }) $p.Id ('Fatto, TS Retail si sta riaprendo.' + $(if ($av) { ' ' + $av } else { '' })) }
+    else { ScriviEsito 'no' 0 ('Ho chiuso TS Retail ma non riesco a riaprirlo: aprilo dalla sua icona.' + $(if ($av) { ' ' + $av } else { '' })) }
+    Uscita $s $false $false; $aperte.Remove($id); $vista.Remove($id)
 }
 
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi normali, 40 segnalati o chiusi a mano, 40 errori), copie della memoria: le ultime 3, non piu vecchie di 7 giorni
@@ -6086,7 +6250,7 @@ function Uscita($s, $tm, $tmVecchio) {
     if ($crash) { } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
     if ($s.Nome -like 'EpsonFpMate*' -and -not $crash -and -not $s.B) { return }   # EpsonFpMate chiuso: lo dice GuardaFpMate, se non si riapre
     $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
-    $aMano = $tm -or $daWindows -or $cod -eq -1
+    $aMano = $tm -or $daWindows -or $cod -eq -1 -or $s.Pulsante
     if ($s.B) { if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) }; AggiornaAttesa $s.B }
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
     if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO' -and -not (SoloSfondo $s.B.Attesa.Ip $s.B.Inizio $quando $s.Nato ($s.B.Attesa.Tipo -eq 'POS')))) { Annulla $s; return }
@@ -6095,7 +6259,7 @@ function Uscita($s, $tm, $tmVecchio) {
         Apri $s 'uscita' $(if ($crash) { 'il programma si chiude per errore' } else { 'il programma viene chiuso a forza' }) $quando
     }
     $s.B.Crash = $crash
-    Chiudi $s 'chiuso' $quando $(if ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
+    Chiudi $s 'chiuso' $quando $(if ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($s.Pulsante) { 'chi e alla cassa lo ha chiuso e riaperto con il pulsante' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
 }
 
 function Guarda {
@@ -6110,7 +6274,7 @@ function Guarda {
     $null = ProcDump; ChiediPila
     Pulisci
     $aperte = @{}; $noti = @{}; $vista = @{}; $ferme = @{ Giorno = $null; Volte = 0 }
-    $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''
+    $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''; $notaDal = $null; $notaDi = $null
     while ($true) {
         # Windows si spegne: i programmi si chiudono per questo, non e un problema
         if ([RegFin]::InChiusura()) { Start-Sleep -Seconds 3; continue }
@@ -6133,7 +6297,7 @@ function Guarda {
                 [void]$conFin.Add([uint32]$id)
                 if (-not $aperte.ContainsKey($id)) {
                     $null = $p.Handle; $av = ''; $na = $null; try { $na = $p.StartTime; $av = $na.ToString('dd/MM HH:mm:ss') } catch { }; $ve = ''; try { $ve = [string]$p.MainModule.FileVersionInfo.FileVersion } catch { }
-                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; Nato = $na; B = $null; UltAttese = @(); FermaDal = $null }
+                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; Nato = $na; B = $null; UltAttese = @(); FermaDal = $null; Apri = $(if ($n.Tipo -eq 'C') { ComeAperto $p } else { $null }) }
                 }
                 $ti = [RegFin]::Una($princ1[[uint32]$id]).Titolo; if ($ti) { $aperte[$id].Titolo = $ti }
             }
@@ -6207,12 +6371,23 @@ function Guarda {
             if (-not $s) { $pp = Get-Process -Id $pf; if ($pp) { $s = @{ P = $pp; Nome = $pp.ProcessName; Path = [string]$pp.Path; Etichetta = 'TS RETAIL'; Titolo = $pp.MainWindowTitle; Versione = ''; Avviato = ''; B = $null; UltAttese = @() }; $aperte[$pf] = $s } }
             if ($s) {
                 if (-not $s.B) { $s.B = NuovoBlocco $s 'segnalato' ('segnalato da chi e alla cassa (' + $come + ')') (Get-Date); $nuovo = $true } else { $nuovo = $false }
-                $s.B.Segnalato = $true; $s.B.SegnalatoAlle = Get-Date; CreaCartella $s $s.B
+                $s.B.Segnalato = $true; $s.B.SegnalatoAlle = Get-Date; CreaCartella $s $s.B; ScriviAdesso $s
                 RegScrivi ('SEGNALATO alla cassa (' + $come + ')')
             } else { RegScrivi ('Segnalato alla cassa (' + $come + '), ma nessun programma di cassa aperto') }
             if (-not $daIcona -and $PSCommandPath) { Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'notasola') -WindowStyle Hidden }
             # la finestra della nota si apre subito, il resto delle prove lo raccolgo intanto
+            $notaDal = Get-Date; $notaDi = $s
             if ($s) { if ($nuovo) { Apri $s 'segnalato' $s.B.Motivo $s.B.Inizio $s.B } else { Raccogli $s $s.B } }
+        }
+        # finche la finestra della nota e aperta le dico come sta la cassa, e guardo se hanno toccato CHIUDI E RIAPRI
+        if ($notaDal) {
+            if (-not $notaDi -or $notaDi.P.HasExited -or $notaDi.Etichetta -ne 'TS RETAIL') { $notaDi = @($aperte.Values | Where-Object { $_.Etichetta -eq 'TS RETAIL' }) | Select-Object -First 1 }
+            ScriviAdesso $notaDi
+            if (Test-Path -LiteralPath $fileChiudi) {
+                $x = @([string](Get-Content -LiteralPath $fileChiudi -TotalCount 1) -split '\|'); $vecchio = ((Get-Date) - (Get-Item -LiteralPath $fileChiudi).LastWriteTime).TotalSeconds -gt 60; Remove-Item -LiteralPath $fileChiudi -Force
+                if ($x.Count -ge 2 -and -not $vecchio) { ChiudiRiapri ([int]$x[0]) ($x[1] -eq '1') }
+            }
+            if (((Get-Date) - $notaDal).TotalMinutes -ge 7) { $notaDal = $null; Remove-Item -LiteralPath $fileAdesso -Force }
         }
         foreach ($s in @($aperte.Values)) {
             if (-not $s.B) { continue }

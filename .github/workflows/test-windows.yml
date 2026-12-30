@@ -169,6 +169,7 @@ jobs:
           - { script: registratore, os: windows-2025 }
           - { script: fpmate, os: windows-2025 }
           - { script: pila, os: windows-2025 }
+          - { script: riapri, os: windows-2025 }
           - { script: sql_problemi, os: windows-2022 }
           - { script: cassa_secondaria, os: windows-2025 }
           - { script: tastierino, os: windows-2025 }
