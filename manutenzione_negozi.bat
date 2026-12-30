@@ -5287,7 +5287,7 @@ function Cronologia($s, $b, $fine) {
         if ($disp -and -not $f.Testo) {
             $k = $f.Ip + '|' + $f.Out + '|' + $f.In; $n = $quanti[$k]; $primi = 2; $ultimi = 4; if ($n -lt 10) { $k = $f.Ip; $n = $quanti[$k]; $primi = 6; $ultimi = 30 }
             $visti[$k] = 1 + [int]$visti[$k]
-            if ($n -gt $primi + $ultimi + 3 -and $visti[$k] -gt $primi -and $visti[$k] -le $n - $ultimi) { if (-not $saltati[$k]) { $saltati[$k] = 1; $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ... con ' + $q.Nome + $(if ($primi -eq 2) { ' altre ' + ($n - 6) + ' volte uguale' } else { ' ' + ($n - 36) + ' righe saltate' }) + ' (domande e risposte continue)' }) }; continue }
+            if ($n -gt $primi + $ultimi + 3 -and $visti[$k] -gt $primi -and $visti[$k] -le $n - $ultimi) { $kk = $f.Ip + '|' + $primi; if (-not $saltati[$kk]) { $saltati[$kk] = 1; $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ... con ' + $q.Nome + $(if ($primi -eq 2) { ' altre ' + ($n - 6) + ' volte lo stesso' } else { ' ' + ($n - 36) + ' righe saltate' }) + ' (domande e risposte continue)' }) }; continue }
         }
         # database, Internet e programmi locali parlano di continuo: solo da 20 secondi prima del blocco, e non piu di 30 righe
         if (-not $disp -and -not ($f.Testo -match 'NON|ALTRO')) { if ($f.A -lt $b.Inizio.AddSeconds(-20)) { continue }; $altri++; if ($altri -gt 30) { continue } }
