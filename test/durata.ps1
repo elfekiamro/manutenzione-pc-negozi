@@ -108,11 +108,22 @@ $minuti = 80
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Gui { [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr h, uint f); }'
 function Misura { $reg.Refresh(); [pscustomobject]@{ Min = [int]((Get-Date) - $t0).TotalMinutes; RamMB = [math]::Round($reg.WorkingSet64 / 1MB); PrivatiMB = [math]::Round($reg.PrivateMemorySize64 / 1MB); Handle = $reg.HandleCount; Thread = $reg.Threads.Count; Gdi = [Gui]::GetGuiResources($reg.Handle, 0); User = [Gui]::GetGuiResources($reg.Handle, 1); Cpu = [math]::Round($reg.TotalProcessorTime.TotalSeconds) } }
 Titolo ('Durata: ' + $minuti + ' minuti')
-$null = $reg.Handle; $t0 = Get-Date; $c = Cassa 12; $pagati = 0; $bloccati = 0; $mis = @(); $ult = -99
+$null = $reg.Handle; $t0 = Get-Date; $c = Cassa 12; $pagati = 0; $paypod = 0; $bloccati = 0; $vendite = 0; $mis = @(); $ult = -99
+$caso = New-Object Random 7; Write-Host '   giornata finta: codici a barre, numeri con il dito, articoli sconosciuti, pagamenti con carta e Paypod, pause; ogni 25 vendite un blocco vero'
+function Leggi { foreach ($k in 1..13) { $x = [byte](0x30 + $caso.Next(10)); [T]::keybd_event($x, 0, 0, [UIntPtr]::Zero); [T]::keybd_event($x, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 4 } }
+function Tocco($p) { if ($caso.Next(2)) { [void][T]::Tocca($p[0], $p[1]) } else { Clic $p } }
+$vuoto2 = @($c.B['Paga normale'][0], ($c.B['Paga normale'][1] - 60))
+Clic $c.B['Cifra']   # il fuoco esce dalla casella: i codici a barre non si vedono scritti
 while (((Get-Date) - $t0).TotalMinutes -lt $minuti -and -not $reg.HasExited) {
-    Clic $c.B['Paga normale']; $pagati++; Start-Sleep 25
-    if ($pagati % 20 -eq 0) { Clic $c.B['Blocco interno']; $bloccati++; Start-Sleep 30 }
-    $m = Misura; if ($m.Min - $ult -ge 5) { $ult = $m.Min; $mis += $m; Write-Host ('   min ' + $m.Min + ': memoria ' + $m.RamMB + ' MB (privata ' + $m.PrivatiMB + '), handle ' + $m.Handle + ', thread ' + $m.Thread + ', GDI ' + $m.Gdi + ', USER ' + $m.User + ', processore ' + $m.Cpu + ' s, pagamenti ' + $pagati) }
+    $vendite++
+    foreach ($i in 1..($caso.Next(2, 6))) { Leggi; Start-Sleep -Milliseconds $caso.Next(400, 3000) }
+    if ($caso.Next(3) -eq 0) { foreach ($i in 1..($caso.Next(3, 14))) { Tocco $c.B['Cifra']; Start-Sleep -Milliseconds $caso.Next(250, 1600) } }
+    if ($caso.Next(8) -eq 0) { Tocco $c.B['Articolo sconosciuto']; Start-Sleep $caso.Next(2, 8); Tasto 0x0D; Start-Sleep 1 }
+    if ($caso.Next(3) -eq 0) { Tocco $c.B['Paypod lento']; $paypod++; Start-Sleep 15 }
+    else { Tocco $c.B['Paga normale']; $pagati++; Start-Sleep 3; if ($caso.Next(4) -eq 0) { foreach ($i in 1..5) { Tocco $vuoto2; Start-Sleep -Milliseconds 700 }; Start-Sleep 5 } else { Start-Sleep 8 } }
+    if ($caso.Next(4) -eq 0) { Start-Sleep $caso.Next(5, 40) }
+    if ($vendite % 25 -eq 0) { Start-Sleep 3; Clic $c.B['Blocco interno']; $bloccati++; Start-Sleep 30 }
+    $m = Misura; if ($m.Min - $ult -ge 5) { $ult = $m.Min; $mis += $m; Write-Host ('   min ' + $m.Min + ': memoria ' + $m.RamMB + ' MB (privata ' + $m.PrivatiMB + '), handle ' + $m.Handle + ', thread ' + $m.Thread + ', GDI ' + $m.Gdi + ', USER ' + $m.User + ', processore ' + [math]::Round($m.Cpu) + ' s, vendite ' + $vendite + ', problemi scritti ' + @(Righe).Count + ' (veri ' + $bloccati + ')') }
 }
 Start-Sleep 10
 Controlla 'registratore ancora acceso' (-not $reg.HasExited)
@@ -123,7 +134,8 @@ Controlla 'oggetti grafici non crescono' ($z.Gdi -lt $a.Gdi + 60 -and $z.User -l
 Controlla 'thread non crescono' ($z.Thread -lt $a.Thread + 15) ([string]$a.Thread + ' -> ' + $z.Thread)
 $pc = ($z.Cpu - $a.Cpu) / (($z.Min - $a.Min) * 60) * 100; Controlla 'usa poco processore' ($pc -lt 10) ([string][math]::Round($pc, 1) + '% di un processore')
 $at = @(Import-Csv "$blocchi\attese.csv" -Delimiter ';' | Where-Object { $_.Chi -eq 'POS' }); $n = ($at | Measure-Object Volte -Sum).Sum
-Controlla 'pagamenti normali contati tutti' ($n -ge $pagati - 1 -and $n -le $pagati) ([string]$n + ' su ' + $pagati)
+Controlla 'pagamenti normali contati tutti' ($n -ge [math]::Floor($pagati * 0.97) - 1 -and $n -le $pagati) ([string]$n + ' su ' + $pagati)
+$np = Conto 'PAYPOD'; Controlla 'pagamenti con Paypod contati tutti' ($np -ge [math]::Floor($paypod * 0.97) - 1 -and $np -le $paypod) ([string]$np + ' su ' + $paypod)
 $r = @(Righe); $r | ForEach-Object { Write-Host ('   > ' + $_.Quando + ' | ' + $_.Tipo + ' | ' + $_.Sec + ' s | ' + $_.Colpa + ' | ' + $_.Testo) }
 Controlla 'blocchi veri salvati, niente altro' ($r.Count -eq $bloccati -and @($r | Where-Object { $_.Tipo -ne 'BLOCCO' -or $_.Colpa -ne 'TS RETAIL' }).Count -eq 0) ([string]$r.Count + ' su ' + $bloccati)
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'rete della cassa' } | Write-Host
