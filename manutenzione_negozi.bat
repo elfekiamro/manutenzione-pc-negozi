@@ -5302,7 +5302,7 @@ function FotoPc($s, $b) {
         ('Nei 10 minuti prima: processore ' + $m0[0] + '%, disco occupato ' + $m0[2] + '%, memoria libera almeno ' + $m0[4] + ' MB'),
         ('Programmi che usano piu processore: ' + (@($top | ForEach-Object { $_.Nome + ' ' + $_.Cpu + '%' }) -join ', ')))
     if ($tio.Count) { $b.Pc += 'Programmi che leggono e scrivono di piu: ' + (@($tio | ForEach-Object { $_.Nome + ' ' + $_.MB + ' MB/s' }) -join ', ') }
-    $al = @(foreach ($e in ([RegFin]::Principali()).GetEnumerator()) { if ($e.Key -ne $s.P.Id -and [RegFin]::NonRisponde($e.Value)) { (Get-Process -Id $e.Key).ProcessName } })
+    $al = @(foreach ($e in ([RegFin]::Principali()).GetEnumerator()) { if ($e.Key -ne $s.P.Id -and [RegFin]::NonRisponde($e.Value)) { (Get-Process -Id $e.Key).ProcessName } }) | Where-Object { $_ -ne 'dwm' }   # (dwm: e la copia bianca della finestra bloccata, la fa Windows)
     if ($al.Count) { $b.Pc += 'Altri programmi bloccati nello stesso momento: ' + ($al -join ', ') }
     $sq = @(Get-Service -Name 'MSSQL*' | ForEach-Object { $_.Name + ' ' + $_.Status }); if ($sq.Count) { $b.Pc += 'SQL su questo PC: ' + ($sq -join ', ') }
 }
