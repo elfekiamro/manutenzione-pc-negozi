@@ -4286,7 +4286,7 @@ public static class RegW {
 }
 // La finestra cambia quando la toccano? Serve per i blocchi che Windows non vede: toccano, ma sullo schermo non succede niente
 public class RegVista {
-  int[] rif, prec, v1 = new int[4800], v2 = new int[4800], v3 = new int[4800]; byte[] rumore = new byte[4800], nuovi = new byte[4800], fila = new byte[4800];
+  int[] rif, prec, v1 = new int[4800], v2 = new int[4800], v3 = new int[4800]; byte[] rumore = new byte[4800], nuovi = new byte[4800], fila = new byte[4800], fermo = new byte[4800];
   List<int> orologi = new List<int>(); int calma = 0;
   public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
   public DateTime Forse = DateTime.MinValue;   // ultimo cambiamento dubbio: piccolo, appena scattato il minuto. Puo essere l orologio, o quello che hanno toccato
@@ -4300,7 +4300,7 @@ public class RegVista {
     if (rif == null) { rif = (int[])ora.Clone(); prec = ora; Dal = DateTime.Now; return true; }
     int veri = 0, tutti = 0, adesso = 0, primo = -1; calma = nessunoTocca ? calma + 1 : 0;
     for (int i = 0; i < ora.Length; i++) {
-      fila[i] = (byte)(nessunoTocca && ora[i] != prec[i] ? Math.Min(200, fila[i] + 1) : 0);
+      bool mosso = ora[i] != prec[i]; fila[i] = (byte)(nessunoTocca && mosso ? Math.Min(200, fila[i] + 1) : 0); fermo[i] = (byte)(mosso ? 0 : Math.Min(200, fermo[i] + 1));
       if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) { veri++; if (primo < 0) primo = i; } } }
     // appena scatta il minuto un cambiamento piccolo e l orologio (i suoi minuti cambiano troppo di rado per impararli subito)
     bool minuto = veri <= 8 && DateTime.Now.Second <= 5;
@@ -4317,8 +4317,8 @@ public class RegVista {
   }
   // vicino ai secondi, a sinistra, ci sono minuti e ore
   void Vicini(int i) { for (int r = Math.Max(0, i / 80 - 1); r <= Math.Min(59, i / 80 + 1); r++) for (int c = Math.Max(0, i % 80 - 8); c <= Math.Min(79, i % 80 + 2); c++) rumore[r * 80 + c] = 200; }
-  // ogni 10 minuti, mentre nessuno tocca, ricomincio da capo: resta solo l orologio che va ancora (un numero che e cambiato da solo per un po, no)
-  void Dimentica() { Pulito = DateTime.Now; Array.Clear(rumore, 0, 4800); Array.Clear(nuovi, 0, 4800); orologi.RemoveAll(i => fila[i] < 3); foreach (int i in orologi) Vicini(i); }
+  // ogni 10 minuti, mentre nessuno tocca, ricomincio da capo: resta solo l orologio che va ancora (un numero che e cambiato da solo per un po, no). Un pezzo di cifra puo restare uguale per una foto o due: e fermo dopo 4
+  void Dimentica() { Pulito = DateTime.Now; Array.Clear(rumore, 0, 4800); Array.Clear(nuovi, 0, 4800); orologi.RemoveAll(i => fermo[i] >= 4); foreach (int i in orologi) Vicini(i); }
   public void Riparti() { Dal = DateTime.Now; }
 }
 // pulsante rosso "!" sopra la cassa (schermi touch, senza tastiera): non prende il posto della cassa, si sposta trascinandolo

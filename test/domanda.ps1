@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Continue'
 $t = Get-Content '.\test\registratore.ps1' -Raw; . ([scriptblock]::Create($t.Substring(0, $t.IndexOf("Titolo 'A) pagamento normale"))))
 $c = Cassa
-foreach ($i in 1..5) { Clic $c.B['Cifra']; Start-Sleep 4 }
+Start-Sleep 35; foreach ($i in 1..5) { Clic $c.B['Cifra']; Start-Sleep 4 }   # (mezzo minuto senza tocchi: impara l orologio)
 foreach ($giro in 1..7) {
     Titolo ('domanda aperta, giro ' + $giro + ' ' + (Get-Date -Format 'HH:mm:ss'))
     Clic $c.B['Domanda nascosta']; Start-Sleep 2
