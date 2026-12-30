@@ -104,7 +104,7 @@ function Normale($nome, $pulsante, $chi, $quanti) {
     Controlla ($nome + ': contato') ((Conto $chi) -eq $c0 + $quanti) ('erano ' + $c0 + ', adesso ' + (Conto $chi))
     Controlla ($nome + ': nessuna cartella, nessun problema') ($max -eq $q0 -and @(Nuove 1).Count -eq 0)
 }
-$minuti = 80
+$minuti = $(if ($env:DURATA_MIN) { [int]$env:DURATA_MIN } else { 80 })
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Gui { [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr h, uint f); }'
 function Misura { $reg.Refresh(); [pscustomobject]@{ Min = [int]((Get-Date) - $t0).TotalMinutes; RamMB = [math]::Round($reg.WorkingSet64 / 1MB); PrivatiMB = [math]::Round($reg.PrivateMemorySize64 / 1MB); Handle = $reg.HandleCount; Thread = $reg.Threads.Count; Gdi = [Gui]::GetGuiResources($reg.Handle, 0); User = [Gui]::GetGuiResources($reg.Handle, 1); Cpu = [math]::Round($reg.TotalProcessorTime.TotalSeconds) } }
 Titolo ('Durata: ' + $minuti + ' minuti')
@@ -122,7 +122,7 @@ while (((Get-Date) - $t0).TotalMinutes -lt $minuti -and -not $reg.HasExited) {
     if ($caso.Next(3) -eq 0) { Tocco $c.B['Paypod lento']; $paypod++; Start-Sleep 15 }
     else { Tocco $c.B['Paga normale']; $pagati++; Start-Sleep 3; if ($caso.Next(4) -eq 0) { foreach ($i in 1..5) { Tocco $vuoto2; Start-Sleep -Milliseconds 700 }; Start-Sleep 5 } else { Start-Sleep 8 } }
     if ($caso.Next(4) -eq 0) { Start-Sleep $caso.Next(5, 40) }
-    if ($vendite % 25 -eq 0) { Start-Sleep 3; Clic $c.B['Blocco interno']; $bloccati++; Start-Sleep 30 }
+    if ($vendite % $(if ($minuti -lt 60) { 12 } else { 25 }) -eq 0) { Start-Sleep 3; Clic $c.B['Blocco interno']; $bloccati++; Start-Sleep 30 }
     $m = Misura; if ($m.Min - $ult -ge 5) { $ult = $m.Min; $mis += $m; Write-Host ('   min ' + $m.Min + ': memoria ' + $m.RamMB + ' MB (privata ' + $m.PrivatiMB + '), handle ' + $m.Handle + ', thread ' + $m.Thread + ', GDI ' + $m.Gdi + ', USER ' + $m.User + ', processore ' + [math]::Round($m.Cpu) + ' s, vendite ' + $vendite + ', problemi scritti ' + @(Righe).Count + ' (veri ' + $bloccati + ')') }
 }
 Start-Sleep 10
