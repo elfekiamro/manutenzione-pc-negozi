@@ -48,8 +48,9 @@ Titolo '5) il POS risponde, ma non "ricevuto"'
 Paga '127.0.0.59'; $x = Atteso 'risposta non capita' 45 'PAGAMENTO' 'POS, RISPOSTA NON CAPITA DA TS RETAIL' 'Il POS ha risposto dopo 0,\d secondi, ma non con il .ricevuto. che TS Retail si aspetta'
 Titolo '6) un POS da cui non ha mai visto un esito: non sa come risponde, non lo segna'
 Paga '127.0.0.64'; Start-Sleep 28; Controlla 'non lo segna' (@(Nuove 4).Count -eq 0); Controlla 'ma lo dice nel registro' ((Registro 'il collegamento con 127\.0\.0\.64 e finito senza un esito, ma da questo POS non ne ho mai visti') -eq 1)
-Titolo '7) dopo 5 volte nello stesso giorno basta una riga'
-Paga '127.0.0.57'; $x = Atteso 'la sesta volta' 45 'PAGAMENTO' $manca 'troppo tardi'; if ($x) { Controlla 'senza cartella e senza foto' (-not $x.Cartella) ([string]$x.Cartella) }
+Titolo '7) nel file del POS la riga THREAD_SLEEP manca: TS Retail aspetta solo 0,6 secondi. E dopo 5 volte nello stesso giorno basta una riga'
+Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.57`r`nPORT=1470`r`nENABLE_LOG_FILE=false" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt'); Start-Sleep 15
+Paga '127.0.0.57|600'; $x = Atteso 'la sesta volta' 45 'PAGAMENTO' $manca 'dopo 0,6 secondi ha chiuso il collegamento: il .ricevuto. del POS e arrivato dopo 2,[67] secondi, troppo tardi.*L importo precedente a questo POS era di '; if ($x) { Controlla 'senza cartella e senza foto' (-not $x.Cartella) ([string]$x.Cartella) }
 Titolo '8) chiudono il programma mentre il cliente paga: non e questo il caso'
 Clic $c.B['POS17 perso']; Start-Sleep 4; Stop-Process -Id $c.P.Id -Force; Start-Sleep 30; Controlla 'nessun pagamento lasciato a meta' (@(Nuove 4 | Where-Object { $_.Tipo -eq 'PAGAMENTO' }).Count -eq 0)
 

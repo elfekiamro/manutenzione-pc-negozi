@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-8"
+set "VERSIONE=30/12/2026-9"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -5472,11 +5472,12 @@ function PcLento($b, $fine) {
 $nomiPid = @{}   # i programmi che guardo, anche quelli gia chiusi
 function NomePid($id) { $n = [string]$nomiPid[[int]$id]; if (-not $n) { $n = [string](Get-Process -Id $id).ProcessName }; $n }
 # un pagamento che il programma ha lasciato a meta: importo mandato al POS, collegamento finito, esito mai arrivato. Chi lo ha chiuso, e che cosa aveva risposto il POS?
-# TS Retail 6.2 dopo l importo aspetta il "ricevuto" del POS solo per il tempo di THREAD_SLEEP: se non c e chiude e torna alla vendita senza dire niente, e il POS va avanti da solo con il cliente
+# TS Retail 6.2 dopo l importo aspetta il "ricevuto" del POS solo per il tempo di THREAD_SLEEP (600 se nel file la riga manca): se non c e chiude e torna alla vendita senza dire niente, e il POS va avanti da solo con il cliente
+$posTardi = @{}   # quanto ci ha messo al massimo ogni POS, quando era tardi
 function Virgola($n) { ('{0:0.0}' -f $n) -replace '\.', ',' }
-function SonnoPos($ip) { if ($posTs -and $posTs.Ip -eq $ip) { @($posTs.Righe | ForEach-Object { if ($_ -match '^\s*THREAD_SLEEP\s*=\s*(\d+)\s*$') { [int]$Matches[1] } })[0] } }
+function SonnoPos($ip) { if ($posTs -and $posTs.Ip -eq $ip) { $n = @($posTs.Righe | ForEach-Object { if ($_ -match '^\s*THREAD_SLEEP\s*=\s*(\d+)\s*$') { [int]$Matches[1] } })[0]; if ($n) { @{ Ms = $n; Manca = $false } } else { @{ Ms = 600; Manca = $true } } } }
 function DaLasciato($l) {
-    $no = [datetime]::MinValue; $n = ChiE $l.Ip $l.Porta; $ts = SonnoPos $l.Ip; $t = $(if ($ts) { $ts / 1000 } else { 1.5 })
+    $no = [datetime]::MinValue; $n = ChiE $l.Ip $l.Porta; $ts = SonnoPos $l.Ip; $t = $(if ($ts) { $ts.Ms / 1000 } else { 1.5 })
     $r = @{ Colpa = 'TS RETAIL, NON HA ASPETTATO IL POS'; Perche = ''; Fare = ''; Alle = $null; Fine = $null; Serve = 0 }
     # quando si e chiuso: tra l ultima volta che l ho visto aperto e la prima che l ho visto chiuso. Se in mezzo cade THREAD_SLEEP e quello
     $x = $(if ($l.Noi -gt $no) { $l.Noi } elseif ($l.Loro -gt $no) { $l.Loro } elseif ($l.Finita -gt $no) { $l.Finita } else { $l.Chiusa }); $da = $(if ($l.Aperta -gt $l.Grande -and $l.Aperta -lt $x) { $l.Aperta } else { $l.Grande })
@@ -5495,10 +5496,10 @@ function DaLasciato($l) {
         $testo += ', il POS ha risposto "ricevuto", e dopo circa ' + (Virgola $dopo) + ' secondi TS Retail ha chiuso il collegamento senza aspettare l esito: e tornato alla vendita, come se nessuno avesse pagato.'; $r.Fare = $guarda + $manda
     } else {
         $testo += ' e dopo ' + (Virgola $dopo) + ' secondi ha chiuso il collegamento: ' + $(if ($segno -ge 0) { 'il "ricevuto" del POS e arrivato dopo ' + $(if ($segno - $dopo -lt 0.15) { ('{0:0.00}' -f $segno) -replace '\.', ',' } else { Virgola $segno }) + ' secondi, troppo tardi' } else { 'il POS non gli aveva risposto "ricevuto", e non lo ha fatto nemmeno dopo' }) + '. TS Retail e tornato alla vendita, come se nessuno avesse pagato.'
-        $r.Fare = $guarda + 'TS Retail aspetta il "ricevuto" solo per il tempo di THREAD_SLEEP' + $(if ($ts) { ' (adesso ' + $ts + ')' } else { '' }) + ', nel file TSRetailPOSPayment.config. '
+        $r.Fare = $guarda + 'TS Retail aspetta il "ricevuto" solo per il tempo di THREAD_SLEEP' + $(if ($ts.Manca) { ', nel file TSRetailPOSPayment.config: qui la riga manca, e allora vale 600. ' } else { $(if ($ts) { ' (adesso ' + $ts.Ms + ')' } else { '' }) + ', nel file TSRetailPOSPayment.config. ' })
         if ($segno -ge 0) {
-            $r.Serve = [int]([math]::Ceiling(($segno + 0.4) * 10) * 100)
-            $r.Fare += $(if ($r.Serve -le 4500) { 'Per questo POS ci vorrebbe almeno ' + $r.Serve + ': provalo su UNA cassa sola e guarda che alla fine dei pagamenti non resti ferma, perche lo stesso numero ritarda anche la risposta di TS Retail all esito. Se resta ferma rimetti quello di prima. ' } else { 'Per questo POS non basta cambiarlo. ' })
+            $k = [math]::Max($segno, [double]$posTardi[$l.Ip]); $posTardi[$l.Ip] = $k; $r.Serve = [int]([math]::Ceiling(($k + 0.4) * 10) * 100)
+            $r.Fare += $(if ($r.Serve -le 4500) { 'Per questo POS' + $(if ($k -gt $segno + 0.05) { ' (oggi ci ha messo fino a ' + (Virgola $k) + ' secondi)' } else { '' }) + ' ci vorrebbe almeno ' + $r.Serve + $(if ($ts.Manca) { ' (aggiungi la riga THREAD_SLEEP=' + $r.Serve + ')' } else { '' }) + ': provalo su UNA cassa sola e guarda che alla fine dei pagamenti non resti ferma, perche lo stesso numero ritarda anche la risposta di TS Retail all esito. Se resta ferma rimetti ' + $(if ($ts.Manca) { 'il file com era' } else { 'quello di prima' }) + '. ' } else { 'Per questo POS non basta cambiarlo. ' })
         } else { $r.Fare += 'Se succede spesso chiedi alla banca di controllare sul terminale il collegamento con la cassa (protocollo 17). ' }
         $r.Fare += $manda
     }
