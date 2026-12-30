@@ -33,7 +33,7 @@ Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 perso'
 foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }; $t3 = Get-Date
 for ($i = 0; $i -lt 120 -and -not (Finestra); $i++) { Start-Sleep -Milliseconds 100 }
 Controlla 'toccano mentre aspetta il POS: la finestra si apre da sola' ([bool](Finestra)) ('dopo ' + [math]::Round(((Get-Date) - $t3).TotalSeconds, 1) + ' secondi'); $spenti = Pulsante 'STA ANCORA PAGANDO' 0.5; Controlla 'appena aperta i pulsanti sono spenti' (-not $spenti)
-Controlla 'che cosa chiede' ([bool](Aspetta ($domanda + '.*NON chiudere il programma dalla finestra di Windows') 6)); FotoSchermo 'pos0'
+Controlla 'che cosa chiede' ([bool](Aspetta ($domanda + '[\s\S]*NON chiudere il programma dalla finestra di Windows') 6)); FotoSchermo 'pos0'
 [void](Premi 'STA ANCORA PAGANDO'); Start-Sleep 1; Controlla 'sta ancora pagando: si chiude e non tocca niente' (-not (Finestra) -and -not $c.P.HasExited); Start-Sleep 10; Controlla 'se non toccano piu non si riapre' (-not (Finestra))
 foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
 $cart = $null; for ($i = 0; $i -lt 16 -and -not $cart; $i++) { Start-Sleep 1; $cart = Get-ChildItem $blocchi -Directory -Filter 'blocco_*' | Where-Object { $_.CreationTime -gt $t1 } | Select-Object -First 1 }

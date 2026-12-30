@@ -88,6 +88,8 @@ $ta = Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction Sile
 Controlla 'attivita creata' ([bool]$ta) ([string]$ta.State + ', gruppo ' + $ta.Principal.GroupId + ', ' + $ta.Principal.RunLevel)
 Controlla 'registro firewall dei bloccati acceso' (@(Get-NetFirewallProfile | Where-Object { $_.LogBlocked -eq 'True' }).Count -eq 3)
 # nei runner l attivita "all accesso" puo non partire con l utente giusto: avvio io il registratore
+# (e fermo l attivita: qui il registratore non e il suo, e ogni 10 minuti ne aprirebbe un altro, con la finestra nera davanti alla cassa per un attimo)
+Disable-ScheduledTask -TaskName 'Registratore blocchi cassa' | Out-Null
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'; Set-Content $env:REG_FWLOG '#Version: 1.5' -Encoding ASCII
 $env:REG_DEBUG = '1'
