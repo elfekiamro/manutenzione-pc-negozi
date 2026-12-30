@@ -5419,9 +5419,11 @@ function Raccogli($s, $b) {
         $b.Stato = @(('Windows lo vede: ' + $(if ([RegFin]::NonRisponde($(if ($x) { $x.H } else { [IntPtr]::Zero }))) { '"Non risponde"' } else { 'risponde (la finestra non e segnata "Non risponde")' })),
             ($(if ($b.Cpu -ge 0) { 'CPU durante il blocco: ' + $b.Cpu + '% di un processore ' + $(if ($b.Cpu -lt 5) { '(quasi zero: il programma aspetta qualcosa o e fermo)' } else { '(sta lavorando)' }) + ', ' } else { '' }) + 'memoria ' + [math]::Round($s.P.WorkingSet64 / 1MB) + ' MB, thread ' + $s.P.Threads.Count + ', handle ' + $s.P.HandleCount))
     }
+    # (su un PC lento le altre prove prendono parecchi secondi: la copia della memoria deve partire prima che il blocco finisca)
+    CopiaSeServe $s $b
     FirewallAdesso $b
-    ScriviRapporto $s $b
-    $b.Sql = @(SqlAdessoDaSystem)
+    ScriviRapporto $s $b; CopiaSeServe $s $b
+    $b.Sql = @(SqlAdessoDaSystem); CopiaSeServe $s $b
     LogProgramma $b
 }
 # durante il blocco: ha risposto chi doveva? servono le prove, la copia della memoria?
@@ -5434,8 +5436,13 @@ function Segui($s) {
         if ($sec -lt 40 -and (StaStampando $b)) { return }
         Raccogli $s $b; return
     }
+    CopiaSeServe $s $b
+}
+# la copia della memoria: mentre il cliente paga il blocco e normale, solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo. Non se intanto e ripartito
+function CopiaSeServe($s, $b) {
     if ($b.Dump -or $b.Modale) { return }
-    # mentre il cliente paga il blocco e normale: la copia solo se il POS ha gia risposto (e TS Retail resta fermo) o se dura troppo
+    $sec = ((Get-Date) - $b.Inizio).TotalSeconds; $a = $b.Attesa
+    if ($b.Tipo -eq 'nr') { $x = [RegVita]::Leggi([uint32]$s.P.Id); if ($sec -lt 9 -or ($x -and -not $x.Bloccata)) { return } }
     if ($a -and -not $a.Risposta -and $a.Tipo -ne 'SQL' -and $sec -lt 60) { return }
     if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 5) { return }
     if ($sec -lt 40 -and (StaStampando $b)) { return }
