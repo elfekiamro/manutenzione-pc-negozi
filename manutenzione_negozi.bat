@@ -1745,7 +1745,7 @@ function VicinidiRete {
     try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($ping.Values), 6000) } catch { }
     $mac = @{}
     $conta = @{}
-    $nv = @(Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.IPAddress.StartsWith($base) -and ([string]$_.State) -in @('Reachable', 'Stale', 'Delay', 'Probe') -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' })
+    $nv = @(Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.IPAddress.StartsWith($base) -and ([string]$_.State) -in @('Reachable', 'Stale', 'Delay', 'Probe', 'Permanent') -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' })
     foreach ($v in $nv) { $mac[$v.IPAddress] = $v.LinkLayerAddress; $conta[$v.LinkLayerAddress]++ }
     foreach ($ip in @(@($ping.Keys) + @($mac.Keys) | Sort-Object -Unique { [version]$_ })) {
         $t = $ping[$ip]
@@ -2420,7 +2420,7 @@ function TipoDispositivo($nome) {
 }
 function MacEpson($mac) { [string]$mac -match '^(00-26-AB|64-EB-8C|AC-18-26|44-D2-44|38-1A-52|9C-AE-D3|A4-EE-57|B0-E8-92|DC-CD-2F|E0-BB-9E|F8-D0-27|00-00-48)' }
 # apparecchi che si riconoscono dalla scheda di rete: POS Ingenico, cassa automatica Paypod
-function MacPos($mac) { [string]$mac -match '^(54-E1-40|B4-00-16|00-03-81)' }
+function MacPos($mac) { [string]$mac -match '^(54-E1-40|B4-00-16|00-03-81|54-7F-54|F8-43-60|10-1E-DA|38-EF-E3|44-D4-7F)' }
 function MacPaypod($mac) { [string]$mac -match '^00-19-B8' }
 function IpMiei { @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { [string]$_.IPAddress }) }
 function IpLocale($ip) { $ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)' }
@@ -5933,7 +5933,7 @@ function ScriviRapporto($s, $b) {
     if ($b.ListaAttese.Count) { $r.Add('Collegamenti che aspettavano una risposta:'); foreach ($x in $b.ListaAttese) { $r.Add('  ' + $x.Nome + ' (' + $x.Ip + ':' + $x.Porta + ') dalle ' + (OraDi $x.Dal) + ', aspetta: ' + $x.Cosa) } }
     $r.Add(''); $r.Add('--- Apparecchi della cassa in rete ---')
     if (-not $bersagli.Count) { $r.Add('  nessuno impostato: opzione 3 > 2') }
-    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + (StatoBers $x) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(27) + ' ' + ([string]$x.Ip).PadRight(17) + (StatoBers $x) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
     if ($posTs) {
         $r.Add(''); $r.Add('--- Il POS nelle impostazioni di TS Retail (' + (Split-Path $posTs.File -Leaf) + ') ---'); $r.Add('  ' + ($posTs.Righe -join '   '))
         if ($posTs.Righe -match '^ENABLE_LOG_FILE\s*=\s*false') { $r.Add('  Il registro del POS di TS Retail e spento (ENABLE_LOG_FILE): acceso, TeamSystem vedrebbe che cosa si dicono il POS e il programma') }
@@ -6325,10 +6325,14 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
         if ($k -eq 0) {
             $b.Staccato = $t; $no = $true; $fino = $t.AddSeconds($(if ($asp) { 10 } else { 6 })); $ultimo = $fino; $detto = $false
             # TS Retail ha un suo tempo massimo per il POS, scritto nelle impostazioni: se sta per finire aspetto quello, invece di chiudere il programma e perdere la vendita
-            if ($posTs -and $posTs.Attesa -and $posTs.Ip -eq $pc.Ip) { $x = $(if ($asp) { $pc.Dal } else { $pc.Richiesta }).AddSeconds($posTs.Attesa + 8); if ($x -gt $ultimo -and ($x - $t).TotalSeconds -le 120) { $ultimo = $x } }
+            # (non so se lo conta dalla richiesta o dall ultimo messaggio del POS: prendo il piu tardi)
+            if ($posTs -and $posTs.Attesa -and $posTs.Ip -eq $pc.Ip) {
+                $x = $(if ($asp) { $pc.Dal } else { $pc.Richiesta }); foreach ($y in [RegNet]::Fatti($x, $t)) { if (-not $y.Testo -and $y.Ip -eq $pc.Ip -and $y.In -gt 0 -and $y.A -gt $x) { $x = $y.A } }
+                $x = $x.AddSeconds($posTs.Attesa + 8); if ($x -gt $ultimo -and ($x - $t).TotalSeconds -le 120) { $ultimo = $x }
+            }
             while ($no -and (Get-Date) -lt $ultimo -and -not $s.P.HasExited) {
                 Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata)
-                if ($no -and (Get-Date) -ge $fino) { if (Test-Path -LiteralPath $fileSubito) { break }; if (-not $detto -and ($ultimo - (Get-Date)).TotalSeconds -ge 3) { $detto = $true; ScriviEsito 'aspetta' ([int]($ultimo - (Get-Date)).TotalSeconds) 'Ho staccato il collegamento con il POS. TS Retail ha un suo tempo massimo di attesa: di solito quando finisce riparte da solo, con la vendita ancora aperta.' } }
+                if ($no -and (Get-Date) -ge $fino) { if (Test-Path -LiteralPath $fileSubito) { break }; if (-not $detto -and ($ultimo - (Get-Date)).TotalSeconds -ge 3) { $detto = $true; ScriviEsito 'aspetta' ([int]($ultimo - (Get-Date)).TotalSeconds) 'Ho staccato il collegamento con il POS. TS Retail ha un suo tempo massimo di attesa: quando finisce dovrebbe ripartire da solo, con la vendita ancora aperta.' } }
             }
             if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito -or -not $asp) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
         }
@@ -6462,7 +6466,7 @@ function Messaggi {
         $b = @{ Inizio = $m.Quando; Motivo = ('MESSAGGIO DI ERRORE: ' + $breve); Fine = $null; Cart = $cart; Tocchi = @(SalvaTocchi $cart $m.Quando) }
         $r = @(('MESSAGGIO DI ERRORE sullo schermo della cassa: ' + $breve), ('Riguarda: ' + $colpa), '', ('Negozio:   ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME), ('Quando:    ' + $m.Quando.ToString('dd/MM/yyyy HH:mm:ss')), ('Programma: ' + $s.Nome + '   ' + $s.Path), ('Pulsanti:  ' + $m.Pulsanti), '', '--- Cosa e successo prima (3 minuti) ---')
         $r += @(Cronologia $s $b $m.Quando.AddSeconds(2)); $r += @('', '--- Apparecchi della cassa in rete ---')
-        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + (StatoBers $x)) }
+        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(27) + ' ' + ([string]$x.Ip).PadRight(17) + (StatoBers $x)) }
         $ev = @(EventiWindows $s $m.Quando.AddMinutes(-5)); if ($ev.Count) { $r += @('', '--- Errori di Windows ---') + $ev }
         $r += @('', '--- File in questa cartella ---', 'schermo.jpg: lo schermo con il messaggio'); if ($b.Tocchi.Count) { $r += 'tocchi_prima.jpg: lo schermo a ogni tocco, gli ultimi ' + $b.Tocchi.Count + ' prima del messaggio (cerchio rosso = dove hanno toccato; il numero e quello scritto nella cronologia)' }
         $r | Set-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Encoding UTF8
