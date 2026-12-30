@@ -5639,19 +5639,18 @@ function DiChi($m) {
     if ($m -like ($env:SystemRoot + '\*') -and $n -match '^(mscorlib|System|Microsoft|Windows|Presentation|UIAutomation|Accessibility|SMDiagnostics|CustomMarshalers)') { '' } else { $n }
 }
 function Funzioni($t) { try { foreach ($x in $t.StackTrace) { if ([string]$x.Kind -eq 'ManagedMethod') { $d = [string]$x.DisplayString; if ($d -and $d -notlike 'DomainBoundILStubClass*') { (DiChi ([string]$x.Method.Type.Module.FileName)) + '|' + $d } } } } catch { } }
-# i collegamenti di rete che sta usando un thread: numero della presa (handle), indirizzo e porta dell altro capo
-function Prese($rt, $t) {
-    $h = $rt.Heap; $visti = @{}
-    foreach ($o in $t.EnumerateStackObjects()) {
+# le prese di rete aperte dentro il programma: numero (handle), indirizzo e porta dell altro capo. Windows non dice a quale pezzo del programma servono, .NET si: stanno nell elenco degli oggetti da chiudere alla fine
+function Prese($rt) {
+    $h = $rt.Heap
+    foreach ($a in $h.EnumerateFinalizableObjectAddresses()) {
         try {
-            $ty = $o.Type; $a = [uint64]$o.Object; if (-not $ty -or $ty.Name -notlike 'System.Net.Sockets.*') { continue }
-            $c = @{ 'System.Net.Sockets.NetworkStream' = 'm_StreamSocket'; 'System.Net.Sockets.TcpClient' = 'm_ClientSocket' }[$ty.Name]
-            if ($c) { $a = [uint64]$ty.GetFieldByName($c).GetValue($a); $ty = $h.GetObjectType($a) }
-            if (-not $ty -or $ty.Name -ne 'System.Net.Sockets.Socket' -or $visti[$a]) { continue }; $visti[$a] = 1
-            if ([int]$ty.GetFieldByName('m_IntCleanedUp').GetValue($a)) { continue }   # gia chiuso da lui
-            $p = [uint64]$ty.GetFieldByName('m_Handle').GetValue($a); $n = [int64]$h.GetObjectType($p).GetFieldByName('handle').GetValue($p)
-            $e = [uint64]$ty.GetFieldByName('m_RemoteEndPoint').GetValue($a); if (-not $e) { $e = [uint64]$ty.GetFieldByName('m_RightEndPoint').GetValue($a) }; $et = $h.GetObjectType($e); $i = [uint64]$et.GetFieldByName('m_Address').GetValue($e)
-            if ($n -gt 0) { 'S|' + $n + '|' + (New-Object System.Net.IPAddress ([int64]$h.GetObjectType($i).GetFieldByName('m_Address').GetValue($i))) + '|' + [int]$et.GetFieldByName('m_Port').GetValue($e) }
+            $ty = $h.GetObjectType($a); if (-not $ty -or $ty.Name -ne 'System.Net.Sockets.Socket' -or [int]$ty.GetFieldByName('m_IntCleanedUp').GetValue($a)) { continue }   # (gia chiusa da lui)
+            $p = [uint64]$ty.GetFieldByName('m_Handle').GetValue($a); $n = [int64]$h.GetObjectType($p).GetFieldByName('handle').GetValue($p); if ($n -le 0) { continue }
+            foreach ($c in 'm_RemoteEndPoint', 'm_RightEndPoint') {
+                $e = [uint64]$ty.GetFieldByName($c).GetValue($a); if (-not $e) { continue }
+                $et = $h.GetObjectType($e); $i = [uint64]$et.GetFieldByName('m_Address').GetValue($e)
+                'S|' + $n + '|' + (New-Object System.Net.IPAddress ([int64]$h.GetObjectType($i).GetFieldByName('m_Address').GetValue($i))) + '|' + [int]$et.GetFieldByName('m_Port').GetValue($e); break
+            }
         } catch { }
     }
 }
@@ -5673,8 +5672,8 @@ function ScriviPila($id, $tid, $file) {
             if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait' -or ($k -ge 5 -and $f.Count -and -not (Libero $f))) { break }
         }
         if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) }
-            # sta aspettando la rete: con chi? (serve per sbloccarlo senza chiuderlo)
-            if (@($f | Select-Object -First 8) -match 'System\.Net\.') { for ($k = 0; $k -lt 25; $k++) { $rt.Flush(); $x = @(Prese $rt (@($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0])); if ($x.Count) { foreach ($d in $x) { $r.Add($d) }; break }; Start-Sleep -Milliseconds 30 } }
+            # con chi sta parlando in rete: serve per sbloccarlo senza chiuderlo
+            for ($k = 0; $k -lt 5; $k++) { $rt.Flush(); $x = @(try { Prese $rt } catch { }); if ($x.Count) { foreach ($d in $x) { $r.Add($d) }; break }; Start-Sleep -Milliseconds 40 }
         } else { $r.Add('E|il thread della finestra non stava eseguendo funzioni .NET') }
         foreach ($t in $rt.Threads) { if (-not $t.IsAlive -or $t.OSThreadId -eq $tid) { continue }; $f = @(Funzioni $t); if ($f.Count) { $r.Add('T|' + $t.OSThreadId + '|'); foreach ($d in $f | Select-Object -First 60) { $r.Add('F|' + $d) } } }
     } catch { $r.Add('E|' + $_.Exception.Message) }
@@ -6579,6 +6578,7 @@ function Guarda {
     AggiornaRete; LeggiFpMate
     [RegVita]::Soglia = $sogliaSec; [RegMsg]::Errore = New-Object System.Text.RegularExpressions.Regex $errRx
     if ($env:REG_ETW -notin '0', 'tabella') { [RegEtw]::Avvia() }; [RegNet]::SoloTabella = ($env:REG_ETW -eq 'tabella')
+    $br = New-Object 'System.Collections.Generic.HashSet[uint32]'; foreach ($p in @(Get-Process -Name chrome, msedge, firefox, iexplore, opera)) { [void]$br.Add([uint32]$p.Id) }; [RegNet]::Browser = $br
     [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia(); $script:reteDal = Get-Date
     $null = ProcDump; ChiediPila
     Pulisci

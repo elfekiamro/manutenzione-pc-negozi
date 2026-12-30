@@ -71,7 +71,10 @@ if ((Premi '^CHIUDI E RIAPRI TS RETAIL') -and (Premi 'SI, CHIUDI E RIAPRI')) { $
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
 
 # --- come TS Retail 6.2: chiede di continuo se e arrivato qualcosa, senza un tempo massimo, e se il collegamento cade non se ne accorge ---
-function Casella($c) { [string](Trova ([System.Windows.Automation.AutomationElement]::FromHandle([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita'))) 'casella').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function Casella {
+    $e = [System.Windows.Automation.AutomationElement]::FromHandle([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita')).FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+    if ($e) { [string]$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } else { 'casella non trovata' }
+}
 function ProvaCiclo($nome) {
     $script:c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo']; Start-Sleep 14; $n = ApriNota
     if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
