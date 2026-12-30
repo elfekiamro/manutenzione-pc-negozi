@@ -5293,8 +5293,9 @@ function AttesaPassata($t0, $fine) {
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
-    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); $b.Attesa = AttesaDelBlocco @(TogliSfondo @(Attese) $dal $b.Nato) $dal ($b.Tipo -ne 'nr')
-        if (-not $b.Attesa -and $b.Fine -and $b.Tipo -eq 'nr') { $b.Attesa = @(TogliSfondo @(AttesaPassata $dal $b.Fine) $dal $b.Nato) | Select-Object -First 1 } }
+    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); 
+        $l = @(Attese); if ($b.Fine -and $b.Tipo -eq 'nr') { $l += @(AttesaPassata $dal $b.Fine) }   # (se il POS ha gia risposto, vale piu di un altra domanda ancora aperta)
+        $b.Attesa = AttesaDelBlocco @(TogliSfondo $l $dal $b.Nato) $dal ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
@@ -6598,8 +6599,10 @@ function Uscita($s, $tm, $tmVecchio) {
         if (-not $crash -and -not $aMano) { return }
         Apri $s 'uscita' $(if ($crash) { 'il programma si chiude per errore' } else { 'il programma viene chiuso a forza' }) $quando
     }
-    $s.B.Crash = $crash
-    Chiudi $s 'chiuso' $quando $(if ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($s.Pulsante) { 'chi e alla cassa lo ha chiuso e riaperto con il pulsante' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
+    # chi e alla cassa lo ha sbloccato con il pulsante, e all errore di rete il programma si e chiuso: non e andato in errore da solo
+    $nostro = $crash -and $s.B.Staccato -and $quando -ge $s.B.Staccato
+    $s.B.Crash = $(if ($nostro) { '' } else { $crash })
+    Chiudi $s 'chiuso' $quando $(if ($nostro) { 'chi e alla cassa ha toccato il pulsante: ho staccato il POS, il programma si e chiuso con un errore (' + $crash + ') e l ho riaperto' } elseif ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($s.Pulsante) { 'chi e alla cassa lo ha chiuso e riaperto con il pulsante' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
 }
 
 function Guarda {

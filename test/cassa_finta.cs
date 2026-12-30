@@ -41,7 +41,7 @@ class Cassa : Form {
   }
   Cassa() {
     Text = "Cassa finta - vendita"; Width = 830; Height = 700; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
-    t.SetBounds(20, 20, 400, 25); Controls.Add(t);
+    t.SetBounds(20, 20, 400, 25); Controls.Add(t); t.TextChanged += (s, e) => { try { System.IO.File.WriteAllText(@"C:\Windows\Temp\casella.txt", t.Text); } catch { } };   // (cosi le prove sanno che cosa c e scritto)
     // cambiamenti piccoli: orologio con i secondi, numeri scritti con il dito, codice a barre che compare dopo un secondo e mezzo
     cifre.SetBounds(440, 22, 210, 20); Controls.Add(cifre); orologio.SetBounds(700, 22, 100, 20); Controls.Add(orologio);
     ogni.Interval = 1000; ogni.Tick += (s, e) => orologio.Text = DateTime.Now.ToString("HH:mm:ss"); ogni.Start();

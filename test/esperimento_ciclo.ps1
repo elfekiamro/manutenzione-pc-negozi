@@ -17,14 +17,14 @@ foreach ($k in 1..80) {
     if ($k -gt 1) { Start-Sleep -Milliseconds 30; $rt.Flush() }
     $w = [Diagnostics.Stopwatch]::StartNew(); $t = @($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0]; $err = ''; $f = @(try { foreach ($x in $t.StackTrace) { [string]$x.Kind + ':' + ([string]$x.DisplayString -replace '\(.*$', '') } } catch { $err = $_.Exception.Message }); $ms = $w.ElapsedMilliseconds
     $st = [string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState
-    $c = [string]$f.Count + ' funzioni, le prime: ' + (@($f | Select-Object -First 3) -join ' / ') + ' ' + $err; if (-not $casi[$c]) { $casi[$c] = @(0, $st, $ms) }; $casi[$c][0]++
+    $c = [string]$f.Count + ' funzioni, le prime: ' + (@($f | Where-Object { $_ -notlike 'Runtime:*' } | Select-Object -First 3) -join ' / ') + ' ' + $err; if (-not $casi[$c]) { $casi[$c] = @(0, $st, $ms) }; $casi[$c][0]++
 }
 '80 letture in ' + $tot.ElapsedMilliseconds + ' ms'
 foreach ($c in $casi.Keys) { '   ' + $casi[$c][0] + ' volte (' + $casi[$c][1] + ', ' + $casi[$c][2] + ' ms): ' + $c }
 $dt.Dispose()
 '@
-foreach ($pul in 'Ciclo', 'POS17 ciclo sordo', 'Blocco interno') { foreach ($e in 'c64', 'c32') {
-    $p = Start-Process "C:\pr\$e.exe" -ArgumentList '60', 'pos17' -PassThru; Start-Sleep 5; $w = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id $p.Id).MainWindowHandle)
+foreach ($pul in 'Ciclo', 'Blocco interno') { foreach ($e in 'c64', 'c32') {
+    $p = Start-Process "C:\pr\$e.exe" -ArgumentList $(if ($pul -like 'POS17*') { '60', 'pos17' } else { '60' }) -PassThru; Start-Sleep 5; $w = [System.Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id $p.Id).MainWindowHandle)
     $b = $w.FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $pul))); $r = $b.Current.BoundingRectangle
     [void][T]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 200; [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 8
     Write-Host ("== $pul, $e, risponde: " + (Get-Process -Id $p.Id).Responding); $ps = $(if ($e -eq 'c32') { 'C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe' } else { 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' })

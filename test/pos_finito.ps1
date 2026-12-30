@@ -72,10 +72,7 @@ $n = ApriNota; if ((Premi '^SBLOCCA TS RETAIL') -and (Premi '^SBLOCCA TS RETAIL$
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
 
 # --- come TS Retail 6.2: chiede di continuo se e arrivato qualcosa, senza un tempo massimo, e se il collegamento cade non se ne accorge ---
-function Casella {
-    $e = [System.Windows.Automation.AutomationElement]::FromHandle([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita')).FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-    if ($e) { [string]$e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } else { 'casella non trovata' }
-}
+function Casella { [string](Get-Content 'C:\Windows\Temp\casella.txt' -Raw) }
 function ProvaCiclo($nome) {
     $script:c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo']; Start-Sleep 14; $n = ApriNota
     if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
@@ -118,7 +115,7 @@ if ($x) { Controlla 'che cosa fare' ((Rapporto $x) -match 'Cosa fare: sul POS ce
 Titolo '2l) all errore di rete il programma si chiude da solo: la riapre'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 ciclo imprevisto']; Start-Sleep 12; $n = ApriNota
 if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited -and (Cassa2 $v)); [void](Premi '^OK$') }
-$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'; if ($x) { Controlla 'come e finita' ((Rapporto $x) -match 'Come finisce: +chi e alla cassa ha toccato il pulsante: ho staccato il POS, il programma si e chiuso con un errore \(System\.Net\.Sockets\.SocketException\)') }
 Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
 # il POS senza ping sparisce dalla rete: se ne accorge lo stesso
 Remove-NetNeighbor -IPAddress ($b3 + '78') -Confirm:$false; for ($i = 0; $i -lt 90 -and -not (Registro 'RETE: "POS senza ping" .* non risponde piu'); $i++) { Start-Sleep 1 }; Controlla 'POS senza ping sparito dalla rete: se ne accorge' ((Registro 'RETE: "POS senza ping" .* non risponde piu') -ge 1) ("dopo $i secondi")
