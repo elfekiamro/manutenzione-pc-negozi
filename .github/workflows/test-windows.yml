@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Copertura (solo se richiesta)
         if: ${{ inputs.copertura }}
         shell: powershell
@@ -66,6 +69,9 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Copertura (solo se richiesta)
         if: ${{ inputs.copertura }}
         shell: powershell
@@ -96,6 +102,9 @@ jobs:
     timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Copertura (solo se richiesta)
         if: ${{ inputs.copertura }}
         shell: powershell
@@ -139,6 +148,9 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Prepara ambiente
         shell: powershell
         env:
@@ -162,6 +174,9 @@ jobs:
     timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Esegui
         shell: powershell
         run: .\test\${{ matrix.script }}.ps1

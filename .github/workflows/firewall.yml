@@ -12,6 +12,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Installa SQL e SSMS con il firewall acceso
         shell: powershell
         run: .\test\firewall_installa.ps1
@@ -20,6 +23,9 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Prepara ambiente
         shell: powershell
         env:

@@ -63,7 +63,16 @@ Get-NetFirewallRule -DisplayName 'Negozio - *' -ErrorAction SilentlyContinue | R
 Get-NetFirewallRule -Direction Inbound -Enabled True -Action Allow | Where-Object { $_.DisplayName -match 'SQL|1433|1434' } | ForEach-Object { Write-Host ('   regola gia presente: ' + $_.DisplayName) }
 
 Titolo 'CONTAINER (seconda cassa)'
-docker version --format '{{.Server.Os}} {{.Server.Version}}'
+# su qualche macchina di GitHub Docker non e partito: lo avvio io e aspetto che risponda
+for ($i = 0; $i -lt 18; $i++) {
+    docker version --format '{{.Server.Os}} {{.Server.Version}}' 2>$null
+    $docker = ($LASTEXITCODE -eq 0)
+    if ($docker) { break }
+    if ($i -eq 0) { Get-Service docker -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('   Docker non risponde: servizio ' + $_.Status + ' (' + $_.StartType + '), lo avvio') } }
+    Start-Service docker -ErrorAction SilentlyContinue
+    Start-Sleep 10
+}
+if (-not $docker) { Write-Host '   Docker non parte su questa macchina di GitHub: senza la seconda cassa il test non dice niente, mi fermo'; exit 1 }
 $img = 'mcr.microsoft.com/windows/servercore:ltsc2022'
 $t0 = Get-Date
 docker pull $img | Select-Object -Last 2

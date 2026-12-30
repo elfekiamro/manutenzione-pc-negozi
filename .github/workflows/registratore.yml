@@ -7,6 +7,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Il PC di prova non si spegne alle 04:00 (FAI TUTTO mette lo spegnimento vero)
+        shell: powershell
+        run: "[Environment]::SetEnvironmentVariable('SPEGNI_PROVA', '1', 'Machine')"
       - name: Test registratore
         shell: powershell
         run: .\test\registratore.ps1
