@@ -5184,10 +5184,18 @@ function AttesaDelBlocco($lista, $t0, $largo) {
 }
 # il collegamento non lo ha chiuso l apparecchio: lo abbiamo staccato con il pulsante, o si e chiuso insieme al programma
 function ChiusoDaNoi($b, $a) { [bool]($a.Chiuso -and (($b.Staccato -and $a.Chiuso -ge $b.Staccato.AddSeconds(-1)) -or ($b.Esito -eq 'chiuso' -and $b.Fine -and $a.Chiuso -ge $b.Fine.AddSeconds(-1.5)))) }
+# un blocco corto (un pagamento di 6 o 7 secondi) puo finire prima che io guardi chi sta aspettando: la domanda al POS la ritrovo tra gli ultimi scambi
+function AttesaPassata($t0, $fine) {
+    $x = @([RegNet]::Fatti($t0.AddSeconds(-1.5), $fine) | Where-Object { -not $_.Testo -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' })
+    $u = @($x | Where-Object { $_.Out -ge 10 -and $_.Da -ge $t0.AddSeconds(-1.5) -and $_.Da -le $t0.AddSeconds(2) }) | Select-Object -Last 1
+    if (-not $u -or @($x | Where-Object { [RegNet]::Esito($_) -and $_.Da -gt $u.Da -and $_.Da -lt $t0 }).Count) { return }
+    [pscustomobject]@{ Tipo = 'POS'; Nome = (ChiE $u.Ip $u.Porta).Nome; Ip = $u.Ip; Porta = $u.Porta; Locale = $u.Locale; Pid = $u.Pid; Dal = $u.Da; Cosa = 'risposta'; Min = 40; Risposta = $null; Byte = 0; Chiuso = $null }
+}
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
-    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); $b.Attesa = AttesaDelBlocco @(TogliSfondo @(Attese) $dal $b.Nato) $dal ($b.Tipo -ne 'nr') }
+    if (-not $b.Attesa) { $dal = $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }); $b.Attesa = AttesaDelBlocco @(TogliSfondo @(Attese) $dal $b.Nato) $dal ($b.Tipo -ne 'nr')
+        if (-not $b.Attesa -and $b.Fine -and $b.Tipo -eq 'nr') { $b.Attesa = @(TogliSfondo @(AttesaPassata $dal $b.Fine) $dal $b.Nato) | Select-Object -First 1 } }
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
@@ -5922,7 +5930,7 @@ function Segui($s) {
     if ($b.Tipo -eq 'nr' -and -not $b.Fine -and $b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE' -and -not $b.Attesa.Risposta) { $b.Insiste = Insiste $s $b }
     $sec = ((Get-Date) - $b.Inizio).TotalSeconds; $a = $b.Attesa
     if (-not $b.Raccolto) {
-        if (((AttesaCliente $b) -and $sec -lt 60 -and -not ($b.Insiste -and $b.Insiste.N -ge 2)) -or (SiApre $s $b)) { return }   # (toccano la cassa mentre aspetta il POS: raccolgo subito)
+        if (((AttesaCliente $b) -and $sec -lt 60 -and -not ($b.Insiste -and $b.Insiste.N -ge 3)) -or (SiApre $s $b)) { return }   # (la toccano 3 volte mentre aspetta il POS: raccolgo subito)
         if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 4) { return }
         if ($sec -lt 40 -and (StaStampando $b)) { return }
         Raccogli $s $b; return
@@ -6206,7 +6214,8 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'
     if (-not $s.B) { $s.B = NuovoBlocco $s $(if ($bl) { 'nr' } else { 'segnalato' }) $(if ($bl) { 'la finestra del programma non risponde' } else { 'chi e alla cassa lo ha chiuso e riaperto' }) $(if ($bl) { $x.BloccoDal } else { Get-Date }) }
     $b = $s.B; $b.Segnalato = $true; $b.PosFinito = [bool]$posFinito; CreaCartella $s $b
-    if ($nota) { RegScrivi ('NOTA di chi era alla cassa: ' + $nota); Set-Content -LiteralPath (Join-Path $b.Cart 'nota.txt') -Value ((Ora) + ' ' + $nota) -Encoding UTF8 }
+    $fn = Join-Path $b.Cart 'nota.txt'   # (se ha gia toccato SALVA la nota c e gia)
+    if ($nota -and -not ((Test-Path -LiteralPath $fn) -and [string](Get-Content -LiteralPath $fn -Raw -Encoding UTF8) -match [regex]::Escape($nota))) { RegScrivi ('NOTA di chi era alla cassa: ' + $nota); Set-Content -LiteralPath $fn -Value ((Ora) + ' ' + $nota) -Encoding UTF8 }
     Raccogli $s $b; AvviaDump $s $b
     # la copia della memoria si fa da un clone del programma: appena c e il clone (o ha gia finito) posso chiudere. Intanto finisce la lettura delle funzioni
     $t = Get-Date

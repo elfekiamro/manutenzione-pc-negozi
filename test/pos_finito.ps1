@@ -18,7 +18,7 @@ Controlla 'nessun problema registrato' (@(Nuove 4).Count -eq 0); Controlla 'li c
 
 Titolo '2) il POS finisce ma l esito non arriva mai: toccano la cassa, poi il pulsante'
 Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 perso']; Start-Sleep 14
-foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
+foreach ($i in 1..4) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
 $cart = $null; for ($i = 0; $i -lt 16 -and -not $cart; $i++) { Start-Sleep 1; $cart = Get-ChildItem $blocchi -Directory -Filter 'blocco_*' | Where-Object { $_.CreationTime -gt $t1 } | Select-Object -First 1 }
 Controlla 'toccano mentre aspetta il POS: raccoglie subito le prove' ([bool]$cart) ('dopo ' + [int]((Get-Date) - $t1).TotalSeconds + ' secondi')
 $n = ApriNota
@@ -69,7 +69,7 @@ Titolo '3b) tocca la nota, SALVA, e poi SI: sbloccata'
 Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNota
 [void](Premi 'Pagamento con bancomat: POS ok'); [void](Premi '^SALVA$'); [void](Premi 'SI, IL POS HA FINITO')
 $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO' 60; Controlla 'sbloccata' ([bool]$x -and -not $c.P.HasExited); [void](Premi '^OK$')
-$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' $perso; if ($x) { $r = Rapporto $x; Controlla 'la nota c e, una volta sola' (([regex]::Matches($r, 'POS ok, scontrino NON stampato')).Count -eq 1) ([string]([regex]::Matches($r, 'POS ok, scontrino NON stampato')).Count) }
+$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' $perso; if ($x) { $r = Rapporto $x; Controlla 'la nota c e, una volta sola' (([regex]::Matches($r, 'Chi era alla cassa dice:[^\r\n]*POS ok, scontrino NON stampato')).Count -eq 1 -and (Registro 'NOTA di chi era alla cassa: .*POS ok') -eq 2) ([string](Registro 'NOTA di chi era alla cassa: .*POS ok')) }
 
 Titolo '4) l esito arriva al PC ma il programma non lo legge'
 Chiudi2; $c = Cassa17 30; Clic $c.B['POS17 non legge']
