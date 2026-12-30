@@ -4171,12 +4171,13 @@ function Nota($soloNota) {
         # il POS e staccato, TS Retail riparte da solo tra poco: conto i secondi, e chi ha fretta puo chiuderlo
         if ($x.Count -ge 3 -and $x[0] -eq 'aspetta') {
             if (-not $st.Fino) { $st.Fino = (Get-Date).AddSeconds([int]$x[1]); $presto.Visible = $true; $f.CenterToScreen() }
-            if ($presto.Visible) { $st.Da = Get-Date; $esi.Text = $x[2] + ' Aspetto ancora ' + [math]::Max(0, [int]($st.Fino - (Get-Date)).TotalSeconds) + ' secondi.' }
-            if (((Get-Date) - $st.Da).TotalSeconds -lt 60 -and (Get-Date) -lt $st.Fino.AddSeconds(60)) { return }; $x = @()
+            $q = [int]($st.Fino - (Get-Date)).TotalSeconds
+            if ($presto.Visible -and $q -gt 0) { $st.Da = Get-Date; $esi.Text = $x[2] + ' Aspetto ancora ' + $q + ' secondi.' }
+            elseif ($presto.Visible) { $presto.Visible = $false; $esi.Text = 'Non e ripartito: lo chiudo e lo riapro. Aspetta senza toccare niente...' }
+            $x = @()
         }
-        $presto.Visible = $false
-        if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120 -and -not $st.Fino) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
-        $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
+        if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
+        $presto.Visible = $false; $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
         $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen(); $f.TopMost = $true   # davanti anche a TS Retail che si sta riaprendo
     }); $og.Start(); & $chiedi
     # se nessuno tocca niente per 5 minuti, salvo quello che c e

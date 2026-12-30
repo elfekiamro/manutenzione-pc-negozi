@@ -83,6 +83,14 @@ $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l es
 Titolo '2h) nessuno tocca niente: oltre il suo tempo massimo lo dice'
 Chiudi2; $c = Cassa17 60; Clic $c.B['POS17 perso']; Start-Sleep 2; Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=20000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
 $x = Atteso 'oltre il tempo' 100 'BLOCCO' 'POS' 'Nelle impostazioni di TS Retail il tempo per il POS e 20 secondi \(STOPWATCH_TIMER\): qui era gia passato'
+Titolo '2i) il suo tempo finisce e non riparte: la chiude e la riapre'
+Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; Clic $c.B['POS17 perso e poi ferma']; Start-Sleep 9; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
+    Controlla 'dice quanto aspetta' ([bool](Aspetta 'Aspetto ancora \d+ secondi' 40)); Controlla 'finito il tempo lo dice' ([bool](Aspetta 'Non e ripartito: lo chiudo e lo riapro' 60))
+    $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 60; Controlla 'chiusa e riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$')
+}
+$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
 Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
 # il POS senza ping sparisce dalla rete: se ne accorge lo stesso
 Remove-NetNeighbor -IPAddress ($b3 + '78') -Confirm:$false; for ($i = 0; $i -lt 90 -and -not (Registro 'RETE: "POS senza ping" .* non risponde piu'); $i++) { Start-Sleep 1 }; Controlla 'POS senza ping sparito dalla rete: se ne accorge' ((Registro 'RETE: "POS senza ping" .* non risponde piu') -ge 1) ("dopo $i secondi")
