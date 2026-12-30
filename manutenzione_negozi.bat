@@ -4696,20 +4696,20 @@ public static class RegNet {
     var l = new List<Fatto>(); lock (fatti) { foreach (var e in new[] { fatti, altri }) foreach (var f in e) if (f.A >= da && f.Da <= a) l.Add(f); }
     l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
   }
-  // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto, misura tipica di domande e risposte, ora del primo
-  public class Abitudine { public int Volte, Quarti; public double Byte, Sec; public long Out, In, MaxOut; public DateTime Primo; }
+  // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto e in quanti pezzi da 5 secondi, misura tipica di domande e risposte, ora del primo
+  public class Abitudine { public int Volte, Domande, Quarti, Cinque; public double Byte, Sec; public long Out, Out1, In, MaxOut; public DateTime Primo; }
   public static Abitudine Abitudini(string ip, int porta, DateTime da, DateTime a) {
-    var r = new Abitudine(); var q = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
-    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
-    o.Sort(); n.Sort(); r.Quarti = q.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) { r.Out = o[(o.Count - 1) * 3 / 4]; r.MaxOut = o[o.Count - 1]; } if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
+    var r = new Abitudine(); var q = new HashSet<int>(); var k = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
+    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); k.Add((int)((a - f.Da).TotalSeconds / 5)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
+    o.Sort(); n.Sort(); r.Quarti = q.Count; r.Cinque = k.Count; r.Domande = o.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) { r.Out = o[(o.Count - 1) * 3 / 4]; r.Out1 = o[(o.Count - 1) / 4]; r.MaxOut = o[o.Count - 1]; } if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
   }
-  // domande tutte uguali mandate a intervalli regolari (lo stato chiesto ogni 20 o 30 secondi): le loro misure. Gli scontrini non sono mai cosi regolari
+  // domande tutte uguali mandate a intervalli regolari, almeno 8 volte e al secondo (lo stato chiesto ogni 20 o 30 secondi): le loro misure. Gli scontrini non sono mai cosi regolari
   public static HashSet<long> Regolari(string ip, int porta, DateTime da, DateTime a) {
     var t = new Dictionary<long, List<DateTime>>(); var r = new HashSet<long>(); List<DateTime> l;
     foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Porta != porta || f.Out == 0 || f.Da < da) continue; if (!t.TryGetValue(f.Out, out l)) { l = new List<DateTime>(); t[f.Out] = l; } l.Add(f.Da); }
     foreach (var e in t) {
-      l = e.Value; if (l.Count < 6) continue; var g = new List<double>(); for (int i = 1; i < l.Count; i++) g.Add((l[i] - l[i - 1]).TotalSeconds);
-      g.Sort(); double m = g[g.Count / 2]; int ok = 0; foreach (double x in g) if (Math.Abs(x - m) <= 2) ok++; if (m >= 5 && ok >= g.Count * 0.8) r.Add(e.Key);
+      l = e.Value; if (l.Count < 8) continue; var g = new List<double>(); for (int i = 1; i < l.Count; i++) g.Add((l[i] - l[i - 1]).TotalSeconds);
+      g.Sort(); double m = g[g.Count / 2]; int ok = 0; foreach (double x in g) if (Math.Abs(x - m) <= 1) ok++; if (m >= 5 && ok >= g.Count * 0.85) r.Add(e.Key);
     }
     return r;
   }
@@ -5021,7 +5021,9 @@ function Abitudine($ip, $porta, $t0, $nato) {
     if ($i -ge $t0) { return }
     $h = [RegNet]::Abitudini($ip, $porta, $i, $t0); if (-not $h.Volte -or ($corta -and ($h.Primo - $i).TotalSeconds -gt 40)) { return }
     $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds
-    if ($h.Sec -ge 30 -and $h.Quarti -ge [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { $h }
+    if ($h.Sec -lt 30 -or $h.Quarti -lt [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { return }
+    # e senza pause (ogni 5 secondi), o con domande tutte della stessa misura: tanti scontrini uno dietro l altro non sono uno stato chiesto di continuo
+    if ($h.Cinque -ge 0.85 * [math]::Floor($h.Sec / 5) -or $h.Out -le 1.3 * $h.Out1) { $h }
 }
 # Se durante il blocco ha fatto solo quello (stesso ritmo, stessi byte) e l apparecchio ha sempre risposto, non c entra: il programma non lo stava aspettando
 function SoloSfondo($ip, $da, $a, $nato, $pos = $false) {
@@ -5040,7 +5042,7 @@ function Dialogo($da, $a, $nato) {
     foreach ($g in @($x | Group-Object Ip | Sort-Object Count -Descending)) {
         $f = @($g.Group); $volte = 0; $risp = 0   # senza gli eventi esatti piu scambi vicini sono uno solo, lungo: vale per quanto dura
         foreach ($y in $f) { $n = 1 + [math]::Floor(($y.A - $y.Da).TotalSeconds * 2); $volte += $n; if ($y.In -gt 0) { $risp += $n } }
-        if ($volte -lt 6 -or $risp -lt 3 -or (SoloSfondo $g.Name $da $a $nato ((TipoDispositivo [RegNet]::Nomi[$g.Name]) -eq 'POS'))) { continue }
+        if ($volte -lt 6 -or $risp -lt 3 -or (SoloSfondo $g.Name $da $a $nato ((TipoDispositivo ([RegNet]::Nomi[$g.Name])) -eq 'POS'))) { continue }
         $buco = 0; $u = $da; foreach ($y in $f) { $buco = [math]::Max($buco, ($y.Da - $u).TotalSeconds); if ($y.A -gt $u) { $u = $y.A } }
         $buco = [math]::Max($buco, ($a - $u).TotalSeconds)
         if ($buco -le 6) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $volte } }
@@ -5054,15 +5056,15 @@ function AttesaCliente($b) {
 }
 
 # scambi con la stampante tra due momenti. Se TS Retail le chiede lo stato di continuo anche quando non stampa, tengo solo le domande piu grandi del solito e le loro risposte;
-# se lo chiede ogni tanto (es. ogni 30 secondi), tolgo quelle domande sempre uguali e regolari
-function Stampe($da, $a, $nato) {
+# $scontrini: se lo chiede ogni tanto (es. ogni 30 secondi) tolgo anche quelle domande, sempre uguali e regolari
+function Stampe($da, $a, $nato, $scontrini = $false) {
     $chi = @{}; $solito = @{}; $tieni = @{}; $reg = @{}
     foreach ($f in [RegNet]::Fatti($da, $a)) {
         if ($f.Testo -or $f.Da -lt $da) { continue }
         $k = $f.Ip + '|' + $f.Porta
-        if (-not $chi.ContainsKey($k)) { $chi[$k] = (ChiE $f.Ip $f.Porta).Tipo; if ($chi[$k] -eq 'STAMPANTE') { $h = Abitudine $f.Ip $f.Porta $da $nato; if ($h) { $solito[$k] = 1.5 * $h.Out } else { $reg[$k] = [RegNet]::Regolari($f.Ip, $f.Porta, $da.AddSeconds(-600), $da) } } }
+        if (-not $chi.ContainsKey($k)) { $chi[$k] = (ChiE $f.Ip $f.Porta).Tipo; if ($chi[$k] -eq 'STAMPANTE') { $h = Abitudine $f.Ip $f.Porta $da $nato; if ($h) { $solito[$k] = 1.5 * $h.Out } elseif ($scontrini) { $reg[$k] = [RegNet]::Regolari($f.Ip, $f.Porta, $da.AddSeconds(-600), $da) } } }
         if ($chi[$k] -ne 'STAMPANTE') { continue }
-        if (-not $solito.ContainsKey($k)) { if ($f.Out -gt 0) { $tieni[$f.Locale] = -not $reg[$k].Contains($f.Out) }; if ($tieni[$f.Locale] -ne $false) { $f }; continue }
+        if (-not $solito.ContainsKey($k)) { if ($reg[$k] -and $f.Out -gt 0) { $tieni[$f.Locale] = -not $reg[$k].Contains($f.Out) }; if ($tieni[$f.Locale] -ne $false) { $f }; continue }
         if ($f.Out -gt 0) { $tieni[$f.Locale] = $f.Out -gt $solito[$k] }; if ($tieni[$f.Locale]) { $f }
     }
 }
@@ -5115,7 +5117,16 @@ function VerdettoBase($s, $b) {
         if (-not $sol.ContainsKey($f.Ip)) { $h = Abitudine $f.Ip 0 $x0 $b.Nato; $sol[$f.Ip] = $(if ($h) { 1.5 * $h.In } else { 0 }) }
         if ($f.In -gt $sol[$f.Ip]) { $pos = $f }
     }
-    if ($pos) { foreach ($f in @(Stampe $pos.Da $fine $b.Nato)) { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
+    if ($pos) { foreach ($f in @(Stampe $pos.Da $fine $b.Nato $true)) { if (-not $st -and $f.Out -ge 5) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
+    # hanno tutte la misura delle solite, ma dopo l esito sono molte piu del solito: e uno scontrino
+    if ($pos -and -not $st) {
+        foreach ($ip in @([RegNet]::Nomi.Keys)) {
+            if ((TipoDispositivo ([RegNet]::Nomi[$ip])) -ne 'STAMPANTE') { continue }
+            $h = [RegNet]::Abitudini($ip, 0, $pos.Da.AddSeconds(-180), $pos.Da)
+            $solite = $(if ($h.Domande) { $h.Domande / [math]::Max(30, ($pos.Da - $h.Primo).TotalSeconds) * ($fine - $pos.Da).TotalSeconds } else { 0 })
+            if ([RegNet]::Abitudini($ip, 0, $pos.Da, $fine).Domande -gt 3 + 2 * $solite) { foreach ($f in [RegNet]::Fatti($pos.Da, $fine)) { if ($f.Testo -or $f.Ip -ne $ip -or $f.Da -lt $pos.Da) { continue }; if (-not $st -and $f.Out -gt 0) { $st = $f }; if ($st -and $f.In -gt 0) { $stR = $f } } }
+        }
+    }
     $conPos = ''
     if ($pos) {
         $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'

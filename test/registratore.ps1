@@ -108,6 +108,7 @@ function Conto($chi) { $f = "$blocchi\attese.csv"; if (Test-Path $f) { $x = @(Im
 function Normale($nome, $pulsante, $chi, $quanti, $sec = 22) {
     $c0 = Conto $chi; $q0 = @(Get-ChildItem $blocchi -Directory).Count; $max = $q0
     foreach ($n in 1..$quanti) {
+        Start-Sleep -Milliseconds (Get-Random -Minimum 0 -Maximum 4000)   # le vendite vere non sono mai regolari al secondo
         Clic $c.B[$pulsante]
         for ($i = 0; $i -lt $sec; $i++) { Start-Sleep 1; $q = @(Get-ChildItem $blocchi -Directory).Count; if ($q -gt $max) { $max = $q } }
     }
