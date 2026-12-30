@@ -4062,7 +4062,7 @@ function Nota($soloNota) {
     $pan2 = Pagina; $pan2.Visible = $false; $dom = Scritta '' 6; $pan2.Controls.Add($dom)
     $si = Tasto 'SI, CHIUDI E RIAPRI' 700 80 $rosso; $si.Margin = '3,16,3,10'; $pan2.Controls.Add($si)
     $non = Tasto 'NO, TORNA INDIETRO' 700 80 $verde; $pan2.Controls.Add($non)
-    $alt = Tasto "PAGAMENTO ANNULLATO O POS SPENTO`nCHIUDI LO STESSO" 700 60 $null; $alt.Margin = '3,16,3,3'; $alt.Visible = $false; $pan2.Controls.Add($alt)
+    $alt = Tasto "PAGAMENTO ANNULLATO O POS SPENTO`nSBLOCCA LO STESSO" 700 60 $null; $alt.Margin = '3,16,3,3'; $alt.Visible = $false; $pan2.Controls.Add($alt)
     # pagina 3: come e andata
     $pan3 = Pagina; $pan3.Visible = $false; $esi = Scritta '' 6; $pan3.Controls.Add($esi)
     $fatto = Tasto 'OK' 700 80 $verde; $fatto.Margin = '3,16,3,3'; $fatto.Visible = $false; $fatto.DialogResult = 'OK'; $pan3.Controls.Add($fatto)
@@ -4075,11 +4075,11 @@ function Nota($soloNota) {
         $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)"; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
         # aspetta il POS: chi e alla cassa vede se il POS ha gia finito, il PC no
         $st.Pos = $a.Aspetta -and $a.Tipo -in 'POS', 'RETE'; $alt.Visible = [bool]$st.Pos
-        $x = $(if ($st.Pos) { $a.Chi + ' aspetta ancora la risposta di ' + $a.Aspetta + '. Guarda il POS: ha gia finito e dato il suo scontrino?' }
+        $x = $(if ($st.Pos) { $a.Chi + ' aspetta ancora la risposta di ' + $a.Aspetta + '. Guarda il POS: ha gia finito e dato il suo scontrino? Se si provo a sbloccare TS Retail senza chiuderlo. Se non basta lo chiudo e lo riapro.' }
             elseif ($a.Aspetta) { 'ATTENZIONE: ' + $a.Chi + ' sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
             elseif ($a.Bloccata) { $a.Chi + ' non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
             else { 'Per Windows ' + $a.Chi + ' risponde ancora. Se puoi, chiudilo dalla sua X. Se non ci riesci lo chiudo io e lo riapro: la vendita aperta in questo momento si puo perdere.' })
-        if ($dom.Text -ne $x) { $dom.Text = $x; $dom.ForeColor = $(if ($a.Aspetta) { $rosso } else { [System.Drawing.SystemColors]::ControlText }); $si.Text = $(if ($st.Pos) { "SI, IL POS HA FINITO`nCHIUDI E RIAPRI TS RETAIL" } elseif ($a.Aspetta) { 'CHIUDI LO STESSO' } else { 'SI, CHIUDI E RIAPRI' }); $non.Text = $(if ($st.Pos) { "NO, IL CLIENTE STA ANCORA PAGANDO`nASPETTO" } elseif ($a.Aspetta) { 'ASPETTO' } else { 'NO, TORNA INDIETRO' }) }
+        if ($dom.Text -ne $x) { $dom.Text = $x; $dom.ForeColor = $(if ($a.Aspetta) { $rosso } else { [System.Drawing.SystemColors]::ControlText }); $si.Text = $(if ($st.Pos) { "SI, IL POS HA FINITO`nSBLOCCA TS RETAIL" } elseif ($a.Aspetta) { 'CHIUDI LO STESSO' } else { 'SI, CHIUDI E RIAPRI' }); $non.Text = $(if ($st.Pos) { "NO, IL CLIENTE STA ANCORA PAGANDO`nASPETTO" } elseif ($a.Aspetta) { 'ASPETTO' } else { 'NO, TORNA INDIETRO' }) }
     }
     $bc.Add_Click({ & $chiedi; if ($bc.Enabled) { & $vai 2 } })
     $non.Add_Click({ & $vai 1 })
@@ -4087,7 +4087,7 @@ function Nota($soloNota) {
     $chiudi = { param($fin)
         $t = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text }); if ($tb.Text.Trim()) { $t += $tb.Text.Trim() }; if ($fin -and -not ($t -match 'POS ok')) { $t += 'Il POS ha finito ed e uscito il suo scontrino, TS Retail aspettava ancora' }
         Remove-Item -LiteralPath $fileEsito -Force; Set-Content -LiteralPath $fileChiudi -Value (@([string]$st.Id, [int]$st.Bloccata, [int][bool]$fin, (($t -join '; ') -replace '[\r\n]+', ' ')) -join '|') -Encoding UTF8; $st.Da = Get-Date
-        $esi.Text = 'Salvo le prove, chiudo TS Retail e lo riapro. Aspetta senza toccare niente...'; & $vai 3
+        $esi.Text = $(if ($st.Pos) { 'Salvo le prove e sblocco TS Retail.' } else { 'Salvo le prove, chiudo TS Retail e lo riapro.' }) + ' Aspetta senza toccare niente...'; & $vai 3
     }
     $si.Add_Click({ & $chiudi $st.Pos }); $alt.Add_Click({ & $chiudi $false })
     # ogni secondo: TS Retail e aperto? sta aspettando qualcuno? ho finito?
@@ -4296,6 +4296,21 @@ public static class RegW {
     lock (inT) { for (int k = Math.Max(0, inN - 128); k < inN; k++) { int i = k % 128; if (inP[i] != pid || inT[i] < daTicks || inT[i] > aTicks) continue; if (n == 0) primo = inT[i]; if (n == 0 || inT[i] - ult > 4000000 || inT[i] - volta > 15000000) { n++; volta = inT[i]; } ult = inT[i]; } }
     return new long[] { n, primo, ult };
   }
+  // Mentre la finestra davanti e bloccata i tocchi non passano dal gancio: Windows li da alla finestra, che non li legge. Guardo 4 volte al secondo se qualcuno ha usato schermo, mouse o tastiera: ne so solo l ora
+  [StructLayout(LayoutKind.Sequential)] struct LII { public uint dim, quando; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII l);
+  static uint ultUso = 0; static int ultMossa = 0; static long ultSegno = 0; static List<long> usi = new List<long>();
+  static void Usato() {
+    var l = new LII(); l.dim = 8; if (!GetLastInputInfo(ref l) || l.quando == ultUso) return;
+    bool primo = ultUso == 0; ultUso = l.quando; if (primo || Math.Abs(unchecked((int)l.quando - ultMossa)) <= 80) return;   // (il mouse che si muove e basta non conta)
+    long q = DateTime.Now.Ticks; lock (usi) { if (q - ultSegno > 4000000) usi.Add(q); ultSegno = q; if (usi.Count > 300) usi.RemoveRange(0, 100); }
+  }
+  // i tocchi che nessuna finestra ha ricevuto: quelli senza un clic o un tasto visto dal gancio poco prima o subito dopo
+  public static long[] Persi(long da, long a) {
+    var r = new List<long>(); lock (usi) foreach (long q in usi) if (q >= da && q <= a) r.Add(q);
+    lock (inT) r.RemoveAll(q => { for (int k = Math.Max(0, inN - 128); k < inN; k++) { long x = inT[k % 128]; if (x >= q - 25000000 && x <= q + 7000000) return true; } return false; });
+    return r.ToArray();
+  }
   // le finestre del programma divise in 80 x 60 quadretti: per ognuno un numero che cambia se cambia anche un solo punto
   static int[] punti = new int[0];
   public static int[] Impronta(uint pid) {
@@ -4326,8 +4341,8 @@ public static class RegW {
     SetWinEventHook(3, 3, IntPtr.Zero, wp, 0, 0, 0);
     Pronto = hm != IntPtr.Zero;
     // Windows toglie un aggancio se una volta risponde tardi: lo rimetto ogni 30 secondi
-    SetTimer(IntPtr.Zero, UIntPtr.Zero, 30000, IntPtr.Zero);
-    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { if (m.m == 0x113 && m.h == IntPtr.Zero) { Aggancia(); continue; } TranslateMessage(ref m); DispatchMessage(ref m); }
+    IntPtr t1 = new IntPtr((long)SetTimer(IntPtr.Zero, UIntPtr.Zero, 30000, IntPtr.Zero).ToUInt64()); SetTimer(IntPtr.Zero, UIntPtr.Zero, 250, IntPtr.Zero);
+    MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { if (m.m == 0x113 && m.h == IntPtr.Zero) { if (m.w == t1) Aggancia(); else Usato(); continue; } TranslateMessage(ref m); DispatchMessage(ref m); }
   }
   static void Aggancia() {
     if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
@@ -4338,7 +4353,8 @@ public static class RegW {
   }
   // 1 = clic sinistro, 2 = clic destro, 3 = tasto, 4 = finestra in primo piano, 5 = segnalazione, 6 = tocco sullo schermo
   static IntPtr Mouse(int n, IntPtr w, IntPtr l) {
-    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); long q = DateTime.Now.Ticks; if (!RegNome.Segreto(q)) { RegNome.Chiedi(q, d.pt); RegFilm.Chiedi(q, d.pt); } Coda.Enqueue(new long[] { q, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); } }
+    if (n >= 0) { int k = w.ToInt32(); if (k == 0x201 || k == 0x204) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); bool tocco = ((d.extra.ToInt64() & 0xFFFFFF00L) == 0xFF515700L); long q = DateTime.Now.Ticks; if (!RegNome.Segreto(q)) { RegNome.Chiedi(q, d.pt); RegFilm.Chiedi(q, d.pt); } Coda.Enqueue(new long[] { q, k == 0x201 ? (tocco ? 6 : 1) : 2, d.pt.X, d.pt.Y }); Ingresso(); }
+      else if (k == 0x200) { var d = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); if ((d.extra.ToInt64() & 0xFFFFFF00L) != 0xFF515700L) ultMossa = Environment.TickCount; } }
     return CallNextHookEx(hm, n, w, l);
   }
   static IntPtr Tasti(int n, IntPtr w, IntPtr l) {
@@ -4781,6 +4797,20 @@ public static class RegNet {
     if (o <= 0 && i <= 0) return;
     c.MisOut += o; c.MisIn += i; Scambio(c, ora, o, i, disp, 1.5);
   }
+  // stacca un solo collegamento, come se il cavo dell apparecchio si togliesse per un attimo: il programma che lo aspettava riceve un errore di rete e va avanti. 0 = fatto (serve essere amministratore)
+  [DllImport("iphlpapi.dll")] static extern uint SetTcpEntry(ref Riga r);
+  public static int Stacca(string ip, int porta, int locale) {
+    int size = 0; GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 5, 0); size += 8192; IntPtr m = Marshal.AllocHGlobal(size);
+    try {
+      if (GetExtendedTcpTable(m, ref size, false, 2, 5, 0) != 0) return -1;
+      uint ra = BitConverter.ToUInt32(IPAddress.Parse(ip).GetAddressBytes(), 0); int n = Marshal.ReadInt32(m);
+      for (int i = 0; i < n; i++) {
+        var r = (Riga)Marshal.PtrToStructure(new IntPtr(m.ToInt64() + 4 + 24L * i), typeof(Riga));
+        if (r.ra == ra && Pt((int)r.rp) == porta && Pt((int)r.lp) == locale && r.st > 2) { r.st = 12; return (int)SetTcpEntry(ref r); }
+      }
+      return -2;   // non c e piu
+    } finally { Marshal.FreeHGlobal(m); }
+  }
   public static Coll[] Situazione() { lock (coll) { var l = new List<Coll>(); foreach (var c in coll.Values) if (c.Chiusa == VIVA) l.Add(c.Copia()); return l.ToArray(); } }
   public static uint ChiAscolta(int porta) { uint p; return ascolto.TryGetValue(porta, out p) ? p : 0; }
   public static Fatto[] Fatti(DateTime da, DateTime a) {
@@ -5147,6 +5177,8 @@ function AttesaDelBlocco($lista, $t0, $largo) {
     @($lista | Where-Object { $_ -and $_.Dal -le $t0.AddSeconds(8) -and $_.Dal -ge $t0.AddSeconds($(if ($_.Tipo -in 'POS', 'PAYPOD') { -120 } elseif ($largo -and $_.Tipo -notin 'INTERNET', 'LOCALE') { -90 } else { -10 })) } |
         Sort-Object { $ORDINE[$_.Tipo] }, { [math]::Abs(($_.Dal - $t0).TotalSeconds) }) | Select-Object -First 1
 }
+# il collegamento non lo ha chiuso l apparecchio: lo abbiamo staccato con il pulsante, o si e chiuso insieme al programma
+function ChiusoDaNoi($b, $a) { [bool]($a.Chiuso -and (($b.Staccato -and $a.Chiuso -ge $b.Staccato.AddSeconds(-1)) -or ($b.Esito -eq 'chiuso' -and $b.Fine -and $a.Chiuso -ge $b.Fine.AddSeconds(-1.5)))) }
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
     # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
@@ -5189,7 +5221,7 @@ function AggiornaAttesa($b) {
         }
     }
     # senza gli eventi esatti l esito puo sfuggire: TS Retail chiude il collegamento subito dopo averlo ricevuto
-    if (-not [RegNet]::Esatto -and $a.Tipo -eq 'POS' -and $a.Chiuso -and -not $a.Risposta) { $a.Risposta = $a.Chiuso; $a.Byte = -1 }
+    if (-not [RegNet]::Esatto -and $a.Tipo -eq 'POS' -and $a.Chiuso -and -not $a.Risposta -and -not (ChiusoDaNoi $b $a)) { $a.Risposta = $a.Chiuso; $a.Byte = -1 }
 }
 # TS Retail puo chiedere lo stato a un apparecchio (stampante, Paypod) di continuo, anche quando va tutto bene. Guardo i 3 minuti prima di $t0; se il programma o il
 # registratore sono partiti dopo, da quando sono partiti. Di continuo = in ogni quarto di minuto. Se non e cosi non da niente
@@ -5367,7 +5399,8 @@ function VerdettoBase($s, $b) {
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
     if ($b.FwDisp) { $r.Colpa = 'FIREWALL'; $r.Perche = 'il firewall di Windows ha bloccato ' + $b.FwDisp + '. Rilancia FAI TUTTO (opzione 1) su questo PC.' + $conPos; return $r }
     if ($a -and -not $a.Risposta) {
-        $da = [int]($(if ($a.Chiuso) { $a.Chiuso } else { $fine }) - $a.Dal).TotalSeconds
+        $ch = $a.Chiuso; $fa = $fine; if ($b.Staccato) { $fa = $b.Staccato }; if (ChiusoDaNoi $b $a) { $ch = $null }
+        $da = [int]($(if ($ch) { $ch } else { $fa }) - $a.Dal).TotalSeconds
         $bs = $bersagli[$a.Ip]; $spento = ($bs -and $bs.HaRisposto -and $bs.Giu)
         $nomi = @{ POS = 'POS'; SQL = 'DATABASE'; STAMPANTE = 'STAMPANTE'; PAYPOD = 'PAYPOD'; INTERNET = 'INTERNET'; LOCALE = 'PROGRAMMA LOCALE' }
         $r.Colpa = $(if ($nomi[$a.Tipo]) { $nomi[$a.Tipo] } else { 'APPARECCHIO ' + $a.Ip })
@@ -5381,11 +5414,11 @@ function VerdettoBase($s, $b) {
                 $fin = PosFinito $b; $acceso = $(if ($bs -and $bs.HaRisposto) { ' (il POS e acceso e in rete)' } else { '' }); $r.Perche = $prog + ' ha mandato l importo al POS alle ' + (OraDi $a.Dal)
                 if ($fin) {
                     $r.Colpa = 'POS, ESITO NON ARRIVATO'
-                    $r.Perche += '. Il POS ha finito e ha dato il suo scontrino (lo dice chi era alla cassa), ma ' + $(if ($a.Chiuso) { 'alle ' + (OraDi $a.Chiuso) + ', dopo ' + $da + ' secondi, il collegamento si e chiuso e a questo PC l esito non e arrivato' } else { 'dopo ' + $da + ' secondi a questo PC l esito non era ancora arrivato' }) + $acceso + '.'
-                } else { $r.Perche += $(if ($a.Chiuso) { ', poi alle ' + (OraDi $a.Chiuso) + ' (dopo ' + $da + ' secondi) il collegamento si e chiuso e il POS non ha mandato l esito' } else { ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' }) + $acceso + '.' }
+                    $r.Perche += '. Il POS ha finito e ha dato il suo scontrino (lo dice chi era alla cassa), ma ' + $(if ($ch) { 'alle ' + (OraDi $ch) + ', dopo ' + $da + ' secondi, il collegamento si e chiuso e a questo PC l esito non e arrivato' } else { 'dopo ' + $da + ' secondi a questo PC l esito non era ancora arrivato' }) + $acceso + '.'
+                } else { $r.Perche += $(if ($ch) { ', poi alle ' + (OraDi $ch) + ' (dopo ' + $da + ' secondi) il collegamento si e chiuso e il POS non ha mandato l esito' } else { ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' }) + $acceso + '.' }
                 $r.Perche += InAttesa $a $fine
                 if ($fin) { $r.Perche += ' L esito si e perso tra il POS e questo PC, e ' + $prog + ' e rimasto ad aspettarlo.' }
-                else { $r.Perche += ' O il cliente non ha finito di pagare, o il POS si e fermato.' + $(if ($b.Insiste -and $b.Insiste.N -ge 2) { ' Dalle ' + (OraDi $b.Insiste.Dal) + ' hanno toccato lo schermo della cassa ' + $b.Insiste.N + ' volte: di solito vuol dire che il POS aveva gia finito.' } else { '' }) }
+                else { $r.Perche += ' O il cliente non ha finito di pagare, o il POS si e fermato.' + $(if ($b.Insiste -and $b.Insiste.N -ge 2) { ' Dalle ' + (OraDi $b.Insiste.Dal) + ' hanno toccato la cassa ' + $b.Insiste.N + ' volte: di solito vuol dire che il POS aveva gia finito.' } else { '' }) }
                 if ($r.Perche -match 'e sparito dalla rete') { $r.Colpa = 'RETE / ' + $r.Colpa }
             }
             'SQL' {
@@ -5719,6 +5752,8 @@ function Cronologia($s, $b, $fine) {
     $da = $b.Inizio.AddMinutes(-3); $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $v = New-Object System.Collections.Generic.List[object]
     foreach ($x in @(Attivita $da $fine)) { $v.Add([pscustomobject]@{ T = $x.T; R = 'CASSA   ' + $x.Testo + $(if ($n = NomeTocco $x) { '  -> ' + $n } else { '' }) + (FotoTocco $b $x) }) }
+    # tocchi dati mentre la finestra era bloccata: nessuno li ha ricevuti, si sa solo l ora
+    foreach ($q in @([RegW]::Persi($b.Inizio.Ticks, $fine.Ticks) | Select-Object -First 40)) { $v.Add([pscustomobject]@{ T = [datetime][long]$q; R = 'CASSA   toccano lo schermo, ma la finestra e bloccata e non risponde' }) }
     $altri = 0; $fatti = @([RegNet]::Fatti($da, $fine)); $quanti = @{}; $visti = @{}; $saltati = @{}
     # scambi tutti uguali con un apparecchio, almeno 10 volte (TS Retail che chiede lo stato di continuo): i primi 2, gli ultimi 4 e quanti altri. Il resto si vede (se piu di 40: i primi 6 e gli ultimi 30)
     foreach ($f in $fatti) { if (-not $f.Testo) { $k = $f.Ip + '|' + $f.Out + '|' + $f.In; $quanti[$k] = 1 + [int]$quanti[$k] } }
@@ -5810,7 +5845,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -5870,12 +5905,9 @@ function Raccogli($s, $b) {
 # durante il blocco: ha risposto chi doveva? servono le prove, la copia della memoria?
 # la finestra e bloccata ad aspettare il POS e qualcuno tocca lo schermo: di solito il POS ha gia finito e la cassa non va avanti. Quante volte, e da quando
 function Insiste($s, $b) {
-    if ($null -eq $script:dwm) { $mia = (Get-Process -Id $PID).SessionId; $script:dwm = @(Get-Process -Name dwm | Where-Object { $_.SessionId -eq $mia } | ForEach-Object { $_.Id }) }   # (la copia bianca che Windows mette davanti a una finestra bloccata)
-    $da = $(if ($b.Inizio -gt $b.Attesa.Dal) { $b.Inizio } else { $b.Attesa.Dal }).AddSeconds(5); $n = 0; $p = 0
-    foreach ($id in @($s.P.Id) + $script:dwm) {
-        $t = [RegW]::Tocchi([uint32]$id, $da.Ticks); $n += $t[0]; if ($t[0] -and (-not $p -or $t[1] -lt $p)) { $p = $t[1] }
-    }
-    if ($n) { @{ N = $n; Dal = [datetime][long]$p } }
+    $da = $(if ($b.Inizio -gt $b.Attesa.Dal) { $b.Inizio } else { $b.Attesa.Dal }).AddSeconds(5).Ticks
+    $p = @([RegW]::Persi($da, [long]::MaxValue)); $n = $p.Count; $dal = $(if ($n) { $p[0] } else { 0 }); $t = [RegW]::Tocchi([uint32]$s.P.Id, $da); $n += $t[0]; if ($t[0] -and (-not $dal -or $t[1] -lt $dal)) { $dal = $t[1] }
+    if ($n) { @{ N = $n; Dal = [datetime][long]$dal } }
 }
 function Segui($s) {
     $b = $s.B; AggiornaAttesa $b
@@ -6176,6 +6208,16 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     }
     AggiornaAttesa $b; $asp = AttesaCliente $b; $v = Verdetto $s $b
     $x = [RegVita]::Leggi([uint32]$id); if ($eraBloccata -and -not ($x -and $x.Bloccata)) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
+    # aspetta il POS, che ha gia finito o e spento: prima stacco solo quel collegamento. TS Retail riceve un errore di rete, come se il cavo del POS si togliesse per un attimo, e di solito riparte con la vendita ancora aperta
+    if ($bl -and $asp -and $b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE') {
+        $k = [RegNet]::Stacca($b.Attesa.Ip, $b.Attesa.Porta, $b.Attesa.Locale); $t = Get-Date
+        if ($k -eq 0) {
+            $b.Staccato = $t; $no = $true; while ($no -and ((Get-Date) - $t).TotalSeconds -lt 10 -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }
+            if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $b.Attesa.Nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
+        }
+        RegScrivi ('staccare il collegamento con "' + $b.Attesa.Nome + '" non e bastato (' + $k + '): chiudo TS Retail')
+        if ($s.P.HasExited) { $s.Pulsante = $true; ScriviEsito 'no' 0 'TS Retail si e chiuso: aprilo dalla sua icona.'; return }
+    }
     # i programmi che ha aperto lui dalla sua stessa cartella (non EpsonFpMate)
     $figli = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $id) | Where-Object { $_.ExecutablePath -and (Split-Path $_.ExecutablePath) -eq (Split-Path $s.Path) -and $_.Name -notmatch $altriRx })
     $s.Pulsante = $true
@@ -6433,7 +6475,7 @@ function Guarda {
             $sec = [int]($f.Al - $f.Dal).TotalSeconds
             if (-not $s.B) { $s.B = NuovoBlocco $s 'nr' 'la finestra del programma non risponde' $f.Dal }
             if ($f.Cpu -ge 0) { $s.B.Cpu = $f.Cpu }
-            if ($s.B.Tipo -in 'nr', 'taskmgr') { Chiudi $s 'ripartito' $f.Al ('il programma riparte da solo dopo ' + $sec + ' secondi') }
+            if ($s.B.Tipo -in 'nr', 'taskmgr') { Chiudi $s 'ripartito' $f.Al ($(if ($s.B.Staccato) { 'chi e alla cassa ha staccato il collegamento con il POS con il pulsante, e il programma e ripartito dopo ' } else { 'il programma riparte da solo dopo ' }) + $sec + ' secondi') }
             if ($vista.ContainsKey([int]$f.Pid)) { $vista[[int]$f.Pid].Riparti() }   # i tocchi dati mentre era bloccata non contano per il punto 3
         }
         foreach ($s in @($aperte.Values)) {

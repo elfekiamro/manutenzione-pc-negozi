@@ -71,12 +71,11 @@ $c = CassaPronta 60; $v = $c.P.Id; Clic $c.B['POS muto']; Start-Sleep 9; $n = Ap
 if (Premi 'CHIUDI E RIAPRI TS RETAIL') {
     Controlla 'dice di aspettare il cliente' ([bool](Aspetta 'TS Retail aspetta ancora la risposta di "POS muto" dalle [\d:]+\. Guarda il POS: ha gia finito' 6)); FotoSchermo 'nota4'
     [void](Premi 'STA ANCORA PAGANDO'); Controlla 'aspetto: torna indietro e non chiude' ((Pulsante 'CHIUDI E RIAPRI TS RETAIL') -and -not $c.P.HasExited)
-    [void](Premi 'CHIUDI E RIAPRI TS RETAIL'); [void](Premi 'CHIUDI LO STESSO')
-    $x = Aspetta 'Stava aspettando "POS muto": guarda li se il cliente ha pagato' 60; Controlla 'riaperta, e dice di guardare il POS' ([bool]$x); FotoSchermo 'nota5'
+    [void](Premi 'CHIUDI E RIAPRI TS RETAIL'); [void](Premi 'SBLOCCA LO STESSO')
+    $x = Aspetta 'ripartito senza chiuderlo.*Stava aspettando "POS muto": guarda li se il cliente ha pagato' 60; Controlla 'sbloccata senza chiuderla, e dice di guardare il POS' ([bool]$x -and -not $c.P.HasExited); FotoSchermo 'nota5'
     Start-Sleep 10; Controlla 'questo avviso resta finche non lo toccano' ([bool](Finestra)); [void](Premi '^OK$')
 }
-$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS' 'non ha.* mandato l esito'
-$p = Cassa2 $v; if ($p) { Uguale 'POS muto' $p 60 }; Chiudi2
+$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS' 'non ha ancora mandato l esito'; Chiudi2
 
 Titolo '3) il POS ha detto si, lo scontrino non e uscito'
 $c = CassaPronta 90; $v = $c.P.Id; Clic $c.B['Paga e si blocca']; Start-Sleep 17; $n = ApriNota

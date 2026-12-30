@@ -206,6 +206,7 @@ Start-Sleep 12
 $dom = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Conferma chiusura cassa'
 if ($dom) { $si = Trova $dom 'Si'; Clic (Centro $si) } else { Write-Host '   !!! finestra della domanda non trovata' }
 $x = Atteso 'messaggio aperto' 40 'MESSAGGIO' 'MESSAGGIO APERTO' 'Vuoi chiudere la cassa'
+if (-not $x) { Get-Content "$blocchi\registro_*.txt" | Select-Object -Last 45 | Write-Host }
 
 Titolo 'M) pulsante rosso "!" toccato, con la nota a tocchi'
 $pul = Trova ([System.Windows.Automation.AutomationElement]::RootElement) 'Segnala blocco cassa' 'Children'
