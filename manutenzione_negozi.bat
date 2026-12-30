@@ -5544,6 +5544,14 @@ function NovitaRete($cassaAperta) {
         }
     }
 }
+# che errore ha avuto, dagli eventi di Windows: eccezione .NET (1026), oppure codice e modulo dove e successo (1000): il modulo puo essere del driver della stampante o del POS
+function ErroreDaEventi($s, $ev) {
+    if (-not $ev.Count) { return '' }
+    $e = (@($ev | Where-Object { $_.Id -eq 1026 }) + $ev)[0]; $m = [string]$e.Message -replace '\s+', ' '
+    if ($m -match '(Exception Info|Informazioni sull.eccezione)\s*:\s*(\S+)') { return $Matches[2] }
+    $mod = ''; if ($e.Id -eq 1000) { $mod = [string]@($e.Properties)[3].Value }
+    $(if ($m -match '(0x[c-e][0-9a-f]{7})') { 'codice ' + $Matches[1] } else { 'chiusura per errore' }) + $(if ($mod -and $mod -notlike ($s.Nome + '.*')) { ' nel modulo ' + $mod } else { '' })
+}
 # il programma non c e piu: chiuso normalmente (niente), a forza da Task Manager, o andato in errore
 function Uscita($s, $tm, $tmVecchio) {
     $cod = $null; try { $cod = $s.P.ExitCode } catch { }
@@ -5552,11 +5560,8 @@ function Uscita($s, $tm, $tmVecchio) {
     # solo gli errori di QUESTA apertura del programma, non quelli di prima
     $da = $quando.AddMinutes(-1); if ($s.Nato -and $s.Nato -gt $da) { $da = $s.Nato }
     $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $da } | Where-Object { ([string]$_.Message + ' ' + (@($_.Properties | ForEach-Object { [string]$_.Value }) -join ' ')) -match [regex]::Escape($s.Nome) })
-    $crash = ''
-    if ($ev.Count) {
-        $m = [string](@($ev | Where-Object { $_.Id -eq 1026 }) + $ev)[0].Message -replace '\s+', ' '
-        $crash = $(if ($m -match '(Exception Info|Informazioni sull.eccezione)\s*:\s*(\S+)') { $Matches[2] } elseif ($m -match '(0x[c-e][0-9a-f]{7})') { 'codice ' + $Matches[1] } else { 'chiusura per errore' })
-    } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
+    $crash = ErroreDaEventi $s $ev
+    if ($crash) { } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
     $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
     $aMano = $tm -or $daWindows -or $cod -eq -1
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
