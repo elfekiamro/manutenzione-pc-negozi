@@ -252,7 +252,7 @@ foreach ($i in 1..15) { Clic $c.B['Cifra']; Start-Sleep -Milliseconds 1550 }
 Start-Sleep 5; Controlla 'numeri scritti con il dito: niente da salvare' (@(Nuove 3).Count -eq 0)
 Clic $c.B['Blocco interno']
 $x = Atteso 'blocco della finestra vera' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'; if ($x) { Controlla 'durata giusta' ([int]$x.Sec -ge 18 -and [int]$x.Sec -le 23) ($x.Sec + ' s') }
-Start-Sleep 5; foreach ($i in 1..4) { Clic $c.B['Cifra']; Start-Sleep 4 }
+Start-Sleep 28; foreach ($i in 1..4) { Clic $c.B['Cifra']; Start-Sleep 4 }   # (mezzo minuto senza tocchi: il registratore impara l orologio di questa finestra, aperta da poco)
 [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]); foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
 $x = Atteso 'finestra vera che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
 Start-Sleep 5; Clic $c.B['Display bloccato']
