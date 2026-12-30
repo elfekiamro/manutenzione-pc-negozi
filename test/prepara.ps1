@@ -15,11 +15,12 @@ if ($settore -gt 4096) {
     $dp = Join-Path $env:TEMP 'disco_sql.txt'
     Set-Content $dp @('create vdisk file="C:\disco_sql.vhdx" maximum=40000 type=expandable', 'select vdisk file="C:\disco_sql.vhdx"', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=SQL', 'assign letter=S') -Encoding ASCII
     & diskpart.exe /s $dp | Where-Object { $_.Trim() } | Write-Host; & fsutil.exe fsinfo sectorinfo S: | Select-Object -First 5 | Write-Host
-    if (Test-Path 'S:\') { $altro = @('--install-arguments', '/INSTALLSQLDATADIR=S:\SQL') }
+    if (Test-Path 'S:\') { $altro = @('--install-arguments', '/INSTALLSQLDATADIR=S:\SQL /INSTANCEDIR=S:\SQL') }   # INSTANCEDIR: un database di sistema sta insieme ai programmi
 }
 foreach ($prova in 1..3) {
     choco install sql-server-express -y --no-progress --force @altro | Select-Object -Last 15
     Start-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue
+    if ($LASTEXITCODE) { Start-Sleep 20; foreach ($f in @(Get-ChildItem 'S:\SQL', 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter ERRORLOG -ErrorAction SilentlyContinue)) { Write-Host ('--- ' + $f.FullName); Get-Content $f.FullName -ErrorAction SilentlyContinue | Where-Object { $_ -match 'rror|sector|cannot|unable' } | Select-Object -Last 15 | Write-Host } }
     if ((Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue).Status -eq 'Running') { break }
     if ($prova -lt 3) { choco uninstall sql-server-express -y --no-progress | Select-Object -Last 3; Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'Summary*.txt' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -TotalCount 40 } }
     Write-Host ('Installazione SQL fallita (tentativo ' + $prova + '), riprovo tra 30 secondi')
