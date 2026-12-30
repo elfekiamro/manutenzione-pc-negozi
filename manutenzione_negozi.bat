@@ -4281,7 +4281,7 @@ public static class RegW {
 }
 // La finestra cambia quando la toccano? Serve per i blocchi che Windows non vede: toccano, ma sullo schermo non succede niente
 public class RegVista {
-  int[] rif, prec; byte[] rumore = new byte[4800];
+  int[] rif, prec; byte[] rumore = new byte[4800], nuovi = new byte[4800]; int[] v1 = new int[4800], v2 = new int[4800], v3 = new int[4800];
   public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
   public string Cosa = "";              // quanti quadretti e dove (solo per i test)
   // Conta anche un solo quadretto, ma deve restare diverso per due foto di fila: se no il cerchio che Windows disegna sotto il dito sembrerebbe un cambiamento.
@@ -4293,8 +4293,15 @@ public class RegVista {
     for (int i = 0; i < ora.Length; i++) { if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) { veri++; if (primo < 0) primo = i; } } }
     // appena scatta il minuto un cambiamento piccolo e l orologio (i suoi minuti cambiano troppo di rado per impararli subito)
     bool minuto = veri <= 8 && DateTime.Now.Second <= 5;
-    if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8 && rumore[i] < 200) rumore[i]++; rif[i] = ora[i]; }
+    if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8) Impara(i, ora[i]); rif[i] = ora[i]; }
     prec = ora; bool cambia = (veri > 0 && !minuto) || adesso >= 150; if (cambia) { Dal = DateTime.Now; Cosa = veri + " quadretti, da colonna " + primo % 80 + " riga " + primo / 80 + ", adesso " + adesso; } return cambia;
+  }
+  // un quadretto che da solo prende sempre valori nuovi sono i secondi di un orologio (il cursore ne ha solo due): vicino, a sinistra, ci sono minuti e ore
+  void Impara(int i, int v) {
+    if (rumore[i] < 200) rumore[i]++;
+    if (nuovi[i] >= 5 || v == v1[i] || v == v2[i] || v == v3[i]) return;
+    v3[i] = v2[i]; v2[i] = v1[i]; v1[i] = v; if (++nuovi[i] < 5) return;
+    for (int r = Math.Max(0, i / 80 - 1); r <= Math.Min(59, i / 80 + 1); r++) for (int c = Math.Max(0, i % 80 - 8); c <= Math.Min(79, i % 80 + 2); c++) rumore[r * 80 + c] = 200;
   }
   public void Riparti() { Dal = DateTime.Now; }
 }
