@@ -55,7 +55,7 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Cifra') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }

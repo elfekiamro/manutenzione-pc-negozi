@@ -2469,7 +2469,7 @@ function RigheAttese($da, $a) {
     $v = @(Import-Csv -LiteralPath $f -Delimiter ';' | Where-Object { $_.Giorno -ge $da.ToString('yyyy-MM-dd') -and $_.Giorno -le $a.ToString('yyyy-MM-dd') })
     foreach ($g in @($v | Group-Object Chi)) {
         $n = ($g.Group | Measure-Object Volte -Sum).Sum; $s = ($g.Group | Measure-Object Secondi -Sum).Sum; $m = ($g.Group | ForEach-Object { [int]$_.Max } | Measure-Object -Maximum).Maximum
-        if ($n) { 'Attese normali di ' + $g.Name + ' (TS Retail resta fermo mentre il cliente paga): ' + $n + ', in media ' + [math]::Round($s / $n) + ' s, la piu lunga ' + $m + ' s' }
+        if ($n) { $(if ($g.Name -eq 'AVVIO') { 'Apertura di TS Retail (finestra ferma mentre carica): ' } else { 'Attese normali di ' + $g.Name + ' (TS Retail resta fermo mentre il cliente paga): ' }) + $n + ', in media ' + [math]::Round($s / $n) + ' s, la piu lunga ' + $m + ' s' }
     }
 }
 function RiassuntoProblemi($lista) {
@@ -3994,6 +3994,9 @@ $altriRx = 'Epson|FpMate|Paypod|\\CPI|Ingenico|Nexi'
 if ($env:REG_CASSA) { $cassaRx = $env:REG_CASSA; $altriRx = 'nessuno_nei_test' }
 $sogliaSec = 5
 if ($env:REG_SOGLIA) { $sogliaSec = [int]$env:REG_SOGLIA }
+# appena aperto il programma carica: per questo tempo una finestra ferma (fino a 60 secondi) e normale
+$avvioSec = 90
+if ($env:REG_AVVIO -match '^\d+$') { $avvioSec = [int]$env:REG_AVVIO }
 $flagSegnala = Join-Path $dir 'segnala.txt'
 # parole di un messaggio di errore, e messaggi normali della vendita (articolo sconosciuto...) che non sono un problema del programma
 $errRx = '(?i)(errore|\berror\b|exception|eccezione|impossibile|non riuscit|fallit|\bfailed|failure|time-?out|tempo scaduto|scadut|non risponde|non disponibil|non raggiungibil|non collegat|non conness|disconness|negat[ao]|rifiutat|interrott|non valid|violazione|violation|deadlock|memoria insufficiente|out of memory|offline|fuori linea|carta esaurita|fine carta|coperchio|inceppat|smesso di funzionare|stopped working|unhandled|non gestita)'
@@ -4205,28 +4208,31 @@ public static class RegW {
   // ultimi clic/tasti con il programma che era in primo piano
   static long[] inT = new long[128]; static uint[] inP = new uint[128]; static int inN = 0;
   static void Ingresso() { uint p = Pid(GetForegroundWindow()); lock (inT) { inT[inN % 128] = DateTime.Now.Ticks; inP[inN % 128] = p; inN++; } }
-  public static int Ingressi(uint pid, long daTicks) { int c = 0; lock (inT) { for (int i = 0; i < 128; i++) if (inP[i] == pid && inT[i] >= daTicks) c++; } return c; }
-  // immagine piccola della finestra (senza bordi e barra in basso), per vedere se cambia
+  // tocchi e tasti dopo un certo momento: quante volte (una lettura del codice a barre = una volta), ora del primo e dell ultimo
+  public static long[] Tocchi(uint pid, long daTicks) {
+    long n = 0, primo = 0, ult = 0, volta = 0;   // stessa volta: a meno di 0,4 secondi dal precedente e di 1,5 dal primo della volta
+    lock (inT) { for (int k = Math.Max(0, inN - 128); k < inN; k++) { int i = k % 128; if (inP[i] != pid || inT[i] < daTicks) continue; if (n == 0) primo = inT[i]; if (n == 0 || inT[i] - ult > 4000000 || inT[i] - volta > 15000000) { n++; volta = inT[i]; } ult = inT[i]; } }
+    return new long[] { n, primo, ult };
+  }
+  // la finestra divisa in 80 x 60 quadretti: per ognuno un numero che cambia se cambia anche un solo punto
+  static int[] punti = new int[0];
   public static int[] Impronta(IntPtr h) {
     try {
       RECT r; if (h == IntPtr.Zero || IsIconic(h) || !GetWindowRect(h, out r)) return null;
       int w = r.R - r.L, ht = r.B - r.T; if (w < 100 || ht < 100) return null;
-      int y0 = r.T + ht / 10, hh = ht * 75 / 100;
-      using (var big = new System.Drawing.Bitmap(w, hh)) {
-        using (var g = System.Drawing.Graphics.FromImage(big)) g.CopyFromScreen(r.L, y0, 0, 0, big.Size);
-        using (var sm = new System.Drawing.Bitmap(big, 80, 60)) {
-          var a = new int[4800];
-          for (int y = 0; y < 60; y++) for (int x = 0; x < 80; x++) a[y * 80 + x] = sm.GetPixel(x, y).ToArgb();
-          return a;
-        }
+      using (var b = new System.Drawing.Bitmap(w, ht, System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
+        using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(r.L, r.T, 0, 0, b.Size);
+        var d = b.LockBits(new System.Drawing.Rectangle(0, 0, w, ht), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        if (punti.Length < w * ht) punti = new int[w * ht];
+        Marshal.Copy(d.Scan0, punti, 0, w * ht); b.UnlockBits(d);
+        return Quadretti(punti, w, ht);
       }
     } catch { return null; }
   }
-  public static int Diverse(int[] a, int[] b) {
-    if (a == null || b == null || a.Length != b.Length) return 9999;
-    int c = 0;
-    for (int i = 0; i < a.Length; i++) { int x = a[i] ^ b[i]; if (((x >> 16) & 255) > 24 || ((x >> 8) & 255) > 24 || (x & 255) > 24) c++; }
-    return c;
+  public static int[] Quadretti(int[] p, int w, int ht) {
+    var a = new int[4800]; var col = new int[w]; for (int x = 0; x < w; x++) col[x] = x * 80 / w;
+    int i = 0; unchecked { for (int y = 0; y < ht; y++) { int o = y * 60 / ht * 80; for (int x = 0; x < w; x++, i++) { int c = o + col[x]; a[c] = a[c] * 31 + (p[i] & 0xFFFFFF); } } }
+    return a;
   }
   public static bool Pronto = false;
   static HookProc mp, kp; static WinEvProc wp;
@@ -4260,6 +4266,22 @@ public static class RegW {
     return CallNextHookEx(hk, n, w, l);
   }
   static void Finestra(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time) { Coda.Enqueue(new long[] { DateTime.Now.Ticks, 4, hwnd.ToInt64(), 0 }); }
+}
+// La finestra cambia quando la toccano? Serve per i blocchi che Windows non vede: toccano, ma sullo schermo non succede niente
+public class RegVista {
+  int[] rif, prec; byte[] rumore = new byte[4800];
+  public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
+  // Conta anche un solo quadretto, ma deve restare diverso per due foto di fila: se no il cerchio che Windows disegna sotto il dito sembrerebbe un cambiamento.
+  // L orologio e il cursore cambiano anche quando nessuno tocca: li imparo e non li conto
+  public bool Guarda(int[] ora, bool nessunoTocca) {
+    if (ora == null) return false;
+    if (rif == null) { rif = (int[])ora.Clone(); prec = ora; Dal = DateTime.Now; return true; }
+    int veri = 0, tutti = 0, adesso = 0;
+    for (int i = 0; i < ora.Length; i++) { if (ora[i] == rif[i]) continue; bool noto = rumore[i] >= 2; if (!noto) adesso++; if (prec[i] != rif[i]) { tutti++; if (!noto) veri++; } }
+    if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8 && rumore[i] < 200) rumore[i]++; rif[i] = ora[i]; }
+    prec = ora; bool cambia = veri > 0 || adesso >= 150; if (cambia) Dal = DateTime.Now; return cambia;
+  }
+  public void Riparti() { Dal = DateTime.Now; }
 }
 // pulsante rosso "!" sopra la cassa (schermi touch, senza tastiera): non prende il posto della cassa, si sposta trascinandolo
 public class PulsanteBlocco : System.Windows.Forms.Form {
@@ -4868,7 +4890,8 @@ function AttesaDelBlocco($lista, $t0, $largo) {
 }
 # ha risposto, intanto? Per POS, stampante e Paypod conta l ULTIMA risposta (possono mandare piu messaggi), per il resto la prima
 function AggiornaAttesa($b) {
-    if (-not $b.Attesa) { $b.Attesa = AttesaDelBlocco @(Attese) $b.Inizio ($b.Tipo -ne 'nr') }
+    # (NrDal: segnalato prima, e solo dopo la finestra ha smesso di rispondere)
+    if (-not $b.Attesa) { $b.Attesa = AttesaDelBlocco @(Attese) $(if ($b.NrDal -and $b.NrDal -gt $b.Inizio) { $b.NrDal } else { $b.Inizio }) ($b.Tipo -ne 'nr') }
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
@@ -4909,6 +4932,9 @@ function AttesaCliente($b) {
     $d = Dialogo $b.Inizio (Get-Date).AddSeconds(-2); [bool]($d -and $d.Tipo -in 'POS', 'PAYPOD')
 }
 
+# il programma si sta aprendo: la finestra resta ferma mentre carica, e normale (fino a 60 secondi)
+function SiApre($s, $b) { [bool]($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec -and ($(if ($b.Fine) { $b.Fine } else { Get-Date }) - $b.Inizio).TotalSeconds -le 60) }
+
 # --- CAUSA PROBABILE: una riga che dice dove guardare, e perche ---
 function OraDi($t) { ([datetime]$t).ToString('HH:mm:ss') }
 # SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
@@ -4940,6 +4966,7 @@ function Verdetto($s, $b) {
         elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
+    if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b)) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = $prog + ' si stava aprendo'; return $r }
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
     if ($b.FwDisp) { $r.Colpa = 'FIREWALL'; $r.Perche = 'il firewall di Windows ha bloccato ' + $b.FwDisp + '. Rilancia FAI TUTTO (opzione 1) su questo PC.' + $conPos; return $r }
     if ($a -and -not $a.Risposta) {
@@ -5144,6 +5171,7 @@ function ScriviRapporto($s, $b) {
     $r.Add('Negozio:      ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME + '    (utente ' + $env:USERNAME + ')')
     $r.Add('Cosa:         ' + $b.Motivo)
     $r.Add('Quando:       dalle ' + $b.Inizio.ToString('dd/MM/yyyy HH:mm:ss') + $(if ($b.Fine) { ' alle ' + (OraDi $b.Fine) + ' (' + [int]($b.Fine - $b.Inizio).TotalSeconds + ' secondi)' } else { ' (ancora in corso alle ' + (OraDi $fine) + ')' }))
+    if ($b.Prima) { $r.Add('Prima:        ' + $b.Prima) }
     if ($b.Fine) { $r.Add('Come finisce: ' + $b.FineTesto) }
     $u = UltimaAzione $s $b.Inizio $false
     if ($u) { $r.Add('Ultima cosa fatta alla cassa: ' + (OraDi $u.T) + ' ' + $u.Testo + $(if ($n = NomeTocco $u) { '  -> ' + $n } else { '' }) + $(if ($b.UltTocco -and $b.UltTocco -eq $u) { '   (cerchio rosso nella foto)' } else { '' })) }
@@ -5171,7 +5199,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Segnalato = $false; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -5190,7 +5218,7 @@ function Apri($s, $tipo, $motivo, $inizio, $gia) {
         }
     }
     # aspetta il POS: succede a ogni pagamento, il PC non deve rallentare per questo. Le prove le raccolgo solo se dura troppo o se il POS ha gia risposto
-    if ($tipo -eq 'nr' -and (AttesaCliente $b)) { return }
+    if ($tipo -eq 'nr' -and ((AttesaCliente $b) -or (SiApre $s $b))) { return }
     Raccogli $s $b
 }
 # le prove: foto dello schermo, stato del PC, firewall, database, registri del programma, e il rapporto
@@ -5228,7 +5256,7 @@ function Segui($s) {
     $b = $s.B; AggiornaAttesa $b
     $sec = ((Get-Date) - $b.Inizio).TotalSeconds; $a = $b.Attesa
     if (-not $b.Raccolto) {
-        if ((AttesaCliente $b) -and $sec -lt 60) { return }
+        if (((AttesaCliente $b) -and $sec -lt 60) -or (SiApre $s $b)) { return }
         if ($a -and $a.Risposta -and ((Get-Date) - $a.Risposta).TotalSeconds -lt 4) { return }
         Raccogli $s $b; return
     }
@@ -5260,8 +5288,8 @@ function Chiudi($s, $esito, $fine, $testo) {
     RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
     Pulisci
-    # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga); il resto nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge 30 -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
+    # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga, ne per la stampa della chiusura); il resto nel riepilogo della notte
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO')) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi e 40 errori), copie della memoria solo degli ultimi 3 blocchi e non piu vecchie di 7 giorni
@@ -5408,14 +5436,17 @@ function Uscita($s, $tm) {
     if ($ev.Count) {
         $m = [string](@($ev | Where-Object { $_.Id -eq 1026 }) + $ev)[0].Message -replace '\s+', ' '
         $crash = $(if ($m -match '(Exception Info|Informazioni sull.eccezione)\s*:\s*(\S+)') { $Matches[2] } elseif ($m -match '(0x[c-e][0-9a-f]{7})') { 'codice ' + $Matches[1] } else { 'chiusura per errore' })
-    } elseif ($null -ne $cod -and $cod -lt -1) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
-    $aMano = $tm -or $cod -eq -1
+    } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
+    $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
+    $aMano = $tm -or $daWindows -or $cod -eq -1
+    # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
+    if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO')) { Annulla $s; return }
     if (-not $s.B) {
         if (-not $crash -and -not $aMano) { return }
         Apri $s 'uscita' $(if ($crash) { 'il programma si chiude per errore' } else { 'il programma viene chiuso a forza' }) $quando
     }
     $s.B.Crash = $crash
-    Chiudi $s 'chiuso' $quando $(if ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } else { 'chiuso a forza (codice ' + $cod + ')' })
+    Chiudi $s 'chiuso' $quando $(if ($crash) { 'si e chiuso da solo per errore (' + $crash + ')' } elseif ($daWindows) { 'chiuso dalla finestra di Windows "il programma non risponde"' } elseif ($tm) { 'chiuso con Task Manager (Gestione attivita)' } elseif ($cod -eq 0) { 'il programma e stato chiuso' } else { 'chiuso a forza (codice ' + $cod + ')' })
 }
 
 function Guarda {
@@ -5454,7 +5485,7 @@ function Guarda {
                 [void]$conFin.Add([uint32]$id)
                 if (-not $aperte.ContainsKey($id)) {
                     $null = $p.Handle; $av = ''; $na = $null; try { $na = $p.StartTime; $av = $na.ToString('dd/MM HH:mm:ss') } catch { }; $ve = ''; try { $ve = [string]$p.MainModule.FileVersionInfo.FileVersion } catch { }
-                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; Nato = $na; B = $null; UltAttese = @() }
+                    $aperte[$id] = @{ P = $p; Nome = $p.ProcessName; Path = $n.Path; Etichetta = $(if ($n.Tipo -eq 'C') { 'TS RETAIL' } else { $p.ProcessName.ToUpper() }); Titolo = ''; Versione = $ve; Avviato = $av; Nato = $na; B = $null; UltAttese = @(); FermaDal = $null }
                 }
                 $ti = [RegFin]::Una($princ1[[uint32]$id]).Titolo; if ($ti) { $aperte[$id].Titolo = $ti }
             }
@@ -5484,29 +5515,38 @@ function Guarda {
             if (-not $s.B) { $s.B = NuovoBlocco $s 'nr' 'la finestra del programma non risponde' $f.Dal }
             if ($f.Cpu -ge 0) { $s.B.Cpu = $f.Cpu }
             if ($s.B.Tipo -in 'nr', 'taskmgr') { Chiudi $s 'ripartito' $f.Al ('il programma riparte da solo dopo ' + $sec + ' secondi') }
+            if ($vista.ContainsKey([int]$f.Pid)) { $vista[[int]$f.Pid].Riparti() }   # i tocchi dati mentre era bloccata non contano per il punto 3
         }
         foreach ($s in @($aperte.Values)) {
             $x = [RegVita]::Leggi([uint32]$s.P.Id)
             if ($x -and $x.Bloccata) {
-                if (-not $s.B) { Apri $s 'nr' 'la finestra del programma non risponde' $x.BloccoDal }
-                elseif ($s.B.Tipo -ne 'nr') { $s.B.Tipo = 'nr'; if ($x.BloccoDal -lt $s.B.Inizio) { $s.B.Inizio = $x.BloccoDal }; $s.B.Motivo = 'la finestra del programma non risponde' + $(if ($s.B.Segnalato) { ' (segnalato alla cassa)' } else { '' }) }
+                if ($s.B -and $s.B.Tipo -eq 'ferma' -and $s.B.Modale) { Chiudi $s 'ripartito' $x.BloccoDal 'hanno risposto alla finestra aperta e il programma e andato avanti' }
+                # prima "non cambiava" e adesso non risponde proprio: il blocco comincia qui, il resto e una nota
+                elseif ($s.B -and $s.B.Tipo -eq 'ferma' -and -not $s.B.Segnalato) { $s.FermaDal = $s.B.Inizio; Annulla $s }
+                if (-not $s.B) {
+                    $bn = NuovoBlocco $s 'nr' 'la finestra del programma non risponde' $x.BloccoDal
+                    if ($s.FermaDal) { $bn.Prima = 'gia dalle ' + (OraDi $s.FermaDal) + ' toccavano e sullo schermo non cambiava niente'; $s.FermaDal = $null }
+                    Apri $s 'nr' $bn.Motivo $bn.Inizio $bn
+                }
+                elseif ($s.B.Tipo -ne 'nr') { $s.B.Tipo = 'nr'; $s.B.NrDal = $x.BloccoDal; $s.B.Attesa = $null; if ($x.BloccoDal -lt $s.B.Inizio) { $s.B.Inizio = $x.BloccoDal }; $s.B.Motivo = 'la finestra del programma non risponde' + $(if ($s.B.Segnalato) { ' (segnalato alla cassa)' } else { '' }) }
             }
             if ($s.B) { Segui $s }
             $s.UltAttese = @(Attese)
         }
-        # 3) cassa che non cambia: toccano ma la finestra resta uguale (bloccata senza "Non risponde")
+        # 3) toccano ma sullo schermo non succede niente (bloccata senza "Non risponde")
         $pf = [int][RegW]::Pid([RegW]::GetForegroundWindow())
-        foreach ($id in @($vista.Keys)) { if ($id -ne $pf) { $vista.Remove($id) } }
         $s = $aperte[$pf]
         if ($s -and (-not $s.B -or $s.B.Tipo -eq 'ferma') -and $princ1.ContainsKey([uint32]$pf)) {
-            $img = [RegW]::Impronta($princ1[[uint32]$pf])
-            if (-not $vista.ContainsKey($pf)) { $vista[$pf] = @{ Img = $img; Dal = $ora } }
+            if (-not $vista.ContainsKey($pf)) { $vista[$pf] = New-Object RegVista }
             $v = $vista[$pf]
-            if ($img -and [RegW]::Diverse($img, $v.Img) -gt 40) { $v.Img = $img; $v.Dal = $ora }
-            $ferma = ($ora - $v.Dal).TotalSeconds; $tocchi = [RegW]::Ingressi([uint32]$pf, $v.Dal.AddSeconds(1).Ticks)
-            if (-not $s.B -and $ferma -ge 15 -and $tocchi -ge 4) { Apri $s 'ferma' ('la finestra non cambia da ' + [int]$ferma + ' secondi anche se hanno toccato ' + $tocchi + ' volte (Windows non la segna "Non risponde")') $v.Dal }
-            elseif ($s.B -and $s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { $v.Img = $img; $v.Dal = $ora; Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
-            elseif ($s.B -and $ferma -lt 3) { Chiudi $s 'ripartito' $ora ('la finestra ha ripreso a cambiare dopo circa ' + [int]($ora - $s.B.Inizio).TotalSeconds + ' secondi') }
+            [void]$v.Guarda([RegW]::Impronta($princ1[[uint32]$pf]), ([RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-4).Ticks)[0] -eq 0))
+            if (-not $s.B) {
+                # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi
+                $t = [RegW]::Tocchi([uint32]$pf, $v.Dal.Ticks)
+                if ($t[0] -ge 4 -and ((Get-Date).Ticks - $t[1]) -ge 150000000) { Apri $s 'ferma' ('hanno toccato ' + $t[0] + ' volte e sullo schermo non e cambiato niente (Windows non la segna "Non risponde")') ([datetime][long]$t[1]) }
+            }
+            elseif ($s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { $v.Riparti(); Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }
+            elseif ($v.Dal -gt $s.B.Inizio) { Chiudi $s 'ripartito' $v.Dal ('la finestra ha ripreso a cambiare dopo circa ' + [int]($v.Dal - $s.B.Inizio).TotalSeconds + ' secondi') }
         }
         # 4) segnalato alla cassa: pulsante "!" sullo schermo, Ctrl+Alt+B o icona "Cassa bloccata"
         $daIcona = Test-Path -LiteralPath $flagSegnala

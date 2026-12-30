@@ -55,7 +55,7 @@ function Cassa($sec = 20) {
     for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $p.Refresh() }
     Start-Sleep 1; [void][T]::SetForegroundWindow($p.MainWindowHandle)
     $w = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle); $d = @{}
-    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
+    foreach ($n in 'Paga normale', 'Paga e si blocca', 'POS muto', 'POS spento', 'Blocco interno', 'Ciclo', 'Stampa e si blocca', 'Paypod lento', 'Viva ma ferma', 'Errore POS', 'Articolo sconosciuto', 'Messaggio disegnato', 'Domanda nascosta', 'Va in errore', 'Esce con codice 3', 'Cifra', 'Ferma poi bloccata', 'Chiude piano', 'Chiusa da Windows') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { Write-Host ('   !!! pulsante non trovato: ' + $n) } }
     Start-Sleep 5   # il registratore la vede
     [pscustomobject]@{ P = $p; B = $d }
 }
@@ -88,6 +88,7 @@ Controlla 'registro firewall dei bloccati acceso' (@(Get-NetFirewallProfile | Wh
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*registratore.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $env:REG_FWLOG = Join-Path $env:TEMP 'pfirewall_finto.log'; Set-Content $env:REG_FWLOG '#Version: 1.5' -Encoding ASCII
 $env:REG_DEBUG = '1'
+$env:REG_AVVIO = '0'   # la cassa finta comincia subito a fare guai: qui un blocco appena aperta conta (l avvio lento lo provo a parte)
 # email impostata (finta): invece di mandarla il registratore la scrive in un file
 $env:REG_EMAIL = Join-Path $env:TEMP 'email_registratore.txt'; Remove-Item $env:REG_EMAIL -Force -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Security
@@ -113,7 +114,11 @@ function Normale($nome, $pulsante, $chi, $quanti) {
 Titolo 'A) pagamento normale: fermo 8 s mentre il cliente paga, stampa e riparte'
 $c = Cassa
 foreach ($k in 0x31, 0x32, 0x33) { Tasto $k }
-Normale 'pagamento normale' 'Paga normale' 'POS' 2
+Normale 'pagamento normale' 'Paga normale' 'POS' 6
+Titolo 'A1) numeri scritti con il dito per 25 secondi, codici a barre letti dopo una pausa: sullo schermo cambia pochissimo, ma non e bloccata'
+foreach ($i in 1..15) { Clic $c.B['Cifra']; Start-Sleep -Milliseconds 1550 }
+foreach ($g in 1..3) { Start-Sleep 18; foreach ($k in 1..13) { [T]::keybd_event([byte](0x30 + $k % 10), 0, 0, [UIntPtr]::Zero); [T]::keybd_event([byte](0x30 + $k % 10), 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 5 } }
+Start-Sleep 8; Controlla 'niente da salvare' (@(Nuove 3).Count -eq 0)
 Titolo 'A2) Paypod interrogato di continuo per 12 s mentre il cliente mette i soldi'
 Normale 'pagamento con Paypod' 'Paypod lento' 'PAYPOD' 1
 Get-Content "$blocchi\attese.csv" | Write-Host
@@ -177,6 +182,14 @@ Write-Host ('   tocco: ' + [T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma fe
 foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Viva ma ferma'][0], $c.B['Viva ma ferma'][1]) }
 $x = Atteso 'finestra che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
 
+Titolo 'I2) prima viva ma ferma, poi Non risponde: conta solo il blocco vero, il resto e una nota'
+Clic @($c.B['Paga normale'][0], ($c.B['Paga normale'][1] - 60)); Start-Sleep 6
+[void][T]::Tocca($c.B['Ferma poi bloccata'][0], $c.B['Ferma poi bloccata'][1])
+foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Ferma poi bloccata'][0], $c.B['Ferma poi bloccata'][1]) }
+$x = Atteso 'blocco vero dopo la finestra ferma' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'
+if ($x) { Controlla 'durata del solo blocco vero' ([int]$x.Sec -ge 11 -and [int]$x.Sec -le 17) ($x.Sec + ' s'); Controlla 'dice che prima non cambiava' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Prima: +gia dalle \d\d:\d\d:\d\d toccavano') }
+Start-Sleep 3; Controlla 'niente altro' (@(Nuove 1).Count -eq 0)
+
 Titolo 'L) domanda aperta che nessuno vede: non e un blocco'
 Clic $c.B['Domanda nascosta']; Start-Sleep 2
 foreach ($i in 1..8) { Start-Sleep 3; Clic $c.B['Ciclo'] }
@@ -217,7 +230,12 @@ $x = Atteso 'errore grave con il nome dell eccezione' 90 'ERRORE GRAVE' 'TS RETA
 Titolo 'P) chiusure normali: niente da salvare'
 $c = Cassa; Clic $c.B['Esce con codice 3']; Start-Sleep 8
 $c = Cassa; $c.P.CloseMainWindow() | Out-Null; Start-Sleep 8
-Controlla 'niente salvato' (@(Nuove 5).Count -eq 0)
+$c = Cassa; Clic $c.B['Chiude piano']; Start-Sleep 18
+Controlla 'niente salvato (anche se per chiudersi ci mette 9 secondi)' (@(Nuove 5).Count -eq 0) ('uscita ' + $c.P.HasExited)
+Titolo 'P2) chiusa dalla finestra di Windows "il programma non risponde"'
+$c = Cassa; Clic $c.B['Chiusa da Windows']
+$x = Atteso 'chiusa dalla finestra di Windows' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' '.'
+if ($x) { Controlla 'lo dice nel rapporto' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Come finisce: chiuso dalla finestra di Windows') }
 
 Titolo 'Q) un apparecchio sparisce dalla rete per un po'
 $c = Cassa
@@ -234,7 +252,13 @@ foreach ($m in '0', 'tabella') {
     $x = Atteso ('colpa a TS Retail, rete "' + $m + '"') 80 'BLOCCO' 'TS RETAIL' 'POS carte. ha (risposto|chiuso il collegamento) alle'
 }
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'rete della cassa' } | Write-Host
-Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = ''; $reg = AvviaRegistratore '3'; Start-Sleep 40
+Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = ''; $env:REG_AVVIO = ''; $reg = AvviaRegistratore '3'; Start-Sleep 40
+
+Titolo 'S) il programma si apre piano (finestra ferma 12 secondi mentre carica): non e un problema'
+$a0 = Conto 'AVVIO'; $q0 = @(Get-ChildItem $blocchi -Directory).Count
+$pl = Start-Process $exe -ArgumentList '20', 'lenta' -PassThru; Start-Sleep 28
+Controlla 'avvio lento: solo contato' ((Conto 'AVVIO') -eq $a0 + 1 -and @(Nuove 1).Count -eq 0 -and @(Get-ChildItem $blocchi -Directory).Count -eq $q0) ('contati ' + ((Conto 'AVVIO') - $a0))
+$pl.CloseMainWindow() | Out-Null; Start-Sleep 5; [void][T]::SetForegroundWindow($c.P.MainWindowHandle)
 
 Titolo 'Quanto pesa il registratore (cassa aperta, nessun problema)'
 $reg.Refresh(); $t1 = $reg.TotalProcessorTime.TotalSeconds; Start-Sleep 60; $reg.Refresh(); $t2 = $reg.TotalProcessorTime.TotalSeconds

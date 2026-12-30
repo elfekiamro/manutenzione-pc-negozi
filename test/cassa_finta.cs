@@ -2,7 +2,8 @@
 using System; using System.Drawing; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
 class Cassa : Form {
   [DllImport("kernel32.dll")] static extern void RaiseException(uint c, uint f, uint n, IntPtr a);
-  TextBox t = new TextBox(); int riga = 0; static int sec = 20;
+  TextBox t = new TextBox(); int riga = 0; static int sec = 20; static bool lenta = false; bool chiudePiano = false;
+  Label cifre = new Label(), orologio = new Label(); System.Windows.Forms.Timer ogni = new System.Windows.Forms.Timer(), dopo = new System.Windows.Forms.Timer(); int tasti = 0, articoli = 0;
   void P(string nome, Action a) {
     var b = new Button(); b.Text = nome; b.Name = nome; b.SetBounds(20 + 260 * (riga % 3), 60 + 75 * (riga / 3), 250, 65); riga++;
     b.Click += (s, e) => a(); Controls.Add(b);
@@ -14,8 +15,15 @@ class Cassa : Form {
   }
   void Stampa() { var c = new TcpClient(); c.Connect("127.0.0.60", 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   Cassa() {
-    Text = "Cassa finta - vendita"; Width = 830; Height = 600; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
+    Text = "Cassa finta - vendita"; Width = 830; Height = 700; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
     t.SetBounds(20, 20, 400, 25); Controls.Add(t);
+    // cambiamenti piccoli: orologio con i secondi, numeri scritti con il dito, codice a barre che compare dopo un secondo e mezzo
+    cifre.SetBounds(440, 22, 210, 20); Controls.Add(cifre); orologio.SetBounds(700, 22, 100, 20); Controls.Add(orologio);
+    ogni.Interval = 1000; ogni.Tick += (s, e) => orologio.Text = DateTime.Now.ToString("HH:mm:ss"); ogni.Start();
+    dopo.Interval = 1500; dopo.Tick += (s, e) => { dopo.Stop(); articoli++; cifre.Text = "art " + articoli; };
+    KeyPreview = true; KeyPress += (s, e) => { if (t.Focused || e.KeyChar < '0' || e.KeyChar > '9') return; e.Handled = true; tasti++; if (tasti % 13 == 0) dopo.Start(); };
+    FormClosing += (s, e) => { if (chiudePiano) Thread.Sleep(9000); };
+    Shown += (s, e) => { if (lenta) BeginInvoke((Action)(() => Thread.Sleep(12000))); };
     P("Paga normale", () => { if (Pos("127.0.0.50", 60)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; BackColor = Color.LightGreen; } });
     P("Paga e si blocca", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita"; BackColor = Color.LightBlue; });
     P("POS muto", () => { Pos("127.0.0.51", sec + 10); t.Text = "pos muto"; });
@@ -37,9 +45,13 @@ class Cassa : Form {
     P("Paypod lento", () => { using (var c = new TcpClient()) { c.Connect("127.0.0.70", 8080); var s = c.GetStream(); for (int i = 0; i < 24; i++) { s.Write(new byte[120], 0, 120); s.Read(new byte[500], 0, 500); Thread.Sleep(500); } } t.Text = "paypod ok"; BackColor = Color.LightPink; });
     P("Va in errore", () => { throw new InvalidOperationException("Riferimento a un oggetto non impostato (prova)"); });
     P("Esce con codice 3", () => { Environment.Exit(3); });
+    P("Cifra", () => { cifre.Text = cifre.Text.StartsWith("art") || cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });
+    P("Ferma poi bloccata", () => { Enabled = false; var f = DateTime.Now.AddSeconds(32); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Thread.Sleep(14000); Enabled = true; BackColor = Color.Khaki; t.Text = "ok"; });
+    P("Chiude piano", () => { chiudePiano = true; Close(); });
+    P("Chiusa da Windows", () => { Thread.Sleep(9000); Environment.Exit(unchecked((int)0xCFFFFFFF)); });
   }
   [STAThread] static void Main(string[] a) {
-    if (a.Length > 0) sec = int.Parse(a[0]);
+    if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta";
     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
     Application.EnableVisualStyles(); Application.Run(new Cassa());
   }
