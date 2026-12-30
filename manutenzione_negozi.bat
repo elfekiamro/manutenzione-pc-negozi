@@ -4407,14 +4407,14 @@ public static class RegFin {
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-  public class Fin { public IntPtr H; public uint Pid; public string Titolo, Classe; public int X, Y, L, A; public bool Abilitata, Figlia; }
+  public class Fin { public IntPtr H; public uint Pid, Thread; public string Titolo, Classe; public int X, Y, L, A; public bool Abilitata, Figlia; }
   public static bool InChiusura() { return GetSystemMetrics(0x2000) != 0; }   // Windows si sta spegnendo
   public static bool Touch() { int d = GetSystemMetrics(94); return (d & 0x80) != 0 && (d & 0x03) != 0; }
   public static bool NonRisponde(IntPtr h) { return IsHungAppWindow(h); }
   public static bool Risponde(IntPtr h, uint ms) { IntPtr r; return Manda(h, 0, IntPtr.Zero, IntPtr.Zero, 2, ms, out r) != IntPtr.Zero; }
   static string Cl(IntPtr h) { var b = new StringBuilder(200); GetClassName(h, b, 200); return b.ToString(); }
   static string Ti(IntPtr h) { var b = new StringBuilder(300); GetWindowText(h, b, 300); return b.ToString(); }
-  static Fin Leggi(IntPtr h, uint pid) { RECT r; GetWindowRect(h, out r); return new Fin { H = h, Pid = pid, Titolo = Ti(h), Classe = Cl(h), X = r.L, Y = r.T, L = r.R - r.L, A = r.B - r.T, Abilitata = IsWindowEnabled(h), Figlia = GetWindow(h, 4) != IntPtr.Zero }; }
+  static Fin Leggi(IntPtr h, uint pid) { RECT r; uint p; GetWindowRect(h, out r); return new Fin { H = h, Pid = pid, Thread = GetWindowThreadProcessId(h, out p), Titolo = Ti(h), Classe = Cl(h), X = r.L, Y = r.T, L = r.R - r.L, A = r.B - r.T, Abilitata = IsWindowEnabled(h), Figlia = GetWindow(h, 4) != IntPtr.Zero }; }
   // tutte le finestre visibili dei programmi indicati (un solo giro)
   public static Fin[] Elenco(HashSet<uint> pids) {
     var l = new List<Fin>();
@@ -4695,11 +4695,11 @@ public static class RegNet {
     l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
   }
   // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto, misura tipica di domande e risposte, ora del primo
-  public class Abitudine { public int Volte, Quarti; public double Byte, Sec; public long Out, In; public DateTime Primo; }
+  public class Abitudine { public int Volte, Quarti; public double Byte, Sec; public long Out, In, MaxOut; public DateTime Primo; }
   public static Abitudine Abitudini(string ip, int porta, DateTime da, DateTime a) {
     var r = new Abitudine(); var q = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
     foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
-    o.Sort(); n.Sort(); r.Quarti = q.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) r.Out = o[(o.Count - 1) * 3 / 4]; if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
+    o.Sort(); n.Sort(); r.Quarti = q.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) { r.Out = o[(o.Count - 1) * 3 / 4]; r.MaxOut = o[o.Count - 1]; } if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
   }
   // da quando una domanda a un apparecchio e rimasta senza risposta (guardo l ultimo scambio di ogni collegamento). Nessuna: una data lontanissima
   public static DateTime Sospesa(string ip, DateTime da, DateTime a) {
@@ -5003,21 +5003,23 @@ function Abitudine($ip, $porta, $t0, $nato) {
     if ($h.Sec -ge 30 -and $h.Quarti -ge [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { $h }
 }
 # Se durante il blocco ha fatto solo quello (stesso ritmo, stessi byte) e l apparecchio ha sempre risposto, non c entra: il programma non lo stava aspettando
-function SoloSfondo($ip, $da, $a, $nato) {
+function SoloSfondo($ip, $da, $a, $nato, $pos = $false) {
     $h = Abitudine $ip 0 $da.AddSeconds(-5) $nato; if (-not $h) { return $false }
     if (($a - [RegNet]::Sospesa($ip, $da.AddSeconds(-5), $a)).TotalSeconds -ge 4) { return $false }   # una domanda rimasta senza risposta: questa volta puo essere proprio lui
+    # POS: se gli ha mandato qualcosa di piu grande del solito e un pagamento
+    if ($pos -and [RegNet]::Abitudini($ip, 0, $da.AddSeconds(-5), $a).MaxOut -gt 1.5 * $h.Out) { return $false }
     $q = [RegNet]::Abitudini($ip, 0, $da, $a); if (-not $q.Volte) { return $true }
     $r0 = $h.Volte / $h.Sec; $r1 = $q.Volte / [math]::Max(3, ($a - $da).TotalSeconds)
     $r1 -lt 2 * $r0 -and $q.Byte -lt 1.3 * $h.Byte -and $q.Byte -gt 0.7 * $h.Byte
 }
-function TogliSfondo($lista, $t0, $nato) { foreach ($x in $lista) { if ($x -and -not ($x.Cosa -eq 'risposta' -and $x.Tipo -in 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and (SoloSfondo $x.Ip $t0 (Get-Date) $nato))) { $x } } }
+function TogliSfondo($lista, $t0, $nato) { foreach ($x in $lista) { if ($x -and -not ($x.Cosa -eq 'risposta' -and $x.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and (SoloSfondo $x.Ip $t0 (Get-Date) $nato ($x.Tipo -eq 'POS')))) { $x } } }
 # domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
 function Dialogo($da, $a, $nato) {
     $x = @([RegNet]::Fatti($da.AddSeconds(-2), $a.AddSeconds(1)) | Where-Object { -not $_.Testo -and [RegNet]::Nomi.ContainsKey($_.Ip) })
     foreach ($g in @($x | Group-Object Ip | Sort-Object Count -Descending)) {
         $f = @($g.Group); $volte = 0; $risp = 0   # senza gli eventi esatti piu scambi vicini sono uno solo, lungo: vale per quanto dura
         foreach ($y in $f) { $n = 1 + [math]::Floor(($y.A - $y.Da).TotalSeconds * 2); $volte += $n; if ($y.In -gt 0) { $risp += $n } }
-        if ($volte -lt 6 -or $risp -lt 3 -or (SoloSfondo $g.Name $da $a $nato)) { continue }
+        if ($volte -lt 6 -or $risp -lt 3 -or (SoloSfondo $g.Name $da $a $nato ((TipoDispositivo [RegNet]::Nomi[$g.Name]) -eq 'POS'))) { continue }
         $buco = 0; $u = $da; foreach ($y in $f) { $buco = [math]::Max($buco, ($y.Da - $u).TotalSeconds); if ($y.A -gt $u) { $u = $y.A } }
         $buco = [math]::Max($buco, ($a - $u).TotalSeconds)
         if ($buco -le 6) { $n = [RegNet]::Nomi[$g.Name]; return @{ Tipo = (TipoDispositivo $n); Nome = $n; Ip = $g.Name; Volte = $volte } }
@@ -5083,7 +5085,7 @@ function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
     $r = @{ Colpa = $io; Perche = ''; Normale = $false }
-    if ($a -and $a.Tipo -in 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine $b.Nato)) { $a = $null }
+    if ($a -and $a.Tipo -in 'POS', 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine $b.Nato ($a.Tipo -eq 'POS'))) { $a = $null }
     # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha stampato (non solo chiesto lo stato alla stampante) e se lei ha risposto
     $pos = $null; $st = $null; $stR = $null; $x0 = $b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })); $sol = @{}
     foreach ($f in [RegNet]::Fatti($x0, $fine)) {
@@ -5357,12 +5359,13 @@ function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b.Attesa = AttesaDelBlocco $b.ListaAttese $inizio ($tipo -ne 'nr')
     if ($vivo) {
         $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'; [void]$pids.Add([uint32]$s.P.Id)
-        $x = [RegVita]::Leggi([uint32]$s.P.Id)
+        $x = [RegVita]::Leggi([uint32]$s.P.Id); $pr = $(if ($x) { [RegFin]::Una($x.H) })
         foreach ($f in [RegFin]::Elenco($pids)) {
             $t = @('', ''); if (($f.Figlia -or $f.Classe -eq '#32770') -and -not ($x -and $x.Bloccata)) { $t = [RegFin]::Testi($f.H, 700) }
             $riga = '"' + $f.Titolo + '" ' + $f.L + 'x' + $f.A + $(if (-not $f.Abilitata) { ' (ferma: aspetta un altra finestra)' } else { '' }) + $(if ($t[0]) { ': ' + $t[0] } else { '' }) + $(if ($t[1]) { '  ' + $t[1] } else { '' })
             $b.Fin += $riga
-            if ($f.Figlia -and $f.Abilitata -and $x -and $f.H -ne $x.H) { $pr = [RegFin]::Una($x.H); if (-not $pr.Abilitata) { $b.Modale = $riga } }
+            # la domanda aperta: una finestra dello stesso thread, abbastanza grande, mentre la principale e ferma ad aspettarla (non il display del cliente o le finestre invisibili)
+            if ($pr -and -not $pr.Abilitata -and $f.Figlia -and $f.Abilitata -and $f.H -ne $pr.H -and $f.Thread -eq $pr.Thread -and $f.L -ge 80 -and $f.A -ge 40) { $b.Modale = $riga }
         }
     }
     # aspetta il POS o stampa lo scontrino: succede a ogni vendita, il PC non deve rallentare per questo. Le prove le raccolgo solo se dura troppo o se il POS ha gia risposto
@@ -5602,7 +5605,7 @@ function Uscita($s, $tm, $tmVecchio) {
     $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
     $aMano = $tm -or $daWindows -or $cod -eq -1
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
-    if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO' -and -not (SoloSfondo $s.B.Attesa.Ip $s.B.Inizio $quando $s.Nato))) { Annulla $s; return }
+    if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO' -and -not (SoloSfondo $s.B.Attesa.Ip $s.B.Inizio $quando $s.Nato ($s.B.Attesa.Tipo -eq 'POS')))) { Annulla $s; return }
     if (-not $s.B) {
         if (-not $crash -and -not $aMano) { return }
         Apri $s 'uscita' $(if ($crash) { 'il programma si chiude per errore' } else { 'il programma viene chiuso a forza' }) $quando

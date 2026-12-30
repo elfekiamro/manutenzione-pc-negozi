@@ -28,6 +28,7 @@ public static class T { [DllImport("user32.dll")] public static extern bool SetC
  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+ [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
  [StructLayout(LayoutKind.Sequential)] public struct RC { public int L; public int T; public int R; public int B; }
  [StructLayout(LayoutKind.Sequential)] public struct PI { public int type; public uint id; public uint frame; public int flags; public IntPtr dev; public IntPtr hwnd; public PT px; public PT him; public PT pxRaw; public PT himRaw; public uint time; public uint hist; public int data; public uint keys; public ulong perf; public int btn; }
@@ -255,7 +256,7 @@ Start-Sleep 5; foreach ($i in 1..4) { Clic $c.B['Cifra']; Start-Sleep 4 }
 $x = Atteso 'finestra vera che non cambia' 60 'BLOCCO' 'TS RETAIL' 'la finestra non cambiava piu'
 Start-Sleep 5; Clic $c.B['Display bloccato']
 $x = Atteso 'display del cliente bloccato' 60 'BLOCCO' 'TS RETAIL' '.'; if ($x) { Mostra $x.Cartella 40 }
-$c.P.Refresh(); [void]$c.P.CloseMainWindow(); Start-Sleep 8; Controlla 'chiusa normalmente: niente da salvare' ($c.P.HasExited -and @(Nuove 3).Count -eq 0) ('uscita ' + $c.P.HasExited)
+[void][T]::PostMessage([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita'), 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 8; $c.P.Refresh(); Controlla 'chiusa normalmente: niente da salvare' ($c.P.HasExited -and @(Nuove 3).Count -eq 0) ('uscita ' + $c.P.HasExited)
 if (-not $c.P.HasExited) { $c.P.Kill(); Start-Sleep 25; $script:viste = @(Righe).Count }
 
 Titolo 'Q) un apparecchio sparisce dalla rete per un po'
