@@ -10,7 +10,7 @@ Write-Host '=== Installo SQL Server Express ==='
 $t0 = Get-Date
 # certe macchine di prova hanno il disco con settori da 8 KB e SQL non parte: i suoi database li metto su un disco virtuale da 4 KB
 $settore = 512; foreach ($x in @(& fsutil.exe fsinfo sectorinfo C:)) { if ([string]$x -match 'PhysicalBytesPerSectorFor\w+\s*:\s*(\d+)') { $settore = [math]::Max($settore, [int]$Matches[1]) } }
-Write-Host ('Settori del disco C: ' + $settore); $altro = @()
+if ($env:SETTORE_PROVA) { $settore = [int]$env:SETTORE_PROVA }; Write-Host ('Settori del disco C: ' + $settore); $altro = @()
 if ($settore -gt 4096) {
     $dp = Join-Path $env:TEMP 'disco_sql.txt'
     Set-Content $dp @('create vdisk file="C:\disco_sql.vhdx" maximum=40000 type=expandable', 'select vdisk file="C:\disco_sql.vhdx"', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=SQL', 'assign letter=S') -Encoding ASCII
