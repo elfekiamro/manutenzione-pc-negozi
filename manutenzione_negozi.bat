@@ -627,7 +627,7 @@ echo --- Spegnimento automatico alle %ORA_SPEGNIMENTO% ---
 call :scrivi_script SPEGNIJOB "%LOGDIR%\spegnimento.ps1"
 schtasks /Create /TN "%NOME_ATTIVITA%" /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File %LOGDIR%\spegnimento.ps1" /SC DAILY /ST %ORA_SPEGNIMENTO% /RU SYSTEM /RL HIGHEST /F >nul 2>&1
 if %errorlevel% equ 0 (
-    echo       OK - il PC si spegne ogni giorno alle %ORA_SPEGNIMENTO% (se sta ancora aggiornando o riparando aspetta, max 2 ore)
+    echo       OK - il PC si spegne ogni giorno alle %ORA_SPEGNIMENTO% ^(se sta ancora aggiornando o riparando aspetta, max 2 ore^)
     >>"%LOG%" echo [%date% %time%] Spegnimento automatico impostato alle %ORA_SPEGNIMENTO%
 ) else (
     echo       ERRORE - attivita' non creata
