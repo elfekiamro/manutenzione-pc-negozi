@@ -4068,11 +4068,11 @@ function Nota($soloNota) {
     $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
     $chiedi = {
         $a = LeggiAdesso
-        if (-not $a) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto)" }; return }
+        if (-not $a) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
         $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)"; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
-        $x = $(if ($a.Aspetta) { 'ATTENZIONE: TS Retail sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
-            elseif ($a.Bloccata) { 'TS Retail non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
-            else { 'Per Windows TS Retail risponde ancora. Se puoi, chiudilo dalla sua X. Se non ci riesci lo chiudo io e lo riapro: la vendita aperta in questo momento si puo perdere.' })
+        $x = $(if ($a.Aspetta) { 'ATTENZIONE: ' + $a.Chi + ' sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
+            elseif ($a.Bloccata) { $a.Chi + ' non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
+            else { 'Per Windows ' + $a.Chi + ' risponde ancora. Se puoi, chiudilo dalla sua X. Se non ci riesci lo chiudo io e lo riapro: la vendita aperta in questo momento si puo perdere.' })
         if ($dom.Text -ne $x) { $dom.Text = $x; $dom.ForeColor = $(if ($a.Aspetta) { $rosso } else { [System.Drawing.SystemColors]::ControlText }); $si.Text = $(if ($a.Aspetta) { 'CHIUDI LO STESSO' } else { 'SI, CHIUDI E RIAPRI' }); $non.Text = $(if ($a.Aspetta) { 'ASPETTO' } else { 'NO, TORNA INDIETRO' }) }
     }
     $bc.Add_Click({ & $chiedi; if ($bc.Enabled) { & $vai 2 } })
@@ -5185,8 +5185,12 @@ function SoloSfondo($ip, $da, $a, $nato, $pos = $false) {
     # POS: se gli ha mandato qualcosa di piu grande del solito e un pagamento
     if ($pos -and [RegNet]::Abitudini($ip, 0, $da.AddSeconds(-5), $a).MaxOut -gt 1.5 * $h.Out) { return $false }
     $q = [RegNet]::Abitudini($ip, 0, $da, $a); if (-not $q.Volte) { return $true }
-    $r0 = $h.Volte / $h.Sec; $r1 = $q.Volte / [math]::Max(3, ($a - $da).TotalSeconds)
-    $r1 -lt 2 * $r0 -and $q.Byte -lt 1.3 * $h.Byte -and $q.Byte -gt 0.7 * $h.Byte
+    $sec = [math]::Max(3, ($a - $da).TotalSeconds)
+    if ($q.Volte / $sec -lt 2 * $h.Volte / $h.Sec -and $q.Byte -lt 1.3 * $h.Byte -and $q.Byte -gt 0.7 * $h.Byte) { return $true }
+    # registratore partito da poco: nei primi secondi domanda e risposta erano una riga sola, poi due. Allora conto le domande, e i byte per ogni domanda
+    if (-not $h.Domande -or -not $q.Domande) { return $false }
+    $b0 = $h.Byte * $h.Volte / $h.Domande; $b1 = $q.Byte * $q.Volte / $q.Domande
+    $q.Domande / $sec -lt 2 * $h.Domande / $h.Sec -and $b1 -lt 1.3 * $b0 -and $b1 -gt 0.7 * $b0
 }
 function TogliSfondo($lista, $t0, $nato) { foreach ($x in $lista) { if ($x -and -not ($x.Cosa -eq 'risposta' -and $x.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and (SoloSfondo $x.Ip $t0 (Get-Date) $nato ($x.Tipo -eq 'POS')))) { $x } } }
 # domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
@@ -6040,17 +6044,17 @@ function ApriCome($i) {
 }
 # per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando
 function ScriviAdesso($s) {
-    $r = '0|||0|'
+    $r = '0|||0||'
     if ($s -and $s.Apri -and -not $s.P.HasExited) {
         $x = [RegVita]::Leggi([uint32]$s.P.Id); $bl = $x -and $x.Bloccata; $chi = ''
         if ($s.B -and (AttesaCliente $s.B)) { $chi = $(if ($s.B.Attesa) { '"' + $s.B.Attesa.Nome + '" dalle ' + (OraDi $s.B.Attesa.Dal) } else { 'la cassa automatica' }) }
-        $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi) -join '|'
+        $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi, $(if (@($aperte.Values | Where-Object { $_.Apri }).Count -gt 1) { [string]$s.Titolo -replace '[|\r\n]', ' ' } else { '' })) -join '|'   # (il titolo della finestra solo se ce ne sono due aperti)
     }
     Set-Content -LiteralPath $fileAdesso -Value $r -Encoding UTF8
 }
 function LeggiAdesso {
     $f = Get-Item -LiteralPath $fileAdesso; if (-not $f -or ((Get-Date) - $f.LastWriteTime).TotalSeconds -gt 30) { return }
-    $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 5 -and [int]$x[0]) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4] } }
+    $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 6 -and [int]$x[0]) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4]; Chi = 'TS Retail' + $(if ($x[5]) { ' (finestra "' + $x[5] + '")' } else { '' }) } }
 }
 # $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no
 function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
@@ -6367,7 +6371,7 @@ function Guarda {
             [RegW]::Segnala = $false; $daPulsante = [RegW]::DaPulsante; [RegW]::DaPulsante = $false
             Remove-Item -LiteralPath $flagSegnala -Force
             $come = $(if ($daIcona) { 'icona "Cassa bloccata"' } elseif ($daPulsante) { 'pulsante "!" sullo schermo' } else { 'Ctrl+Alt+B' })
-            $s = $aperte[$pf]; if (-not $s) { $s = @($aperte.Values | Sort-Object { $_.Etichetta -ne 'TS RETAIL' }) | Select-Object -First 1 }
+            $s = $aperte[$pf]; if (-not $s) { $s = @($aperte.Values | Sort-Object { $_.Etichetta -ne 'TS RETAIL' }, { -not $_.B }) | Select-Object -First 1 }   # se ce ne sono due, quello bloccato
             if (-not $s) { $pp = Get-Process -Id $pf; if ($pp) { $s = @{ P = $pp; Nome = $pp.ProcessName; Path = [string]$pp.Path; Etichetta = 'TS RETAIL'; Titolo = $pp.MainWindowTitle; Versione = ''; Avviato = ''; B = $null; UltAttese = @() }; $aperte[$pf] = $s } }
             if ($s) {
                 if (-not $s.B) { $s.B = NuovoBlocco $s 'segnalato' ('segnalato da chi e alla cassa (' + $come + ')') (Get-Date); $nuovo = $true } else { $nuovo = $false }
@@ -6381,7 +6385,7 @@ function Guarda {
         }
         # finche la finestra della nota e aperta le dico come sta la cassa, e guardo se hanno toccato CHIUDI E RIAPRI
         if ($notaDal) {
-            if (-not $notaDi -or -not $notaDi.Apri -or $notaDi.P.HasExited) { $notaDi = @($aperte.Values | Where-Object { $_.Apri }) | Select-Object -First 1 }   # (Apri: solo TS Retail, mai un altro programma)
+            if (-not $notaDi -or -not $notaDi.Apri -or $notaDi.P.HasExited) { $notaDi = @($aperte.Values | Where-Object { $_.Apri } | Sort-Object { -not $_.B }) | Select-Object -First 1 }   # (Apri: solo TS Retail, mai un altro programma)
             ScriviAdesso $notaDi
             if (Test-Path -LiteralPath $fileChiudi) {
                 $x = @([string](Get-Content -LiteralPath $fileChiudi -TotalCount 1) -split '\|'); $vecchio = ((Get-Date) - (Get-Item -LiteralPath $fileChiudi).LastWriteTime).TotalSeconds -gt 60; Remove-Item -LiteralPath $fileChiudi -Force
@@ -6484,7 +6488,8 @@ if (-not $ok) { }
 elseif ($gira.Count) { Write-Host ('       OK - acceso: quando c e un problema salva cosa e successo e qual e la causa probabile' + $(if (LeggiEmail) { ' (e manda una email)' } else { ' (per averlo anche per email: opzione 3, poi 1)' })); Log 'Registratore blocchi cassa acceso' }
 elseif (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Host '       OK - installato: parte quando qualcuno accede a Windows'; Log 'Registratore blocchi cassa installato (nessuno collegato a Windows)' }
 else { Write-Host '       NO - installato ma non e partito: riavvia il PC'; Log 'Registratore blocchi cassa installato ma non partito' }
-Write-Host '       Alla cassa: quando qualcosa non va tocca il pulsante rosso "!" sul bordo dello schermo. Elenco dei problemi: opzione 4, poi 5'
+Write-Host '       Alla cassa: quando qualcosa non va tocca il pulsante rosso "!" sul bordo dello schermo (chiude e riapre anche TS Retail)'
+Write-Host '       Elenco dei problemi: opzione 4, poi 5'
 if (-not (Test-Path -LiteralPath (Join-Path $env:LOGDIR 'dispositivi.txt'))) { Write-Host '       IMPORTANTE: metti POS, stampante e Paypod di questa cassa con l opzione 3, poi 2: senza, non si puo dire da dove viene il problema' }
 #FINE_REGINSTALLA
 

@@ -3,6 +3,18 @@ $ErrorActionPreference = 'Continue'
 $t = Get-Content '.\test\registratore.ps1' -Raw; . ([scriptblock]::Create($t.Substring(0, $t.IndexOf("Titolo 'A) pagamento normale"))))
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Fin2 { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }'
+# Il dito. Quando davanti c e la finestra "Non risponde" (la disegna Windows) i tocchi finti di un programma normale vengono scartati, quelli veri no:
+# per provare davvero il pulsante "!" li fa un processo di sistema
+$t1 = $t.IndexOf('Add-Type -TypeDefinition @"'); $dito = $t.Substring($t1, $t.IndexOf("`n" + '"@', $t1) + 3 - $t1) + @'
+
+[void][T]::InitializeTouchInjection(1, 1); Set-Content C:\dito_pronto.txt ok
+while ($true) { if (Test-Path C:\dito.txt) { $x = @([string](Get-Content C:\dito.txt -TotalCount 1) -split ','); Remove-Item C:\dito.txt; if ($x.Count -eq 2) { Set-Content C:\dito_fatto.txt ([T]::Tocca([int]$x[0], [int]$x[1])) } }; Start-Sleep -Milliseconds 40 }
+'@
+Set-Content C:\dito.ps1 $dito -Encoding ASCII
+Invoke-WebRequest 'https://download.sysinternals.com/files/PSTools.zip' -OutFile "$env:TEMP\pstools.zip" -UseBasicParsing; Expand-Archive "$env:TEMP\pstools.zip" "$env:TEMP\pstools" -Force
+& "$env:TEMP\pstools\PsExec64.exe" -accepteula -nobanner -s -i (Get-Process -Id $PID).SessionId -d powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\dito.ps1 2>&1 | Out-Null
+for ($i = 0; $i -lt 40 -and -not (Test-Path C:\dito_pronto.txt); $i++) { Start-Sleep -Milliseconds 500 }; Controlla 'il dito di prova e pronto' (Test-Path C:\dito_pronto.txt)
+function Tocco($q) { Remove-Item C:\dito_fatto.txt -Force -ErrorAction SilentlyContinue; Set-Content C:\dito.tmp ([string]$q[0] + ',' + $q[1]); Move-Item C:\dito.tmp C:\dito.txt -Force; for ($i = 0; $i -lt 60 -and -not (Test-Path C:\dito_fatto.txt); $i++) { Start-Sleep -Milliseconds 50 }; [string](Get-Content C:\dito_fatto.txt -ErrorAction SilentlyContinue) }
 function Rapporto($x) { [string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) }
 function Registro($rx) { @(Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match $rx }).Count }
 function FotoSchermo($nome) {
@@ -14,7 +26,7 @@ $radice = [System.Windows.Automation.AutomationElement]::RootElement; $titolo = 
 function Finestra { $h = [T]::FindWindow([NullString]::Value, $titolo); if ($h -ne [IntPtr]::Zero) { [System.Windows.Automation.AutomationElement]::FromHandle($h) } }
 $esclama = Centro (Trova $radice 'Segnala blocco cassa' 'Children')
 function ApriNota {
-    [void][T]::Tocca($esclama[0], $esclama[1]); $n = $null
+    $z = Tocco $esclama; if ($z -ne 'True/True') { Write-Host ('   tocco sul !: ' + $z) }; $n = $null
     for ($i = 0; $i -lt 40 -and -not $n; $i++) { Start-Sleep -Milliseconds 700; $n = Finestra }; Start-Sleep 1; $n
 }
 # un pulsante della finestra, cercato per una parte del nome (alcuni hanno due righe)
@@ -24,7 +36,7 @@ function Pulsante($rx, $sec = 12) {
         Start-Sleep -Milliseconds 500
     }
 }
-function Premi($rx, $sec = 12) { $e = Pulsante $rx $sec; if (-not $e) { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $rx); return $false }; $q = Centro $e; [void][T]::Tocca($q[0], $q[1]); Start-Sleep 1; $true }
+function Premi($rx, $sec = 12) { $e = Pulsante $rx $sec; if (-not $e) { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $rx); return $false }; [void](Tocco (Centro $e)); Start-Sleep 1; $true }
 function Scritte { $n = Finestra; if (-not $n) { return '' }; $c = $n.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition); (@(foreach ($e in $c) { if (-not $e.Current.IsOffscreen) { $e.Current.Name } }) -join ' | ') }
 function Aspetta($rx, $sec) { for ($i = 0; $i -lt $sec * 2; $i++) { $x = Scritte; if ($x -match $rx) { return $x }; Start-Sleep -Milliseconds 500 }; Write-Host ('   scritte: ' + $x); '' }
 function Cassa2($vecchia) { for ($i = 0; $i -lt 60; $i++) { $p = Get-Process CassaFinta -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $vecchia -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1; if ($p) { return $p }; Start-Sleep -Milliseconds 500 } }
@@ -100,6 +112,7 @@ Controlla 'registratore ancora acceso' (-not $reg.HasExited)
 $e = @(Get-Content (Join-Path $env:TEMP 'reg_err*.txt') -ErrorAction SilentlyContinue); Controlla 'nessun errore' ($e.Count -eq 0); $e | Select-Object -First 40 | Write-Host
 $min = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { [string]$_.Resources -match 'registratore|Manutenzione' }); Controlla 'Defender non segnala niente' ($min.Count -eq 0) ($min | ForEach-Object { [string]$_.Resources })
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -notmatch 'debug:' } | Write-Host
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*C:\dito.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Bat 30 | Write-Host
 Stop-Process -Id $fin.Id -Force -ErrorAction SilentlyContinue
 Write-Host ''
