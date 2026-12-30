@@ -23,11 +23,11 @@ Start-Sleep 3
 $cmd = (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.ParentProcessId -eq $p.Id } | Select-Object -First 1).ProcessId
 $u = Join-Path $env:TEMP 'schermo_menu.txt'
 function Schermo { Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$root\test\console.ps1", $cmd, 'leggi', $u, 30 -WindowStyle Hidden -Wait; [string](Get-Content $u -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) }
-function Tocca($n) {
+function Tocca($n, $dopo = 700) {
     $e = Cerca $ta ('tasto ' + $n) 'Descendants'; if (-not $e) { $e = Cerca $ta $n 'Descendants' }
     if (-not $e) { Write-Host ('   !!! tasto non trovato: ' + $n + ', ci sono: ' + (@($ta.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { '"' + $_.Current.Name + '"' }) -join ' ')); return }
     $r = $e.Current.BoundingRectangle; [void][T]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 100
-    [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
+    [T]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [T]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds $dopo
     Write-Host ('   tocco ' + $n + ' a ' + [int]$r.X + ',' + [int]$r.Y + ' - finestra davanti: "' + [T]::Davanti() + '"')
 }
 function Ultime($s, $n = 4) { @($s -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last $n) | ForEach-Object { Write-Host ('   | ' + $_.TrimEnd()) } }
@@ -35,6 +35,7 @@ New-Item -ItemType Directory -Force risultati | Out-Null
 $b = New-Object System.Drawing.Bitmap ([System.Windows.Forms.SystemInformation]::VirtualScreen.Width), ([System.Windows.Forms.SystemInformation]::VirtualScreen.Height); $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$root\risultati\tastierino.png"); $g.Dispose(); $b.Dispose()
 if ($ta) {
     Tocca '4'; $s = Schermo; Ultime $s 2; Controlla 'il 4 si vede nel menu' ($s.TrimEnd() -match 'INVIO: 4$')
+    foreach ($giro in 1..6) { foreach ($n in 'CANC', '7', '8', 'CANC', 'CANC', '1', '1') { Tocca $n 20 }; Start-Sleep 1; $s = Schermo; Controlla ('tocchi veloci, giro ' + $giro) ($s.TrimEnd() -match 'INVIO: 11$') (($s.TrimEnd() -split "`n")[-1]); Tocca 'CANC' 20 }
     Tocca 'CANC'; Tocca '4'; Tocca 'OK'; Start-Sleep 2; $s = Schermo; Ultime $s 3; Controlla 'aperto il menu 4 (cancella e riscrive)' ($s -match 'ELENCO dei problemi della cassa')
     Tocca '5'; Tocca 'OK'; Start-Sleep 12; $s = Schermo; Ultime $s 4; Controlla 'il tocco apre l elenco dei problemi' ($s -match 'Problemi della cassa registrati negli ultimi 30 giorni')
     Tocca 'OK'; Start-Sleep 3; $s = Schermo; Ultime $s 2
