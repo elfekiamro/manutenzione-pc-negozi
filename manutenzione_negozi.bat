@@ -4761,7 +4761,7 @@ public static class RegNet {
   [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Riga r, int type, byte[] rw, uint ver, uint size, uint off);
   [DllImport("iphlpapi.dll")] static extern uint GetPerTcpConnectionEStats(ref Riga r, int type, IntPtr rw, uint rwv, uint rws, IntPtr ros, uint rosv, uint ross, byte[] rod, uint rodv, uint rods);
   [DllImport("iphlpapi.dll")] static extern int SendARP(uint ip, uint src, byte[] mac, ref int len);
-  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa, Grande; internal bool Misura, Riprova, Vecchia, Detto; internal long MisOut, MisIn; internal int RispDim; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
+  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa, Grande, Prima, Aperta, Noi, Loro, Finita; internal bool Misura, Riprova, Vecchia, Detto; internal long MisOut, MisIn; internal int RispDim; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
   public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
   public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu, Ping; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
@@ -4776,8 +4776,19 @@ public static class RegNet {
   public static volatile bool Veloce = false;
   public static volatile bool Negato = false, SoloTabella = false;   // SoloTabella: per i test, come un utente non amministratore
   public static ConcurrentQueue<string[]> Novita = new ConcurrentQueue<string[]>();  // tipo, nome, ip, secondi, testo
-  // il programma ha chiuso il collegamento con un apparecchio dopo avergli mandato una richiesta grande (l importo al POS) e prima di una risposta grande (l esito). Buoni: gli apparecchi da cui un esito e arrivato
-  public static ConcurrentQueue<Coll> Lasciati = new ConcurrentQueue<Coll>(); public static ConcurrentDictionary<string, DateTime> Buoni = new ConcurrentDictionary<string, DateTime>();
+  // Pagamenti lasciati a meta: mandata a un apparecchio una richiesta grande (l importo al POS), il collegamento e finito prima di una risposta grande (l esito).
+  // Grande: ora della richiesta. Prima: primo segno dell apparecchio dopo la richiesta. Aperta: l ultima volta che l ho visto aperto. Noi, Loro: chi lo ha chiuso per primo, questo PC o l apparecchio, e quando me ne sono accorto.
+  // (l evento "chiuso" di Windows arriva solo quando hanno chiuso tutti e due: anche dopo molti secondi)
+  public static ConcurrentQueue<Coll> Lasciati = new ConcurrentQueue<Coll>(); static Dictionary<string, List<double>> pronti = new Dictionary<string, List<double>>();
+  static void Finito(Coll c) {
+    if (c.Detto || c.Grande == VIVA || !RegEtw.Attivo || RegEtw.Dal > c.Grande || !Nomi.ContainsKey(c.Ip)) return;
+    c.Detto = true; if (c.Risposta < c.Grande) { Lasciati.Enqueue(c.Copia()); return; }
+    List<double> l; if (!pronti.TryGetValue(c.Ip, out l)) pronti[c.Ip] = l = new List<double>(); if (c.Prima > VIVA) { l.Add((c.Prima - c.Grande).TotalSeconds); if (l.Count > 50) l.RemoveAt(0); }
+  }
+  // gli apparecchi da cui un esito e arrivato, e dopo quanti secondi avevano dato il primo segno ("ricevuto")
+  public static string[] ConEsito() { lock (coll) { var l = new List<string>(pronti.Keys); return l.ToArray(); } }
+  public static double[] Pronti(string ip) { lock (coll) { List<double> l; return pronti.TryGetValue(ip, out l) ? l.ToArray() : new double[0]; } }
+  public static void Nota(Coll c, DateTime t, string testo) { Metti(new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Testo = testo }); }
   static Dictionary<int, uint> ascolto = new Dictionary<int, uint>();
   static Dictionary<string, Coll> coll = new Dictionary<string, Coll>();
   static List<Fatto> fatti = new List<Fatto>(), altri = new List<Fatto>();   // apparecchi della cassa; tutto il resto (database, Internet, programmi locali)
@@ -4802,10 +4813,7 @@ public static class RegNet {
       Coll c; if (!coll.TryGetValue(k, out c)) { c = new Coll { Pid = pid, Ip = Ipt(ra), Porta = rp, Locale = lp, Stato = 5, Nato = t, Chiusa = DateTime.Now, Visto = giro }; coll[k] = c; }
       if (id == 10) Scambio(c, t, dim, 0, disp, 0.1); else if (id == 11) Scambio(c, t, 0, dim, disp, 0.1);
       else if (id == 12) Stato(c, t, "collegato"); else if (id == 15) { c.Entrata = true; Stato(c, t, "collegato (chiama lui questo PC)"); }
-      else if (id == 13) {
-        Stato(c, t, c.Riprova && c.In == 0 ? "collegamento NON riuscito" : "collegamento chiuso");
-        if (disp && !c.Detto && c.Grande > VIVA) { c.Detto = true; if (c.Risposta >= c.Grande) Buoni[c.Ip] = t; else { var x = c.Copia(); x.Chiusa = t; Lasciati.Enqueue(x); } }
-      }
+      else if (id == 13) { c.Finita = t; Stato(c, t, c.Riprova && c.In == 0 ? "collegamento NON riuscito" : "collegamento chiuso"); }
       else if (id == 16) { if (!c.Riprova) Stato(c, t, "rifiuta il collegamento, il programma riprova"); c.Riprova = true; }
       else if (id == 14 && disp) { var u = c.Ult; if (u != null && u.Testo != null && (t - u.A).TotalSeconds < 30) u.A = t; else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Testo = "dati persi per strada e rimandati (rete disturbata: cavo, switch, Wi-Fi?)" }; c.Ult = u; Metti(u); } }
     }
@@ -4823,7 +4831,7 @@ public static class RegNet {
     var u = c.Ult; bool stesso = u != null && u.Testo == null && Math.Abs((t - u.A).TotalSeconds) <= unisci && (!disp || ((t - u.Da).TotalSeconds <= 5 && (o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0)));
     if (stesso) { if (t > u.A) u.A = t; u.Out += o; u.In += i; } else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Out = o, In = i }; c.Ult = u; Metti(u); }
     if (i > u.Max) u.Max = (int)Math.Min(i, 1000000000);
-    if (o >= 10 && t > c.Richiesta) c.Richiesta = t; if (o >= 100 && t > c.Grande) c.Grande = t;
+    if (o >= 10 && t > c.Richiesta) c.Richiesta = t; if (o >= 100 && t > c.Grande) { c.Grande = t; c.Prima = VIVA; } else if (i > 0 && c.Grande > VIVA && t >= c.Grande && (c.Prima == VIVA || t < c.Prima)) c.Prima = t;
     if (i == 22 || i == 25) { bool primo; lock (avanza) primo = avanza.Add(c.Ip); if (primo && SoloAvanza(c.Ip, c.RispDim)) c.Risposta = DateTime.MinValue; }
     if (i >= 40 && ti > c.Risposta && !SoloAvanza(c.Ip, i)) { c.Risposta = ti; c.RispDim = (int)Math.Min(i, 1000000); }
   }
@@ -4854,6 +4862,8 @@ public static class RegNet {
           if (st == 5) t = esatto ? null : "collegato"; else if (st == 8) t = "l apparecchio ha chiuso il collegamento, il programma non ancora"; else if (st >= 6 && c.Stato < 6 && !esatto) t = "collegamento chiuso";
           c.Stato = st; if (t != null) Stato(c, ora, t);
         }
+        if (st == 5) c.Aperta = ora; else if (c.Noi == VIVA && c.Loro == VIVA) { if (st == 8 || st == 10) c.Loro = ora; else if (st == 6 || st == 7 || st == 9 || st == 11) c.Noi = ora; }
+        if (c.Noi > VIVA && (ora - c.Noi).TotalSeconds > 15) Finito(c);   // (l apparecchio lo tiene ancora aperto: non aspetto lui)
         if (finita) { if (c.Chiusa == VIVA) c.Chiusa = ora; continue; }
         c.Stato = st; c.Chiusa = VIVA; c.Visto = giro;
         if (!esatto && st >= 5 && st <= 8) Dati(c, ref r, ora, dispU.Contains(r.ra));
@@ -4864,7 +4874,7 @@ public static class RegNet {
         if (c.Chiusa == VIVA) { c.Chiusa = ora; if (c.Stato == 3) { if (!c.Riprova) Stato(c, ora, "collegamento NON riuscito (nessuna risposta)"); } else if (!esatto && (c.Stato == 5 || c.Stato == 8)) Stato(c, ora, "collegamento chiuso"); }
         else if ((ora - c.Chiusa).TotalSeconds > 10) { if (via == null) via = new List<string>(); via.Add(kv.Key); }   // resta 10 secondi: gli ultimi eventi arrivano dopo
       }
-      if (via != null) foreach (var k in via) coll.Remove(k);
+      if (via != null) foreach (var k in via) { Finito(coll[k]); coll.Remove(k); }
     }
   }
   static void Dati(Coll c, ref Riga r, DateTime ora, bool disp) {
@@ -4967,7 +4977,7 @@ public static class RegEtw {
   [DllImport("advapi32.dll")] static extern uint ProcessTrace(ulong[] h, uint n, IntPtr da, IntPtr a);
   [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate void Richiamo(IntPtr r);
   public const string Nome = "Negozio rete cassa";
-  public static volatile bool Attivo = false; public static uint Errore = 0;
+  public static volatile bool Attivo = false; public static uint Errore = 0; public static DateTime Dal = DateTime.MaxValue;   // Dal: da quando vedo tutto senza buchi
   static Richiamo richiamo = new Richiamo(Evento); static volatile bool aperta = false; static volatile int visti = 0;
   static readonly uint io = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
   // sta sempre attento che gli eventi arrivino davvero; se la sessione si ferma la riaccende
@@ -4975,7 +4985,7 @@ public static class RegEtw {
     var t = new Thread(() => {
       int no = 0;
       while (true) {
-        try { if (!aperta) Accendi(); Attivo = aperta && Aspetta(8000); if (!Attivo) { no++; Ferma(); } else no = 0; } catch { Attivo = false; }
+        try { bool era = Attivo && aperta; if (!aperta) Accendi(); Attivo = aperta && Aspetta(8000); if (Attivo && !era) Dal = DateTime.Now; if (!Attivo) { no++; Ferma(); } else no = 0; } catch { Attivo = false; }
         if (Errore == 5) return;   // non amministratore
         Thread.Sleep(Attivo ? 300000 : Math.Min(300000, 5000 + no * 20000));
       }
@@ -5461,21 +5471,51 @@ function PcLento($b, $fine) {
 }
 $nomiPid = @{}   # i programmi che guardo, anche quelli gia chiusi
 function NomePid($id) { $n = [string]$nomiPid[[int]$id]; if (-not $n) { $n = [string](Get-Process -Id $id).ProcessName }; $n }
-# TS Retail ha chiuso il collegamento con il POS prima dell esito: torna alla vendita come se nessuno avesse pagato, e il POS va avanti da solo con il cliente. $m: che cosa era arrivato dal POS
-function MessaggiPos($l, $da, $a) { [RegNet]::Fatti($da, $a) | Where-Object { -not $_.Testo -and $_.In -gt 0 -and $_.Ip -eq $l.Ip -and $_.Locale -eq $l.Locale } }
-function TestoLasciato($nome, $ip, $porta, $dal, $chiuso, $m) {
-    $p = @($m)[0]
-    'TS Retail ha mandato l importo a "' + $nome + '" (' + $ip + ' porta ' + $porta + ') alle ' + $dal.ToString('HH:mm:ss.f') + ' e dopo ' + ('{0:0.0}' -f ($chiuso - $dal).TotalSeconds) + ' secondi ha chiuso il collegamento, ' +
-    $(if (-not $p) { 'perche il POS non gli aveva ancora risposto "ricevuto"' } elseif ($p.In -le 3) { 'senza aspettare l esito (il POS gli aveva risposto "ricevuto" alle ' + $p.Da.ToString('HH:mm:ss.f') + ')' } else { 'senza aspettare l esito (dal POS erano arrivati ' + $p.In + ' byte alle ' + $p.Da.ToString('HH:mm:ss.f') + ')' }) +
-    '. Il POS pero l importo lo ha avuto: va avanti da solo con il cliente e stampa la sua ricevuta, mentre TS Retail e tornato alla vendita come se nessuno avesse pagato.'
+# un pagamento che il programma ha lasciato a meta: importo mandato al POS, collegamento finito, esito mai arrivato. Chi lo ha chiuso, e che cosa aveva risposto il POS?
+# TS Retail 6.2 dopo l importo aspetta il "ricevuto" del POS solo per il tempo di THREAD_SLEEP: se non c e chiude e torna alla vendita senza dire niente, e il POS va avanti da solo con il cliente
+function Virgola($n) { ('{0:0.0}' -f $n) -replace '\.', ',' }
+function SonnoPos($ip) { if ($posTs -and $posTs.Ip -eq $ip) { @($posTs.Righe | ForEach-Object { if ($_ -match '^\s*THREAD_SLEEP\s*=\s*(\d+)\s*$') { [int]$Matches[1] } })[0] } }
+function DaLasciato($l) {
+    $no = [datetime]::MinValue; $n = ChiE $l.Ip $l.Porta; $ts = SonnoPos $l.Ip; $t = $(if ($ts) { $ts / 1000 } else { 1.5 })
+    $r = @{ Colpa = 'TS RETAIL, NON HA ASPETTATO IL POS'; Perche = ''; Fare = ''; Alle = $null; Fine = $null; Serve = 0 }
+    # quando si e chiuso: tra l ultima volta che l ho visto aperto e la prima che l ho visto chiuso. Se in mezzo cade THREAD_SLEEP e quello
+    $x = $(if ($l.Noi -gt $no) { $l.Noi } elseif ($l.Loro -gt $no) { $l.Loro } elseif ($l.Finita -gt $no) { $l.Finita } else { $l.Chiusa }); $da = $(if ($l.Aperta -gt $l.Grande -and $l.Aperta -lt $x) { $l.Aperta } else { $l.Grande })
+    $q = $l.Grande.AddSeconds($t); if ($l.Loro -gt $no -or $q -lt $da.AddSeconds(-0.3) -or $q -gt $x.AddSeconds(0.3)) { $q = $da.AddSeconds(($x - $da).TotalSeconds / 2) }
+    $dopo = ($q - $l.Grande).TotalSeconds; $r.Alle = $q; $segno = $(if ($l.Prima -gt $no) { ($l.Prima - $l.Grande).TotalSeconds } else { -1 })
+    $testo = 'TS Retail ha mandato l importo a "' + $n.Nome + '" (' + $l.Ip + ' porta ' + $l.Porta + ') alle ' + $l.Grande.ToString('HH:mm:ss')
+    $guarda = 'guarda la ricevuta del POS: se il pagamento e riuscito chiudi la vendita a mano, senza mandare di nuovo l importo. '
+    $manda = 'Manda a TeamSystem il file dell opzione 4, poi 4.'
+    if ($l.Loro -gt $no) {
+        $r.Colpa = 'POS, HA CHIUSO IL COLLEGAMENTO'; $testo += ' e dopo circa ' + (Virgola $dopo) + ' secondi il POS ha chiuso il collegamento, ' + $(if ($segno -lt 0) { 'senza rispondere "ricevuto"' } else { 'senza mandare l esito' }) + '. TS Retail e tornato alla vendita, come se nessuno avesse pagato.'
+        $r.Fare = $guarda + 'Il collegamento lo chiude il POS: chiedi alla banca, o a chi segue il POS, di controllare sul terminale il collegamento con la cassa (protocollo 17). Cambiare THREAD_SLEEP in TS Retail non serve.'
+    } elseif ($segno -ge 0 -and $segno -lt $t - 0.1 -and $dopo -le $t + 1) {
+        $r.Colpa = 'POS, RISPOSTA NON CAPITA DA TS RETAIL'; $testo += '. Il POS ha risposto dopo ' + (Virgola $segno) + ' secondi, ma non con il "ricevuto" che TS Retail si aspetta: TS Retail ha chiuso il collegamento ed e tornato alla vendita, come se nessuno avesse pagato.'
+        $r.Fare = $guarda + 'Guarda anche se sul POS c era un messaggio o un altra operazione aperta. ' + $manda
+    } elseif ($segno -ge 0 -and $segno -lt $t - 0.1) {
+        $testo += ', il POS ha risposto "ricevuto", e dopo circa ' + (Virgola $dopo) + ' secondi TS Retail ha chiuso il collegamento senza aspettare l esito: e tornato alla vendita, come se nessuno avesse pagato.'; $r.Fare = $guarda + $manda
+    } else {
+        $testo += ' e dopo ' + (Virgola $dopo) + ' secondi ha chiuso il collegamento: ' + $(if ($segno -ge 0) { 'il "ricevuto" del POS e arrivato dopo ' + $(if ($segno - $dopo -lt 0.15) { ('{0:0.00}' -f $segno) -replace '\.', ',' } else { Virgola $segno }) + ' secondi, troppo tardi' } else { 'il POS non gli aveva risposto "ricevuto", e non lo ha fatto nemmeno dopo' }) + '. TS Retail e tornato alla vendita, come se nessuno avesse pagato.'
+        $r.Fare = $guarda + 'TS Retail aspetta il "ricevuto" solo per il tempo di THREAD_SLEEP' + $(if ($ts) { ' (adesso ' + $ts + ')' } else { '' }) + ', nel file TSRetailPOSPayment.config. '
+        if ($segno -ge 0) {
+            $r.Serve = [int]([math]::Ceiling(($segno + 0.4) * 10) * 100)
+            $r.Fare += $(if ($r.Serve -le 4500) { 'Per questo POS ci vorrebbe almeno ' + $r.Serve + ': provalo su UNA cassa sola e guarda che alla fine dei pagamenti non resti ferma, perche lo stesso numero ritarda anche la risposta di TS Retail all esito. Se resta ferma rimetti quello di prima. ' } else { 'Per questo POS non basta cambiarlo. ' })
+        } else { $r.Fare += 'Se succede spesso chiedi alla banca di controllare sul terminale il collegamento con la cassa (protocollo 17). ' }
+        $r.Fare += $manda
+    }
+    $testo += ' Se il POS ha chiesto lo stesso la carta e ha dato la ricevuta, il cliente ha pagato.'
+    # negli altri pagamenti di oggi quanto ci aveva messo?
+    $p = @([RegNet]::Pronti($l.Ip) | Sort-Object); if ($p.Count) { $da = Virgola $p[0]; $x = Virgola $p[-1]; $testo += ' (' + $(if ($p.Count -eq 1) { 'Nell altro pagamento, riuscito,' } else { 'Negli altri ' + $p.Count + ' pagamenti, riusciti,' }) + ' il "ricevuto" era arrivato ' + $(if ($da -eq $x) { 'dopo ' + $x } else { 'tra ' + $da + ' e ' + $x }) + ' secondi.)' }
+    $f = $q; foreach ($k in $l.Prima, $l.Finita) { if ($k -gt $f -and ($k - $q).TotalSeconds -le 15) { $f = $k } }; $r.Fine = $f.AddSeconds(0.5); $r.Perche = $testo; $r
 }
 function Verdetto($s, $b) {
-    if ($b.Lasciato) { return @{ Colpa = 'TS RETAIL, NON HA ASPETTATO IL POS'; Perche = $b.Lasciato; Normale = $false; Pos = ''; PosT = $null; Senza = $false; Stampa = $false } }
+    if ($b.Lasciato) { return @{ Colpa = $b.Lasciato.Colpa; Perche = $b.Lasciato.Perche; Normale = $false; Pos = ''; PosT = $null; Senza = $false; Stampa = $false } }
     $r = VerdettoBase $s $b; $muto = $b.Attesa -and -not $b.Attesa.Risposta
     # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando (se ha gia fatto un pagamento con il POS era aperto da un pezzo)
     if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and -not $r.PosT -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
     $null = ConFpMate $s $b $r   # lo scontrino passa da EpsonFpMate?
     $null = ConPila $s $b $r   # dove era fermo, dentro il programma
+    # segnalato, ma TS Retail non era bloccato: poco prima aveva lasciato a meta un pagamento?
+    if ($b.Segnalato -and $r.Colpa -eq 'DA VEDERE' -and $s.UltLasciato -and ($b.Inizio - $s.UltLasciato.Alle).TotalSeconds -lt 300) { $r.Colpa = $s.UltLasciato.Colpa; $r.Perche = 'segnalato da chi era alla cassa. ' + $s.UltLasciato.Perche; $b.Fare = $s.UltLasciato.Fare }
     $r
 }
 # chi e alla cassa ha detto che il POS aveva gia finito: con il pulsante, o con la nota
@@ -5558,8 +5598,6 @@ function VerdettoBase($s, $b) {
             $r.Perche = $prog + ' non riesce a collegarsi a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') dalle ' + (OraDi $a.Dal) + ': ' + $(if ($spento) { 'in rete non risponde piu (spento, cavo, switch o IP cambiato)' } elseif ($bs -and $bs.HaRisposto) { 'l apparecchio e in rete ma non accetta il collegamento' } else { 'nessuna risposta' }) + '.' + $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
             return $r
         }
-        # lo ha chiuso TS Retail prima che il POS dicesse "ricevuto"
-        if ($ch -and $a.Tipo -eq 'POS' -and $b.Esito -eq 'ripartito' -and -not $b.Staccato -and $da -le 15 -and [RegNet]::Esatto -and -not @(MessaggiPos $a $a.Dal $ch).Count) { $r.Colpa = 'TS RETAIL, NON HA ASPETTATO IL POS'; $r.Perche = TestoLasciato $a.Nome $a.Ip $a.Porta $a.Dal $ch; return $r }
         switch ($a.Tipo) {
             'POS' {
                 $fin = PosFinito $b; $acceso = $(if ($bs -and $bs.HaRisposto) { ' (il POS e acceso e in rete)' } else { '' }); $r.Perche = $prog + ' ha mandato l importo al POS alle ' + (OraDi $a.Dal)
@@ -5981,10 +6019,6 @@ function Cronologia($s, $b, $fine) {
 # una riga per chi gestisce il negozio
 function CosaFare($colpa) {
     if ($colpa -like '*CAMBIO VALUTA') { return 'sul POS cerca nel menu "Abilitazione DCC", scegli DISATTIVO e conferma con il tasto verde; se non la trovi chiedi alla banca di disattivare il DCC (cambio valuta) su questo terminale. Senza, il POS manda sempre l esito normale. A TeamSystem chiedi di leggere anche l esito con il cambio valuta (nel protocollo 17 ha il codice V invece di E), e manda il file dell opzione 4, poi 4.' }
-    if ($colpa -like '*NON HA ASPETTATO IL POS') {
-        $ts = $(if ($posTs) { @($posTs.Righe | ForEach-Object { if ($_ -match '^\s*THREAD_SLEEP\s*=\s*(\d+)') { [int]$Matches[1] } })[0] })
-        return 'guarda la ricevuta del POS: se il pagamento e riuscito chiudi la vendita a mano, senza mandare di nuovo l importo. TS Retail aspetta il "ricevuto" del POS solo per il tempo di THREAD_SLEEP' + $(if ($ts) { ' (adesso ' + $ts + ', cioe ' + ('{0:0.0}' -f ($ts / 1000)) + ' secondi)' } else { '' }) + ', nel file TSRetailPOSPayment.config. Se il POS ci mette di piu, prova con 3000. A TeamSystem chiedi di aspettarlo davvero, e manda il file dell opzione 4, poi 4.'
-    }
     if ($colpa -like 'TS RETAIL*') { return 'manda a TeamSystem il file che si crea con l opzione 4, poi 4: dentro c e l ora esatta e quello che serve a loro.' }
     if ($colpa -like 'RETE*') { return 'guarda se l apparecchio e acceso e se il cavo di rete e attaccato, anche allo switch. Se ha cambiato IP correggilo: opzione 3, poi 2.' }
     if ($colpa -like '*ESITO NON ARRIVATO') { return 'chiama l assistenza del POS e di loro data e ora: il terminale ha finito ma l esito non e arrivato alla cassa. Guarda anche se il display del POS chiede ancora qualcosa (per esempio la seconda copia). A TeamSystem chiedi un tempo massimo di attesa e la richiesta dell ultimo esito al POS: nel protocollo 17 dei POS c e gia (comando G).' }
@@ -6005,7 +6039,7 @@ function ScriviRapporto($s, $b) {
     $r.Add('CAUSA PROBABILE: ' + $b.Verd.Colpa)
     $r.Add('Perche: ' + $b.Verd.Perche)
     $fn = Join-Path $b.Cart 'nota.txt'; if (Test-Path -LiteralPath $fn) { $r.Add('Chi era alla cassa dice: ' + ((@(Get-Content -LiteralPath $fn -Encoding UTF8)) -join ' ')) }
-    $x = CosaFare $b.Verd.Colpa
+    $x = $(if ($b.Fare) { $b.Fare } else { CosaFare $b.Verd.Colpa })
     if ($b.Verd.Colpa -like 'POS*' -and $b.Dove -and $b.Dove.Punto -match 'waitAnswer' -and $x -notmatch 'TeamSystem') { $x += ' Manda anche a TeamSystem il file che si crea con l opzione 4, poi 4: senza un tempo massimo la cassa resta ferma ogni volta che un messaggio del POS si perde.' }
     if ($x) { $r.Add('Cosa fare: ' + $x) }
     $r.Add('')
@@ -6023,7 +6057,7 @@ function ScriviRapporto($s, $b) {
     foreach ($x in @(Cronologia $s $b $fine)) { $r.Add($x) }
     if ([RegNet]::Negato) { $r.Add('  (i byte scambiati non si vedono: questo utente di Windows non e amministratore)') }
     $x = @(RighePila $s $b); if ($x.Count) { $r.Add(''); $r.Add('--- Dove era fermo, dentro il programma ---'); foreach ($y in $x) { $r.Add($y) } }
-    $r.Add(''); $r.Add('--- Il programma durante il blocco ---')
+    $r.Add(''); $r.Add($(if ($b.Lasciato) { '--- Il programma, subito dopo ---' } else { '--- Il programma durante il blocco ---' }))
     if ($b.Stato.Count) { foreach ($x in $b.Stato) { $r.Add($x) } } else { $r.Add('programma gia chiuso') }
     if ($b.Modale) { $r.Add('Finestra che aspetta una risposta: ' + $b.Modale) }
     if ($b.Fin.Count) { $r.Add('Finestre aperte:'); foreach ($x in $b.Fin) { $r.Add('  ' + $x) } }
@@ -6041,7 +6075,7 @@ function ScriviRapporto($s, $b) {
     $r.Add(''); $r.Add('--- PC ---'); foreach ($x in $b.Pc) { $r.Add($x) }
     if ($b.Eventi.Count) { $r.Add(''); $r.Add('--- Errori di Windows ---'); foreach ($x in $b.Eventi) { $r.Add($x) } }
     $r.Add(''); $r.Add('--- File in questa cartella ---')
-    if ($b.Foto) { $r.Add('schermo.jpg: foto dello schermo durante il blocco') }
+    if ($b.Foto) { $r.Add('schermo.jpg: foto dello schermo ' + $(if ($b.Lasciato) { 'poco dopo' } else { 'durante il blocco' })) }
     if ($b.Tocchi.Count) { $r.Add('tocchi_prima.jpg: lo schermo a ogni tocco, gli ultimi ' + $b.Tocchi.Count + ' prima del problema (cerchio rosso = dove hanno toccato; il numero e quello scritto nella cronologia)') }
     if (Test-Path -LiteralPath (Join-Path $b.Cart 'dove_era_fermo.txt')) { $r.Add('dove_era_fermo.txt: le funzioni aperte di tutti i thread del programma, per chi lo ha scritto') }
     if ($b.Log.Count) { $r.Add('log_programma.txt: ultime righe dei registri del programma: ' + ($b.Log -join ', ')) }
@@ -6049,7 +6083,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Valuta = $false; EsitoLog = ''; ImportoLog = ''; Lasciato = ''; Proposto = $false; Volte = 0; PropostoAlle = $null; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Insiste = $null; PosFinito = $false; Valuta = $false; EsitoLog = ''; ImportoLog = ''; Lasciato = $null; Fare = ''; Proposto = $false; Volte = 0; PropostoAlle = $null; Staccato = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -6144,6 +6178,7 @@ function Chiudi($s, $esito, $fine, $testo) {
     if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) } else { Start-Sleep -Milliseconds 900 }
     if (-not $b.Lasciato) { AggiornaAttesa $b }; if ($b.Pile.Count) { FinePila $b }
     $sec = [int]($fine - $b.Inizio).TotalSeconds
+    if ($b.Attesa -and $b.Attesa.Tipo -eq 'POS') { $s.Detti = @(@($s.Detti) + @{ Porta = $b.Attesa.Locale; Dal = $b.Attesa.Dal } | Select-Object -Last 10) }   # questo pagamento lo racconta gia il blocco
     $v = Verdetto $s $b
     if ($v.Normale -and -not $b.Segnalato) {
         # niente da salvare: aspettava il cliente che pagava, poi e andato avanti
@@ -6158,15 +6193,12 @@ function Chiudi($s, $esito, $fine, $testo) {
     $tipo = $(if ($b.Crash) { 'ERRORE GRAVE' } elseif ($esito -eq 'chiuso') { 'BLOCCO CHIUSO A MANO' } elseif ($b.Segnalato) { 'SEGNALATO' } elseif ($b.Lasciato) { 'PAGAMENTO' } elseif ($v.Colpa -eq 'MESSAGGIO APERTO') { 'MESSAGGIO' } else { 'BLOCCO' })
     ScriviProblema $b.Inizio $tipo $sec $v.Colpa $v.Perche (Split-Path $b.Cart -Leaf)
     if ($b.Tipo -eq 'ferma' -and -not $b.Segnalato -and $ferme) { $ferme.Volte++ }
-    if ($b.Attesa -and $b.Attesa.Tipo -eq 'POS') { $s.UltPos = $fine }
-    # il pagamento lasciato a meta puo succedere molte volte al giorno: una email sola, la prima. Le altre sono nel riepilogo della notte
-    $prima = $b.Lasciato -and @(LeggiProblemi (Get-Date).Date | Where-Object { $_.Colpa -eq $v.Colpa }).Count -le 1
     if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash) { Set-Content -LiteralPath (Join-Path $b.Cart 'importante.txt') -Value 'segnalato, chiuso a mano o andato in errore: si tiene piu a lungo degli altri' -Encoding ASCII }
     RegScrivi ($tipo + ' ' + $sec + ' s, causa ' + $v.Colpa + ': ' + $v.Perche + ' -> ' + $b.Cart)
     Log ('Registratore: ' + $tipo + ' ' + $s.Nome + ' ' + $sec + ' s, causa probabile ' + $v.Colpa)
     Pulisci
     # email subito solo se l hanno chiuso, segnalato, e andato in errore o e rimasto fermo a lungo (non per il cliente che non paga, per la stampa della chiusura, ne mentre il programma si apre); il resto nel riepilogo della notte
-    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or $prima -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO' -and -not ($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec))) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } elseif ($b.Lasciato) { 'il POS va avanti da solo e TS Retail torna alla vendita' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
+    if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or $b.Lasciato.Email -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO' -and -not ($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec))) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } elseif ($b.Lasciato) { 'TS Retail torna alla vendita senza l esito del POS' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
 # --- EpsonFpMate: il programma che passa gli scontrini alla stampante ---
@@ -6398,23 +6430,26 @@ function DaSbloccare($s) {
 }
 # la finestra della nota e gia aperta?
 function NotaAperta { $m = $null; try { if ([System.Threading.Mutex]::TryOpenExisting('Local\NotaCassa', [ref]$m)) { $m.Dispose(); return $true } } catch { return $true }; $false }
-# --- Pagamenti lasciati a meta: importo mandato al POS, collegamento chiuso da TS Retail, esito mai arrivato. La cassa non si blocca, quindi se nessuno guarda lo scontrino non se ne accorge nessuno ---
-# Solo con i POS da cui un esito l ho gia visto arrivare (lo ricordo anche nei giorni dopo): se no non so come risponde quel POS
-$lasciati = New-Object System.Collections.ArrayList; $filePosOk = Join-Path $dir 'pos_con_esito.txt'; $posOk = @(Get-Content -LiteralPath $filePosOk)
+# --- Pagamenti lasciati a meta (vedi DaLasciato): la cassa non si blocca, quindi se nessuno guarda la ricevuta del POS non se ne accorge nessuno ---
+# Li segno se il POS e quello delle impostazioni di TS Retail (so come si parlano), o se da quel POS un esito l ho gia visto arrivare, anche nei giorni prima: se no non so come risponde
+$lasciati = New-Object System.Collections.ArrayList; $posMuti = @{}; $filePosOk = Join-Path $dir 'pos_con_esito.txt'; $posOk = @(Get-Content -LiteralPath $filePosOk)
 function GuardaLasciati {
     $x = $null; while ([RegNet]::Lasciati.TryDequeue([ref]$x)) { [void]$lasciati.Add($x) }
-    foreach ($ip in @([RegNet]::Buoni.Keys)) { if ($posOk -notcontains $ip) { $script:posOk += $ip; Add-Content -LiteralPath $filePosOk -Value $ip } }
+    if (-not $lasciati.Count) { return }
+    foreach ($ip in @([RegNet]::ConEsito())) { if ($posOk -notcontains $ip -and (ChiE $ip 0).Tipo -eq 'POS') { $script:posOk += $ip; Add-Content -LiteralPath $filePosOk -Value $ip } }
     foreach ($l in @($lasciati)) {
-        $eta = ((Get-Date) - $l.Chiusa).TotalSeconds; if ($eta -lt 5) { continue }   # gli ultimi eventi di rete arrivano 1-3 secondi dopo
-        $s = $aperte[[int]$l.Pid]; if ($s -and $s.B -and $eta -lt 90) { continue }   # sto seguendo un blocco: quando finisce vedo se lo racconta gia lui
+        $s = $aperte[[int]$l.Pid]; if ($s -and $s.B) { continue }   # sto seguendo un blocco: quando finisce vedo se lo racconta gia lui
         $lasciati.Remove($l)
-        if (-not $s -or -not $s.Apri -or $s.B -or $s.P.HasExited -or (ChiE $l.Ip $l.Porta).Tipo -ne 'POS') { continue }   # (chiuso mentre aspettava: lo racconta Uscita)
-        if ($s.UltPos -and [math]::Abs(($l.Chiusa - $s.UltPos).TotalSeconds) -lt 20) { continue }   # gia raccontato, o sbloccato con il pulsante
-        $m = @(MessaggiPos $l $l.Grande $l.Chiusa.AddSeconds(3)); if (@($m | Where-Object { [RegNet]::Esito($_) }).Count) { continue }   # l esito c era
-        if ($posOk -notcontains $l.Ip) { RegScrivi ('TS Retail ha chiuso il collegamento con ' + $l.Ip + ' senza esito, ma da questo POS non ne ho ancora visti: non lo segno'); continue }
-        $s.B = NuovoBlocco $s 'lasciato' 'TS Retail ha smesso di aspettare il POS ed e tornato alla vendita' $l.Grande
-        $s.B.Lasciato = TestoLasciato (ChiE $l.Ip $l.Porta).Nome $l.Ip $l.Porta $l.Grande $l.Chiusa $m; $s.B.Stato = @('TS Retail non e bloccato: e tornato alla pagina della vendita')
-        Chiudi $s 'lasciato' $l.Chiusa 'la vendita e rimasta aperta, come se nessuno avesse pagato'
+        if (-not $s -or -not $s.Apri -or $s.P.HasExited -or (ChiE $l.Ip $l.Porta).Tipo -ne 'POS') { continue }   # (chiuso mentre aspettava: lo racconta Uscita)
+        if (@($s.Detti | Where-Object { $_ -and $_.Porta -eq $l.Locale -and [math]::Abs(($_.Dal - $l.Grande).TotalSeconds) -lt 5 }).Count) { continue }
+        if (-not ($posTs -and $posTs.Ip -eq $l.Ip) -and $posOk -notcontains $l.Ip) { if (-not $posMuti[$l.Ip]) { $posMuti[$l.Ip] = 1; RegScrivi ('il collegamento con ' + $l.Ip + ' e finito senza un esito, ma da questo POS non ne ho mai visti: non lo segno') }; continue }
+        $d = DaLasciato $l; $s.UltLasciato = $d; [RegNet]::Nota($l, $d.Alle, $(if ($d.Colpa -eq 'POS, HA CHIUSO IL COLLEGAMENTO') { 'il POS chiude il collegamento' } else { 'TS Retail chiude il collegamento' }))
+        # puo succedere molte volte al giorno: l email solo la prima, il rapporto con le foto le prime 5, poi una riga
+        $n = @(LeggiProblemi (Get-Date).Date | Where-Object { $_.Tipo -eq 'PAGAMENTO' }).Count; $d.Email = $n -eq 0
+        if ($n -ge 5) { ScriviProblema $l.Grande 'PAGAMENTO' ([int]($d.Fine - $l.Grande).TotalSeconds) $d.Colpa $d.Perche ''; RegScrivi ('PAGAMENTO, causa ' + $d.Colpa + ': ' + $d.Perche); continue }
+        $s.B = NuovoBlocco $s 'lasciato' 'TS Retail e tornato alla vendita senza l esito del POS' $l.Grande
+        $s.B.Lasciato = $d; $s.B.Fare = $d.Fare; $s.B.Stato = @('TS Retail non e bloccato: e tornato alla pagina della vendita')
+        Chiudi $s 'lasciato' $d.Fine 'la vendita e rimasta aperta, come se nessuno avesse pagato'
     }
 }
 # per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando

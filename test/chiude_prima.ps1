@@ -59,7 +59,8 @@ foreach ($k in 1..8) {
     & C:\finto\cassa.exe $k | ForEach-Object { Write-Host $_ }; Start-Sleep 3; [Spia]::Via = $false; [void][RegEtw]::Aspetta(6000)
     foreach ($x in [Spia]::R) { Write-Host ('      stato ' + $x) }
     foreach ($f in [RegNet]::Fatti($da, (Get-Date))) { if ($f.Ip -eq '127.0.0.90') { Write-Host ('      evento ' + $f.Da.ToString('HH:mm:ss.fff') + ' ' + $(if ($f.Testo) { $f.Testo } else { 'mandati ' + $f.Out + ' ricevuti ' + $f.In })) } }
-    $x = $null; while ([RegNet]::Lasciati.TryDequeue([ref]$x)) { Write-Host ('      >>> LASCIATO: importo ' + $x.Grande.ToString('HH:mm:ss.fff') + ' chiuso ' + $x.Chiusa.ToString('HH:mm:ss.fff') + ' ricevuti ' + $x.In + ' stato ' + $x.Stato) }
+    $x = $null; while ([RegNet]::Lasciati.TryDequeue([ref]$x)) { Write-Host ('      >>> LASCIATO: importo ' + $x.Grande.ToString('HH:mm:ss.fff') + ', ricevuti ' + $x.In + ' byte; secondi dopo: ' + (@(foreach ($k in 'Prima', 'Aperta', 'Noi', 'Loro', 'Finita') { $k + ' ' + $(if ($x.$k -gt [datetime]::MinValue) { [math]::Round(($x.$k - $x.Grande).TotalSeconds, 2) } else { '-' }) }) -join ', ')) }
 }
-Write-Host ('POS con esito: ' + (@([RegNet]::Buoni.Keys) -join ', '))
+Start-Sleep 16; $x = $null; while ([RegNet]::Lasciati.TryDequeue([ref]$x)) { Write-Host ('      >>> LASCIATO (dopo): importo ' + $x.Grande.ToString('HH:mm:ss.fff') + ', ricevuti ' + $x.In + ' byte; secondi dopo: ' + (@(foreach ($k in 'Prima', 'Aperta', 'Noi', 'Loro', 'Finita') { $k + ' ' + $(if ($x.$k -gt [datetime]::MinValue) { [math]::Round(($x.$k - $x.Grande).TotalSeconds, 2) } else { '-' }) }) -join ', ')) }
+Write-Host ('POS con esito: ' + (@(foreach ($k in [RegNet]::ConEsito()) { $k + ' (ricevuto dopo ' + (@([RegNet]::Pronti($k) | ForEach-Object { [math]::Round($_, 2) }) -join ' / ') + ' s)' }) -join ', '))
 [RegEtw]::Ferma(); Stop-Process -Id $pos.Id
