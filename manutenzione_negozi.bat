@@ -4821,6 +4821,34 @@ public static class RegEtw {
     } catch { }
   }
 }
+// Scontrini che passano da EpsonFpMate: TS Retail lascia un file in una cartella, lui lo stampa e puo scrivere l esito in un altra.
+// Segno solo nomi, orari e grandezze: i file non li apro (TS Retail ed EpsonFpMate li devono trovare sempre liberi).
+public static class RegPasso {
+  public class Fatto { public DateTime T; public bool Esito; public string Cosa, File; public long Byte; }   // Cosa: nuovo, scritto, via
+  static List<Fatto> fatti = new List<Fatto>(); static List<System.IO.FileSystemWatcher> occhi = new List<System.IO.FileSystemWatcher>();
+  public static volatile bool Rotto = false;
+  static void Metti(bool esito, string cosa, string file, string intero) {
+    try {
+      if (file == null || System.IO.Directory.Exists(intero)) return;
+      string n = file.ToLowerInvariant(); if (n.Contains("logfpmate") || n.EndsWith(".log")) return;
+      DateTime ora = DateTime.Now; long b = -1; if (cosa != "via") { var i = new System.IO.FileInfo(intero); if (i.Exists) b = i.Length; }
+      lock (fatti) {
+        if (cosa == "scritto") for (int k = fatti.Count - 1; k >= 0 && (ora - fatti[k].T).TotalSeconds < 3; k--) if (fatti[k].File == file && fatti[k].Esito == esito) { if (fatti[k].Cosa == "via") break; if (b >= 0) fatti[k].Byte = b; return; }
+        fatti.Add(new Fatto { T = ora, Esito = esito, Cosa = cosa, File = file, Byte = b }); if (fatti.Count > 3000) fatti.RemoveRange(0, 1000);
+      }
+    } catch { }
+  }
+  public static void Ferma() { foreach (var o in occhi) { try { o.Dispose(); } catch { } } occhi.Clear(); Rotto = false; }
+  public static bool Aggiungi(string cart, bool esito) {
+    try {
+      var o = new System.IO.FileSystemWatcher(cart); o.InternalBufferSize = 65536; o.NotifyFilter = System.IO.NotifyFilters.FileName | System.IO.NotifyFilters.LastWrite | System.IO.NotifyFilters.Size;
+      o.Created += (s, e) => Metti(esito, "nuovo", e.Name, e.FullPath); o.Changed += (s, e) => Metti(esito, "scritto", e.Name, e.FullPath); o.Deleted += (s, e) => Metti(esito, "via", e.Name, e.FullPath);
+      o.Renamed += (s, e) => { Metti(esito, "via", e.OldName, e.OldFullPath); Metti(esito, "nuovo", e.Name, e.FullPath); };
+      o.Error += (s, e) => { Rotto = true; }; o.EnableRaisingEvents = true; occhi.Add(o); return true;
+    } catch { return false; }
+  }
+  public static Fatto[] Fatti(DateTime da, DateTime a) { lock (fatti) { var l = new List<Fatto>(); foreach (var f in fatti) if (f.T >= da && f.T <= a) l.Add(f); return l.ToArray(); } }
+}
 '@
     [void][RegW]::SetProcessDPIAware()
     [RegNome]::Avvia(); [RegW]::Avvia()
@@ -4971,7 +4999,7 @@ function Attese {
             if ($q.Tipo -eq 'POS' -or ($q.Tipo -eq 'RETE' -and $c.Porta -notin 80, 443, 8080, 9100, 515, 631)) { $min = 40; if ($c.Richiesta -gt $c.Risposta) { $dal = $c.Richiesta } }
             elseif ($c.UltOut -gt $c.UltIn) { $dal = $c.UltOut }
         }
-        if ($dal) { [pscustomobject]@{ Tipo = $q.Tipo; Nome = $q.Nome; Ip = $c.Ip; Porta = $c.Porta; Locale = $c.Locale; Dal = $dal; Cosa = $cosa; Min = $min; Risposta = $null; Byte = 0; Chiuso = $null } }
+        if ($dal) { [pscustomobject]@{ Tipo = $q.Tipo; Nome = $q.Nome; Ip = $c.Ip; Porta = $c.Porta; Locale = $c.Locale; Pid = $c.Pid; Dal = $dal; Cosa = $cosa; Min = $min; Risposta = $null; Byte = 0; Chiuso = $null } }
     }
 }
 $ORDINE = @{ POS = 1; SQL = 2; STAMPANTE = 3; PAYPOD = 3; ALTRO = 4; RETE = 4; LOCALE = 5; INTERNET = 6 }
@@ -5110,12 +5138,13 @@ function Verdetto($s, $b) {
     $r = VerdettoBase $s $b; $muto = $b.Attesa -and -not $b.Attesa.Risposta
     # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando
     if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
+    $null = ConFpMate $s $b $r   # lo scontrino passa da EpsonFpMate?
     $r
 }
 function VerdettoBase($s, $b) {
     $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
     $a = $b.Attesa; $io = $s.Etichetta; $prog = $(if ($s.Etichetta -eq 'TS RETAIL') { 'TS Retail' } else { $s.Nome })
-    $r = @{ Colpa = $io; Perche = ''; Normale = $false }
+    $r = @{ Colpa = $io; Perche = ''; Normale = $false; Pos = ''; PosT = $null; Senza = $false; Stampa = $false }
     if ($a -and $a.Tipo -in 'POS', 'PAYPOD', 'STAMPANTE', 'ALTRO', 'RETE' -and $a.Cosa -eq 'risposta' -and (SoloSfondo $a.Ip $b.Inizio $fine $b.Nato ($a.Tipo -eq 'POS'))) { $a = $null }
     # ultimo esito del POS (anche poco prima del problema), se dopo TS Retail ha stampato (non solo chiesto lo stato alla stampante) e se lei ha risposto
     $pos = $null; $st = $null; $stR = $null; $x0 = $b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -20 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })); $sol = @{}
@@ -5136,9 +5165,9 @@ function VerdettoBase($s, $b) {
     }
     $conPos = ''
     if ($pos) {
-        $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'
+        $conPos = ' Il POS aveva mandato l esito alle ' + (OraDi $pos.A) + ' (' + $pos.In + ' byte)'; $r.Pos = $conPos + '.'; $r.PosT = $pos.A; $r.Stampa = [bool]$st
         if ($st) { $conPos += ' e TS Retail ha parlato con la stampante alle ' + (OraDi $st.Da) + $(if ($stR) { ', che ha risposto.' } elseif ([RegNet]::Esatto) { ', ma la stampante NON ha risposto.' } else { '.' }) }
-        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
+        elseif (@([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { $r.Senza = [RegNet]::Esatto; $conPos += $(if ([RegNet]::Esatto) { ', ma dopo TS Retail non ha mandato NIENTE alla stampante fiscale (normale solo se il pagamento e stato rifiutato).' } else { ', e dopo non risultano dati mandati alla stampante fiscale (non posso esserne sicuro).' }) } else { $conPos += '.' }
     }
     if ($b.Crash) { $r.Perche = $prog + ' e andato in errore da solo: ' + $b.Crash + '.' + $conPos; return $r }
     # il firewall di Windows ha scartato pacchetti di un dispositivo della cassa
@@ -5162,7 +5191,7 @@ function VerdettoBase($s, $b) {
                 $bl = SqlDiQui $b
                 if ($bl) { $r.Perche += ' ' + $bl } elseif (-not $sqlQui) { $r.Perche += ' Guarda se nello stesso momento un altra cassa era bloccata, e i problemi del PC principale (4 > 5).' }
             }
-            default { $r.Perche = $prog + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (OraDi $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' + $(if ($a.Tipo -eq 'RETE') { ' E il POS? Mettilo in elenco: opzione 3, poi 2.' } else { '' }) }
+            default { $chi = $prog; if ($a.Pid -and $s.P -and $a.Pid -ne $s.P.Id) { $pn = [string](Get-Process -Id $a.Pid).ProcessName; if ($pn) { $chi = $pn } }; $r.Perche = $chi + ' ha mandato dati a "' + $a.Nome + '" (' + $a.Ip + ' porta ' + $a.Porta + ') alle ' + (OraDi $a.Dal) + ' e dopo ' + $da + ' secondi non ha avuto risposta.' + $(if ($a.Tipo -eq 'RETE') { ' E il POS? Mettilo in elenco: opzione 3, poi 2.' } else { '' }) }
         }
         $r.Perche += $(if ($a.Tipo -ne 'POS') { $conPos } else { '' })
         return $r
@@ -5232,7 +5261,7 @@ function LogProgramma($b) {
     if ($null -eq $script:cartLog) { $script:cartLog = @(@(CartelleCassa) + @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA '*TeamSystem*'), (Join-Path $env:APPDATA '*TeamSystem*') -Directory | ForEach-Object { $_.FullName })) }
     $out = New-Object System.Collections.Generic.List[string]
     $lim = (Get-Date).AddMinutes(-15)
-    $file = @(foreach ($c in $cartLog) { Get-ChildItem -LiteralPath $c -Recurse -File | Where-Object { $_.LastWriteTime -gt $lim -and $_.Length -gt 0 -and ($_.Extension -in '.log', '.err', '.trc' -or ($_.Extension -in '.txt', '.xml', '.json' -and $_.FullName -match 'log|trace|errori|error')) } }) | Sort-Object LastWriteTime -Descending | Select-Object -First 6
+    $file = @(foreach ($c in @($cartLog) + @($(if ($fpm.Conf) { Split-Path $fpm.Conf }))) { Get-ChildItem -LiteralPath $c -Recurse -File | Where-Object { $_.LastWriteTime -gt $lim -and $_.Length -gt 0 -and ($_.Extension -in '.log', '.err', '.trc' -or ($_.Extension -in '.txt', '.xml', '.json' -and $_.FullName -match 'log|trace|errori|error')) } }) | Sort-Object LastWriteTime -Descending | Select-Object -First 6
     foreach ($f in $file) {
         try {
             $fs = New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
@@ -5331,6 +5360,12 @@ function Cronologia($s, $b, $fine) {
         if (($f.A - $f.Da).TotalSeconds -ge 3) { $t += ' (fino alle ' + (OraDi $f.A) + ')' }
         $v.Add([pscustomobject]@{ T = $f.Da; R = 'RETE    ' + $t })
     }
+    # scontrini passati da EpsonFpMate (solo nomi e orari)
+    $nf = 0
+    foreach ($f in [RegPasso]::Fatti($da, $fine)) {
+        if ($f.Esito -and $f.Cosa -eq 'via') { continue }; $nf++; if ($nf -gt 40) { break }
+        $v.Add([pscustomobject]@{ T = $f.T; R = 'SCONTR  ' + $(if ($f.Esito) { 'EpsonFpMate scrive l esito: ' } elseif ($f.Cosa -eq 'via') { 'tolto dalla cartella degli scontrini: ' } else { $prog + ' lascia a EpsonFpMate: ' }) + $f.File + $(if ($f.Byte -ge 0) { ' (' + $f.Byte + ' byte)' } else { '' }) })
+    }
     $v.Add([pscustomobject]@{ T = $b.Inizio; R = '******  ' + $b.Motivo })
     if ($b.Fine) { $v.Add([pscustomobject]@{ T = $b.Fine; R = '******  ' + $b.FineTesto }) }
     @($v | Sort-Object T | ForEach-Object { '  ' + $_.T.ToString('HH:mm:ss.f') + '  ' + $_.R })
@@ -5340,6 +5375,7 @@ function CosaFare($colpa) {
     if ($colpa -like 'TS RETAIL*') { return 'manda a TeamSystem il file che si crea con l opzione 4, poi 4: dentro c e l ora esatta e quello che serve a loro.' }
     if ($colpa -like 'RETE*') { return 'guarda se l apparecchio e acceso e se il cavo di rete e attaccato, anche allo switch. Se ha cambiato IP correggilo: opzione 3, poi 2.' }
     if ($colpa -like 'POS*') { return 'se succede con clienti che hanno finito di pagare, riavvia il POS; se si ripete chiama l assistenza del POS e di loro data e ora.' }
+    if ($colpa -like 'EPSONFPMATE*') { return 'guarda EpsonFpMate (icona vicino all orologio): se e chiuso aprilo dal desktop o riavvia il PC, se ha un messaggio aperto dietro la cassa rispondi. Se si ripete manda a TeamSystem il file dell opzione 4, poi 4.' }
     if ($colpa -like 'STAMPANTE*') { return 'guarda carta, coperchio e display della stampante fiscale; se si ripete chiama chi la segue.' }
     if ($colpa -like 'PAYPOD*') { return 'guarda lo schermo e i lettori della cassa automatica; se si ripete chiama l assistenza Paypod con data e ora.' }
     if ($colpa -like 'DATABASE*') { return 'sul PC principale guarda i problemi registrati (opzione 4, poi 5): dicono quale cassa blocca le altre. Poi manda a TeamSystem il file dell opzione 4, poi 4.' }
@@ -5377,6 +5413,7 @@ function ScriviRapporto($s, $b) {
     $r.Add(''); $r.Add('--- Apparecchi della cassa in rete (ping) ---')
     if (-not $bersagli.Count) { $r.Add('  nessuno impostato: opzione 3 > 2') }
     foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' }) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    if ($fpm.In.Count) { $r.Add(''); $r.Add('--- EpsonFpMate (passa gli scontrini alla stampante) ---'); foreach ($x in @(StatoFpMate)) { $r.Add('  ' + $x) } }
     if ($b.Fw.Count) { $r.Add(''); $r.Add('--- Bloccati dal firewall di Windows (da chi -> porta di questo PC) ---'); foreach ($x in $b.Fw) { $r.Add('  ' + $x) } }
     if ($b.Sql.Count) { $r.Add(''); $r.Add('--- Database (SQL su questo PC) in quel momento ---'); foreach ($x in $b.Sql) { $r.Add('  ' + $x) } }
     $r.Add(''); $r.Add('--- PC ---'); foreach ($x in $b.Pc) { $r.Add($x) }
@@ -5495,6 +5532,155 @@ function Chiudi($s, $esito, $fine, $testo) {
     if ($esito -eq 'chiuso' -or $b.Segnalato -or $b.Crash -or ($sec -ge $(if ($v.Colpa -eq 'STAMPANTE') { 90 } else { 30 }) -and $b.Tipo -eq 'nr' -and $v.Colpa -notin 'POS', 'PAYPOD', 'MESSAGGIO APERTO' -and -not ($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds -lt $avvioSec))) { MandaRapporto $b.Cart ($(if ($b.Crash) { 'TS Retail in errore' } else { $tipo.ToLower() + ' ' + $sec + ' s' }) + ' - causa probabile: ' + $v.Colpa) }
 }
 
+# --- EpsonFpMate: il programma che passa gli scontrini alla stampante ---
+# TS Retail puo non parlare lui con la stampante: lascia lo scontrino (un file) in una cartella, EpsonFpMate lo prende, lo stampa e, se impostato cosi, scrive l esito
+# in un altra cartella. Allora se lo scontrino non esce bisogna sapere dove si e fermato. Le cartelle le leggo dalla configurazione di EpsonFpMate; conta solo se vedo passare davvero dei file
+$fpm = @{ Conf = ''; Quando = $null; In = @(); Esiti = @(); Stessa = $false; Usato = $false; ConEsito = $false; Toglie = $false; Vivo = $false; P = $null; Nato = $null; Perso = $null; Detto = $false; Msg = $null; Letti = (Get-Date); Visti = @{}; Detti = @{}; Giorno = $null; Volte = 0 }
+$fpmNota = Join-Path $dir 'fpmate.txt'   # cartella|usato|con esito|toglie i file: lo ricordo anche dopo un riavvio
+$fpmVita = 600; if ($env:REG_FPVITA) { $fpmVita = [int]$env:REG_FPVITA }
+function LeggiFpMate {
+    $c = @(Get-Item -Path (Join-Path $env:ProgramData 'EPSON\EpsonFpMate\Settings.xml'), (Join-Path $env:SystemDrive '\Users\*\AppData\Local\VirtualStore\ProgramData\EPSON\EpsonFpMate\Settings.xml') | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    if (-not $c -or ($fpm.Conf -eq $c.FullName -and $fpm.Quando -eq $c.LastWriteTime -and -not [RegPasso]::Rotto)) { return }
+    $fpm.Conf = $c.FullName; $fpm.Quando = $c.LastWriteTime; $in = @(); $es = @(); $sicure = @()
+    $x = New-Object System.Xml.XmlDocument; $x.XmlResolver = $null; $fs = $null
+    try { $fs = New-Object IO.FileStream($c.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); $x.Load($fs) } catch { RegScrivi ('EpsonFpMate: configurazione non letta (' + $_.Exception.Message + ')') }
+    if ($fs) { $fs.Close() }
+    # i nomi delle voci non li conosco tutti: prendo le cartelle che esistono; se il nome della voce dice "out" e quella degli esiti, i registri non mi servono
+    foreach ($n in @($x.SelectNodes('//*[not(*)] | //@*'))) {
+        $v = $n.get_InnerText().Trim(); if ($v -notmatch '^[A-Za-z]:\\') { continue }
+        # <OutputFolder>C:\x</OutputFolder>, <Output><Path>C:\x</Path></Output>, <setting name="Output"><value>C:\x</value></setting>, <add key="Output" value="C:\x"/>
+        $nome = $n.get_Name(); $p = $(if ($n -is [Xml.XmlAttribute]) { $n.OwnerElement } else { $n.ParentNode })
+        foreach ($e in $n, $p) { if ($e -is [Xml.XmlElement]) { $nome += ' ' + $e.get_Name() + ' ' + (@('name', 'key', 'id' | ForEach-Object { $e.GetAttribute($_) }) -join ' ') } }
+        if ($nome -cmatch 'Log(s|ging|file|File)?(?![a-z])|LOG|(?<![A-Za-z])log' -or $nome -match 'trace|crash|backup|archiv|storic|processed|temp|cert|firmware|update') { continue }
+        $d = $v.TrimEnd('\'); if (-not (Test-Path -LiteralPath $d -PathType Container)) { $d = [string](Split-Path $d); if (-not $d -or -not (Test-Path -LiteralPath $d -PathType Container)) { continue } }
+        if ($d -match '(?i)^[A-Z]:$|^[A-Z]:\\(Windows|Program Files|Program Files \(x86\))(\\|$)' -or $d -eq (Split-Path $c.FullName) -or $d -like '*\EPSON\EpsonFpMate') { continue }
+        if ($nome -match '(?i)out|result|esit|risp') { if ($es -notcontains $d) { $es += $d } }
+        else { if ($in -notcontains $d) { $in += $d }; if ($nome -match 'input|ingress|source|watch|scan') { $sicure += $d } }
+    }
+    if ($sicure.Count) { $in = @($sicure | Select-Object -Unique) }
+    $fpm.Stessa = [bool]@($es | Where-Object { $in -contains $_ }).Count; $es = @($es | Where-Object { $in -notcontains $_ })
+    [RegPasso]::Ferma(); $fpm.In = @($in | Where-Object { [RegPasso]::Aggiungi($_, $false) }); $fpm.Esiti = @($es | Where-Object { [RegPasso]::Aggiungi($_, $true) })
+    $y = @([string](Get-Content -LiteralPath $fpmNota -TotalCount 1) -split '\|')
+    if ($y.Count -ge 4 -and $y[0] -eq ($fpm.In -join ',')) { $fpm.Usato = $y[1] -eq '1'; $fpm.ConEsito = $y[2] -eq '1'; $fpm.Toglie = $y[3] -eq '1' } else { $fpm.Usato = $false; $fpm.ConEsito = $false; $fpm.Toglie = $false }
+    RegScrivi ('EpsonFpMate: scontrini in ' + $(if ($fpm.In.Count) { $fpm.In -join ', ' } else { '(cartella non trovata)' }) + $(if ($fpm.Esiti.Count) { ', esiti in ' + ($fpm.Esiti -join ', ') } else { '' }))
+}
+function ScontrinoFile($f) { $f.File -match '(?i)\.(txt|xml)$' }
+# l ultimo scontrino lasciato da TS Retail tra due momenti: quando, quando EpsonFpMate lo ha tolto, quando ha scritto l esito
+function Passaggio($da, $a) {
+    $r = @{ Dato = $null; Via = $null; Esito = $null }
+    foreach ($f in [RegPasso]::Fatti($da, $a)) {
+        $es = $f.Esito -or ($fpm.Stessa -and $r.Dato -and $f.File -ne $r.Dato.File -and $f.File -like ('*' + [IO.Path]::GetFileNameWithoutExtension($r.Dato.File) + '*'))
+        if ($es) { if ($r.Dato -and $f.Cosa -ne 'via' -and -not $r.Esito) { $r.Esito = $f } }
+        elseif (-not (ScontrinoFile $f)) { continue }
+        elseif ($f.Cosa -eq 'via') { if ($r.Dato -and $f.File -eq $r.Dato.File -and -not $r.Via) { $r.Via = $f } }
+        else { $r.Dato = $f; $r.Via = $null; $r.Esito = $null }
+    }
+    $r
+}
+# dove si e fermato lo scontrino lasciato alle $t
+function DoveFermo($t, $fine, $nato) {
+    $m = $(if ($fpm.Msg -and $fpm.Msg.T -ge $t.AddMinutes(-3) -and $fpm.Msg.T -le $fine.AddSeconds(2)) { ' EpsonFpMate alle ' + (OraDi $fpm.Msg.T) + ' ha aperto un messaggio, forse nascosto dietro la cassa: ' + $fpm.Msg.Testo + '.' } else { '' })
+    if (-not $fpm.Vivo -and $fpm.Perso) { return @{ Colpa = 'EPSONFPMATE'; Testo = 'EpsonFpMate si era chiuso alle ' + (OraDi $fpm.Perso) + ': senza lui gli scontrini non arrivano alla stampante.' + $m } }
+    if (-not $fpm.Vivo) { return @{ Colpa = 'EPSONFPMATE'; Testo = 'EpsonFpMate non e aperto: senza lui gli scontrini non arrivano alla stampante.' } }
+    $st = @(Stampe $t.AddSeconds(-1) $fine $nato $true); $si = @($st | Where-Object { $_.In -gt 0 }).Count; $o = @($st | Where-Object { $_.Out -gt 0 }) | Select-Object -First 1
+    if (-not @([RegNet]::Nomi.Values | Where-Object { (TipoDispositivo $_) -eq 'STAMPANTE' }).Count) { return @{ Colpa = 'EPSONFPMATE'; Testo = 'EpsonFpMate e aperto ma non lo ha finito.' + $m + ' (La stampante fiscale non e in elenco: opzione 3, poi 2.)' } }
+    if (-not $o) { return @{ Colpa = 'EPSONFPMATE'; Testo = $(if ([RegNet]::Esatto) { 'EpsonFpMate e aperto ma non lo ha mandato alla stampante.' } else { 'EpsonFpMate e aperto ma non lo ha finito.' }) + $m } }
+    if (-not $si) { return @{ Colpa = 'STAMPANTE'; Testo = 'EpsonFpMate lo ha mandato alla stampante alle ' + (OraDi $o.Da) + ' e lei non ha risposto: accesa, carta, coperchio, errore sul display?' + $m } }
+    @{ Lenta = $true; Colpa = 'STAMPANTE'; Testo = 'EpsonFpMate parla con la stampante dalle ' + (OraDi $o.Da) + ' e non ha ancora finito: carta, coperchio, errore sul display?' + $m }
+}
+# il verdetto, quando di mezzo c e EpsonFpMate: a chi si e fermato lo scontrino
+function ConFpMate($s, $b, $r) {
+    if ($r.Normale -or $b.Crash -or -not $fpm.Usato -or $s.Etichetta -ne 'TS RETAIL' -or $r.Colpa -in 'FIREWALL', 'AVVIO', 'MESSAGGIO APERTO') { return }
+    $fine = $(if ($b.Fine) { $b.Fine } else { Get-Date })
+    $x = Passaggio $b.Inizio.AddSeconds($(if ($b.Tipo -eq 'nr') { -15 } elseif ($b.Tipo -eq 'ferma') { -60 } else { -120 })) $fine
+    if (-not $x.Dato) {
+        if ($r.Senza) { $r.Perche = $r.Perche -replace 'NIENTE alla stampante fiscale', 'NIENTE alla stampante fiscale (nessuno scontrino nemmeno a EpsonFpMate, il programma che glielo passa)' }
+        elseif ($r.PosT -and -not $r.Stampa -and $r.Colpa -in 'TS RETAIL', 'DA VEDERE') { $r.Colpa = 'TS RETAIL'; $r.Perche += ' Dopo il POS TS Retail non ha passato NIENTE a EpsonFpMate, il programma che manda gli scontrini alla stampante (normale solo se il pagamento e stato rifiutato).' }
+        return
+    }
+    $alle = OraDi $x.Dato.T; $ha = 'TS Retail ha passato lo scontrino a EpsonFpMate (il programma che lo manda alla stampante) alle ' + $alle
+    $finito = $x.Esito; if (-not $finito -and $x.Via -and (-not $fpm.ConEsito -or @(Stampe $x.Dato.T.AddSeconds(-1) $fine $b.Nato $true | Where-Object { $_.In -gt 0 }).Count)) { $finito = $x.Via }
+    if ($finito) {
+        $dura = ($finito.T - $x.Dato.T).TotalSeconds
+        # fermo solo mentre il cliente pagava e poi EpsonFpMate stampava
+        $da0 = $(if ($r.PosT -and $r.PosT -gt $b.Inizio) { $r.PosT } else { $b.Inizio })
+        if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and ($fine - $finito.T).TotalSeconds -le 6 -and $x.Dato.T -le $da0.AddSeconds(6)) {
+            $r.Colpa = $(if ($da0 -gt $b.Inizio -and $dura -le 30) { 'POS' } else { 'STAMPANTE' }); $r.Normale = $dura -le 30
+            $r.Perche = $ha + ' ed e rimasto fermo ad aspettare la stampa' + $(if ($dura -gt 30) { ': la stampante e lenta, ci ha messo ' + [int]$dura + ' secondi.' } else { '' })
+        }
+        elseif ($r.Colpa -in 'TS RETAIL', 'DA VEDERE' -and $x.Dato.T -ge $b.Inizio.AddSeconds(-60)) { $r.Perche += ' (Lo scontrino lo ha passato a EpsonFpMate alle ' + $alle + ', che lo ha finito alle ' + (OraDi $finito.T) + '.)' }
+        return
+    }
+    # passato da poco: e presto per dirlo
+    if (($fine - $x.Dato.T).TotalSeconds -lt 5 -or -not ($fpm.ConEsito -or $fpm.Toglie)) { return }
+    if ($r.Colpa -in 'TS RETAIL', 'DA VEDERE', 'STAMPANTE', 'INTERNET', 'PC LENTO', 'PROGRAMMA LOCALE') {
+        $d = DoveFermo $x.Dato.T $fine $b.Nato; $fpm.Detti[$x.Dato.File] = Get-Date
+        $r.Colpa = $d.Colpa; $r.Perche = $ha + ', e lo aspettava ancora ' + $(if ($b.Fine) { 'dopo ' } else { 'da ' }) + [int]($fine - $x.Dato.T).TotalSeconds + ' secondi. ' + $d.Testo + $r.Pos
+    }
+}
+# come sta EpsonFpMate adesso, per il rapporto
+function StatoFpMate {
+    $(if ($fpm.Vivo) { 'aperto' + $(if ($fpm.Nato) { ' dalle ' + $fpm.Nato.ToString('dd/MM HH:mm:ss') } else { '' }) } elseif ($fpm.Perso) { 'CHIUSO dalle ' + $fpm.Perso.ToString('dd/MM HH:mm:ss') } else { 'NON aperto' })
+    foreach ($c in $fpm.In) {
+        $l = @(Get-ChildItem -LiteralPath $c -File | Where-Object { $_.Name -match '(?i)\.(txt|xml)$' } | Sort-Object LastWriteTime)
+        'cartella degli scontrini: ' + $c + $(if ($l.Count) { ' (dentro ' + $l.Count + ' file, il primo delle ' + $l[0].LastWriteTime.ToString('HH:mm:ss') + ')' } else { ' (vuota)' })
+    }
+    if (-not $fpm.Usato) { 'non ho mai visto passare scontrini da qui: forse TS Retail parla direttamente con la stampante' }
+    # l ultimo esito lo leggo solo se e li da almeno 5 secondi: TS Retail lo deve trovare libero
+    $u = @(foreach ($c in $fpm.Esiti) { Get-ChildItem -LiteralPath $c -File | Where-Object { $_.Name -notmatch '(?i)log' -and $_.LastWriteTime -lt (Get-Date).AddSeconds(-5) -and $_.LastWriteTime -gt (Get-Date).AddMinutes(-15) } }) | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($u) {
+        try {
+            $fs = New-Object IO.FileStream($u.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)); $by = New-Object byte[] 400; $n = $fs.Read($by, 0, 400); $fs.Close()
+            'ultimo esito, delle ' + $u.LastWriteTime.ToString('HH:mm:ss') + ' (' + $u.Name + '): ' + ([Text.Encoding]::Default.GetString($by, 0, $n) -replace '\s+', ' ').Trim()
+        } catch { }
+    }
+    if ($fpm.Msg -and $fpm.Msg.T -gt (Get-Date).AddMinutes(-15)) { 'messaggio aperto alle ' + (OraDi $fpm.Msg.T) + ': ' + $fpm.Msg.Testo }
+}
+function MsgFpMate($m, $testo) { if ($testo -and [string](Get-Process -Id $m.Pid).ProcessName -like 'EpsonFpMate*') { $testo = ([string]$testo -replace '\s+', ' ').Trim(); $fpm.Msg = @{ T = $m.Quando; Testo = '"' + $testo.Substring(0, [math]::Min(200, $testo.Length)) + '"' } } }
+# a ogni giro: EpsonFpMate e aperto? che file passano? c e uno scontrino fermo?
+function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
+    $p = @($proc | Where-Object { $_.ProcessName -eq 'EpsonFpMate' }) | Select-Object -First 1
+    if ($p) {
+        if ($fpm.Perso) { [void]$attivita.Add([pscustomobject]@{ T = $ora; Testo = 'EpsonFpMate si e riaperto'; Elem = '' }); $fpm.Perso = $null; $fpm.Detto = $false }
+        if (-not $fpm.P -or $fpm.P.Id -ne $p.Id) { $null = $p.Handle; $fpm.P = $p; $fpm.Nato = $ora; try { $fpm.Nato = $p.StartTime } catch { } }
+    }
+    elseif ($fpm.P) {
+        $fine = $ora; try { if ($fpm.P.ExitTime) { $fine = $fpm.P.ExitTime } } catch { }
+        # aperto solo per un momento: in certe configurazioni parte per ogni scontrino e poi si chiude, e normale
+        if (($fine - $fpm.Nato).TotalSeconds -ge $fpmVita) { $fpm.Perso = $fine; [void]$attivita.Add([pscustomobject]@{ T = $fine; Testo = 'EpsonFpMate (passa gli scontrini alla stampante) si e chiuso'; Elem = '' }) }
+        $fpm.P = $null
+    }
+    $fpm.Vivo = [bool]$p
+    if (-not $fpm.In.Count) { return }
+    # che cosa fanno di solito: TS Retail lascia file? EpsonFpMate li toglie quando ha finito, scrive l esito?
+    $era = @($fpm.Usato, $fpm.ConEsito, $fpm.Toglie) -join '|'
+    foreach ($f in [RegPasso]::Fatti($fpm.Letti.AddTicks(1), $ora)) {
+        if ($f.Esito) { if ($f.Cosa -ne 'via' -and $fpm.Usato) { $fpm.ConEsito = $true } } elseif (ScontrinoFile $f) { if ($f.Cosa -ne 'via') { $fpm.Usato = $true } elseif ($fpm.Usato) { $fpm.Toglie = $true } }
+    }
+    $fpm.Letti = $ora
+    if ($era -ne (@($fpm.Usato, $fpm.ConEsito, $fpm.Toglie) -join '|')) { Set-Content -LiteralPath $fpmNota -Value (@(($fpm.In -join ','), [int]$fpm.Usato, [int]$fpm.ConEsito, [int]$fpm.Toglie) -join '|') -Encoding UTF8 }
+    if (-not $fpm.Usato -or -not $cassaAperta) { return }
+    if ($fpm.Perso -and -not $fpm.Detto -and ($ora - $fpm.Perso).TotalSeconds -ge 20) {
+        $fpm.Detto = $true; RegScrivi 'EpsonFpMate si e chiuso'
+        ScriviProblema $fpm.Perso 'PROGRAMMA CHIUSO' 0 'EPSONFPMATE' 'EpsonFpMate (il programma che passa gli scontrini alla stampante) si e chiuso e non si e riaperto: finche e chiuso gli scontrini non escono' ''
+    }
+    # uno scontrino lasciato da piu di 25 secondi e ancora li (un minuto e mezzo se la stampante sta lavorando). Se la cassa e bloccata lo dice gia il suo rapporto. Massimo 8 al giorno
+    if (-not $fpm.Toglie -or $inBlocco) { return }
+    foreach ($f in [RegPasso]::Fatti($ora.AddMinutes(-10), $ora.AddSeconds(-25))) {
+        $k = $f.File + '|' + $f.T.Ticks
+        if ($f.Esito -or $f.Cosa -eq 'via' -or $fpm.Visti[$k] -or -not (ScontrinoFile $f)) { continue }
+        if (-not @($fpm.In | Where-Object { Test-Path -LiteralPath (Join-Path $_ $f.File) }).Count -or ($fpm.Detti[$f.File] -and ($ora - $fpm.Detti[$f.File]).TotalMinutes -lt 10)) { $fpm.Visti[$k] = 1; continue }
+        $sec = [int]($ora - $f.T).TotalSeconds; $d = DoveFermo $f.T $ora $null
+        if ($d.Lenta -and $sec -lt 90) { continue }
+        $fpm.Visti[$k] = 1; $fpm.Detti[$f.File] = $ora
+        if ($fpm.Giorno -ne $ora.Date) { $fpm.Giorno = $ora.Date; $fpm.Volte = 0 }
+        if (++$fpm.Volte -gt 8) { continue }
+        RegScrivi ('scontrino fermo: ' + $f.File)
+        ScriviProblema $f.T 'SCONTRINO FERMO' $sec $d.Colpa ('lo scontrino passato da TS Retail a EpsonFpMate alle ' + (OraDi $f.T) + ' e ancora li dopo ' + $sec + ' secondi. ' + $d.Testo) ''
+    }
+    if ($fpm.Visti.Count -gt 500) { $fpm.Visti = @{} }; if ($fpm.Detti.Count -gt 500) { $fpm.Detti = @{} }
+}
+
 # solo quello che serve: rapporti degli ultimi 30 giorni (max 40 blocchi normali, 40 segnalati o chiusi a mano, 40 errori), copie della memoria: le ultime 3, non piu vecchie di 7 giorni
 function Pulisci {
     foreach ($che in 'blocco_*', 'errore_*') {
@@ -5574,13 +5760,14 @@ function ColpaErrore($t) {
 }
 function Messaggi {
     $m = $null
-    while ([RegMsg]::Aperti.TryDequeue([ref]$m)) { [void]$attivita.Add([pscustomobject]@{ T = $m.Quando; Testo = ('si apre un messaggio: "' + $m.Titolo + '" ' + $m.Testo + ' ' + $m.Pulsanti); Elem = '' }) }
+    while ([RegMsg]::Aperti.TryDequeue([ref]$m)) { MsgFpMate $m $m.Testo; [void]$attivita.Add([pscustomobject]@{ T = $m.Quando; Testo = ('si apre un messaggio: "' + $m.Titolo + '" ' + $m.Testo + ' ' + $m.Pulsanti); Elem = '' }) }
     while ([RegMsg]::Pronti.TryDequeue([ref]$m)) {
         $testo = $m.Testo
         if ($m.DaLeggere) {
             $testo = LeggiFoto $m.Foto $m.X $m.Y $m.L $m.A
             [void]$attivita.Add([pscustomobject]@{ T = $m.Quando; Testo = ('si apre un messaggio: "' + $m.Titolo + '" ' + $testo); Elem = '' })
         }
+        MsgFpMate $m $testo
         $tutto = $m.Titolo + ' | ' + $testo
         if ($tutto -notmatch $errRx -or ($testo -match $normaleRx -and $testo -notmatch $forteRx)) { continue }
         $colpa = ColpaErrore $testo
@@ -5668,7 +5855,7 @@ function Guarda {
     if (-not $m.WaitOne(0)) { return }
     RegScrivi ('Registratore avviato (soglia ' + $sogliaSec + ' s)')
     AvviaOcchio
-    AggiornaRete
+    AggiornaRete; LeggiFpMate
     [RegVita]::Soglia = $sogliaSec; [RegMsg]::Errore = New-Object System.Text.RegularExpressions.Regex $errRx
     if ($env:REG_ETW -notin '0', 'tabella') { [RegEtw]::Avvia() }; [RegNet]::SoloTabella = ($env:REG_ETW -eq 'tabella')
     [RegNet]::Avvia(); [RegPc]::Avvia(); [RegVita]::Avvia(); [RegMsg]::Avvia(); $script:reteDal = Get-Date
@@ -5688,7 +5875,7 @@ function Guarda {
             $n = $noti[$id]
             if (-not $n -or $n.Nome -ne $p.ProcessName) {
                 $path = [string]$p.Path; $t = ''
-                if ($id -ne $PID -and $path -notmatch 'Microsoft SQL Server') { if ($path -match $cassaRx -or $p.ProcessName -match $cassaRx) { $t = 'C' } elseif ($path -match $altriRx -or $p.ProcessName -match $altriRx) { $t = 'A' } }
+                if ($id -ne $PID -and $path -notmatch 'Microsoft SQL Server') { if ($p.ProcessName -match $altriRx) { $t = 'A' } elseif ($path -match $cassaRx -or $p.ProcessName -match $cassaRx) { $t = 'C' } elseif ($path -match $altriRx) { $t = 'A' } }
                 $n = @{ Nome = $p.ProcessName; Tipo = $t; Path = $path }; $noti[$id] = $n
             }
             if ($p.ProcessName -eq 'Taskmgr') { $tm = $true }
@@ -5794,10 +5981,11 @@ function Guarda {
         # 5) messaggi di errore, rete
         Messaggi
         NovitaRete ($aperte.Count -gt 0)
+        GuardaFpMate $proc $ora ([bool]@($aperte.Values | Where-Object { $_.Etichetta -eq 'TS RETAIL' }).Count) ([bool]@($aperte.Values | Where-Object { $_.B }).Count)
         if ($giro % 15 -eq 0) {
             $x = @('dispositivi.txt', 'principale.txt' | ForEach-Object { [string](Get-Item -LiteralPath (Join-Path (CartellaManutenzione) $_)).LastWriteTime }) -join '|'
             if ($x -ne $fileRete -or $giro % 150 -eq 0) { $fileRete = $x; AggiornaRete }
-            ImparaRete
+            ImparaRete; LeggiFpMate
             if ($giro % 300 -eq 0) { foreach ($id in @($noti.Keys)) { if (-not $vivi.ContainsKey($id)) { $noti.Remove($id) } } }
             if ($giro % 150 -eq 0 -or $giro -eq 15) { [RegPc]::LiberaMemoria() }
         }

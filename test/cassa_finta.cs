@@ -2,7 +2,7 @@
 using System; using System.Drawing; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
 class Cassa : Form {
   [DllImport("kernel32.dll")] static extern void RaiseException(uint c, uint f, uint n, IntPtr a);
-  TextBox t = new TextBox(); int riga = 0; static int sec = 20; static bool lenta = false; bool chiudePiano = false;
+  TextBox t = new TextBox(); int riga = 0; static int sec = 20; static bool lenta = false, conFile = false; bool chiudePiano = false;
   Label cifre = new Label(), orologio = new Label(); System.Windows.Forms.Timer ogni = new System.Windows.Forms.Timer(), dopo = new System.Windows.Forms.Timer(); int tasti = 0, articoli = 0;
   void P(string nome, Action a) {
     var b = new Button(); b.Text = nome; b.Name = nome; b.SetBounds(20 + 260 * (riga % 3), 60 + 75 * (riga / 3), 250, 65); riga++;
@@ -14,6 +14,12 @@ class Cassa : Form {
     var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 40) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
   }
   void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
+  // lo scontrino passa da EpsonFpMate: lascio un file nella sua cartella e aspetto l esito (al massimo sec + 5 secondi), sempre nel thread della finestra
+  static void Lascia(string nome) { System.IO.File.WriteAllText(@"C:\Scontrini\IN\" + nome + ".tmp", "printRecItem 1 Prova 12,50 " + new string('x', 180)); System.IO.File.Move(@"C:\Scontrini\IN\" + nome + ".tmp", @"C:\Scontrini\IN\" + nome + ".txt"); }
+  static bool ConFile() {
+    string nome = "sco" + DateTime.Now.ToString("HHmmssff"), out1 = @"C:\Scontrini\OUT\" + nome + ".out"; Lascia(nome);
+    var f = DateTime.Now.AddSeconds(sec + 5); while (DateTime.Now < f) { if (System.IO.File.Exists(out1)) { Thread.Sleep(50); System.IO.File.Delete(out1); return true; } Thread.Sleep(100); } return false;
+  }
   Cassa() {
     Text = "Cassa finta - vendita"; Width = 830; Height = 700; StartPosition = FormStartPosition.CenterScreen; TopMost = true;
     t.SetBounds(20, 20, 400, 25); Controls.Add(t);
@@ -26,6 +32,14 @@ class Cassa : Form {
     // in sottofondo chiede di continuo lo stato a Paypod e stampante, anche quando va tutto bene e anche quando la finestra e bloccata
     foreach (var x in new[] { new { Ip = "127.0.0.71", Porta = 8080, Ogni = 1000 }, new { Ip = "127.0.0.62", Porta = 9100, Ogni = 2000 } }) {
       var y = x; var th = new Thread(() => { while (true) { try { using (var c = new TcpClient()) { c.Connect(y.Ip, y.Porta); var s = c.GetStream(); s.ReadTimeout = 5000; while (true) { s.Write(new byte[40], 0, 40); if (s.Read(new byte[500], 0, 500) == 0) break; Thread.Sleep(y.Ogni); } } } catch { } Thread.Sleep(2000); } }); th.IsBackground = true; th.Start();
+    }
+    if (conFile) {
+      P("Carta", () => { if (Pos("127.0.0.50", 60)) ConFile(); t.Text = "carta " + DateTime.Now.Ticks; });
+      P("Contanti", () => { ConFile(); t.Text = "contanti " + DateTime.Now.Ticks; });
+      P("Carta e poi ferma", () => { if (Pos("127.0.0.50", 60)) ConFile(); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
+      P("Carta senza scontrino", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
+      P("Lascia e va avanti", () => { Lascia("solo" + DateTime.Now.ToString("HHmmssff")); t.Text = "lasciato " + DateTime.Now.Ticks; });
+      return;
     }
     Shown += (s, e) => { if (lenta) BeginInvoke((Action)(() => Thread.Sleep(12000))); };
     P("Paga normale", () => { if (Pos("127.0.0.50", 60)) { Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; BackColor = Color.LightGreen; } });
@@ -66,7 +80,7 @@ class Cassa : Form {
     var c = new Cassa(); c.P("Display bloccato", () => { display.BeginInvoke((Action)(() => Thread.Sleep(12000))); }); c.FormClosed += (s, e) => Application.Exit(); c.Show(app); Application.Run();
   }
   [STAThread] static void Main(string[] a) {
-    if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta";
+    if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta"; conFile = a.Length > 1 && a[1] == "file";
     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
     Application.EnableVisualStyles(); if (a.Length > 1 && a[1] == "delphi") ComeDelphi(); else Application.Run(new Cassa());
   }

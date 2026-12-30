@@ -167,6 +167,7 @@ jobs:
       matrix:
         include:
           - { script: registratore, os: windows-2025 }
+          - { script: fpmate, os: windows-2025 }
           - { script: sql_problemi, os: windows-2022 }
           - { script: cassa_secondaria, os: windows-2025 }
           - { script: tastierino, os: windows-2025 }
