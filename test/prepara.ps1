@@ -72,8 +72,10 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Na
 New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'ProgrammaCassa' -Value $np -PropertyType String -Force | Out-Null
 Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' | Format-List | Out-String | Write-Host
 
-Write-Host '=== Attivita shutdown come nei negozi (utente connesso, 01:00) ==='
-schtasks /Create /TN shutdown /TR "shutdown /s /f /t 0" /SC DAILY /ST 01:00 /F
+# nei negozi era alle 01:00. Qui a 10 ore da adesso: dopo il ripristino torna attiva, e alle 01:00 aveva spento davvero il PC di prova a meta dei test (30/12/2026)
+$oraSp = (Get-Date).AddHours(10).ToString('HH:00')
+Write-Host ('=== Attivita shutdown come nei negozi (utente connesso, qui alle ' + $oraSp + ') ===')
+schtasks /Create /TN shutdown /TR "shutdown /s /f /t 0" /SC DAILY /ST $oraSp /F
 Get-ScheduledTask -TaskName shutdown | Select-Object TaskName, @{n='Utente';e={$_.Principal.UserId}}, @{n='Logon';e={$_.Principal.LogonType}} | Format-List
 
 Write-Host '=== Firewall spento e Defender in tempo reale spento (come nei negozi) ==='
