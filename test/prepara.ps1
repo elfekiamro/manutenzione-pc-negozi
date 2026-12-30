@@ -8,8 +8,17 @@ Write-Host '=== Sistema ==='
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
 Write-Host '=== Installo SQL Server Express ==='
 $t0 = Get-Date
+# certe macchine di prova hanno il disco con settori da 8 KB e SQL non parte: i suoi database li metto su un disco virtuale da 4 KB
+$settore = 512; foreach ($x in @(& fsutil.exe fsinfo sectorinfo C:)) { if ([string]$x -match 'PhysicalBytesPerSectorFor\w+\s*:\s*(\d+)') { $settore = [math]::Max($settore, [int]$Matches[1]) } }
+Write-Host ('Settori del disco C: ' + $settore); $altro = @()
+if ($settore -gt 4096) {
+    $dp = Join-Path $env:TEMP 'disco_sql.txt'
+    Set-Content $dp @('create vdisk file="C:\disco_sql.vhdx" maximum=40000 type=expandable', 'select vdisk file="C:\disco_sql.vhdx"', 'attach vdisk', 'create partition primary', 'format fs=ntfs quick label=SQL', 'assign letter=S') -Encoding ASCII
+    & diskpart.exe /s $dp | Where-Object { $_.Trim() } | Write-Host; & fsutil.exe fsinfo sectorinfo S: | Select-Object -First 5 | Write-Host
+    if (Test-Path 'S:\') { $altro = @('--install-arguments', '/INSTALLSQLDATADIR=S:\SQL') }
+}
 foreach ($prova in 1..3) {
-    choco install sql-server-express -y --no-progress --force | Select-Object -Last 15
+    choco install sql-server-express -y --no-progress --force @altro | Select-Object -Last 15
     Start-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue
     if ((Get-Service 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue).Status -eq 'Running') { break }
     if ($prova -lt 3) { choco uninstall sql-server-express -y --no-progress | Select-Object -Last 3; Get-ChildItem 'C:\Program Files\Microsoft SQL Server\*\Setup Bootstrap\Log' -Recurse -Filter 'Summary*.txt' -ErrorAction SilentlyContinue | Select-Object -Last 1 | ForEach-Object { Get-Content $_.FullName -TotalCount 40 } }

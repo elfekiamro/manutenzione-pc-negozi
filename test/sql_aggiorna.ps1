@@ -54,7 +54,7 @@ Write-Host ('   database: ' + $dopo2.Db); Write-Host ('   righe: ' + $dopo2.Righ
 Controlla 'opzione 2 finisce' $r.Finito
 Controlla 'SQL adesso e 2025 (versione 17)' ($dopo2.Versione -match '^17\.')
 Controlla 'database tutti accesi e uguali dopo il passaggio' ($dopo2.Db -eq $prima.Db -and $dopo2.Righe -eq $prima.Righe)
-Controlla 'backup fatto prima' (@(Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Recurse -Filter '*prima_di_SQL2025*' -ErrorAction SilentlyContinue).Count -gt 0)
+Controlla 'backup fatto prima' (@(Get-ChildItem 'C:\Program Files\Microsoft SQL Server', 'S:\SQL' -Recurse -Filter '*prima_di_SQL2025*' -ErrorAction SilentlyContinue).Count -gt 0)
 Controlla 'parte SSMS senza errori' (-not ($r.Testo -match 'ERRORE SSMS'))
 Controlla 'cartella dei download tolta' (-not (Test-Path 'C:\Manutenzione\download'))
 
