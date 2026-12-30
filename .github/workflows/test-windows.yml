@@ -172,6 +172,7 @@ jobs:
           - { script: riapri, os: windows-2025 }
           - { script: aggiorna_registratore, os: windows-2022 }
           - { script: pos_finito, os: windows-2025 }
+          - { script: lasciato, os: windows-2025 }
           - { script: sql_problemi, os: windows-2022 }
           - { script: cassa_secondaria, os: windows-2025 }
           - { script: tastierino, os: windows-2025 }

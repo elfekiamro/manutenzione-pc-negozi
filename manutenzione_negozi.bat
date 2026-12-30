@@ -4761,7 +4761,7 @@ public static class RegNet {
   [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Riga r, int type, byte[] rw, uint ver, uint size, uint off);
   [DllImport("iphlpapi.dll")] static extern uint GetPerTcpConnectionEStats(ref Riga r, int type, IntPtr rw, uint rwv, uint rws, IntPtr ros, uint rosv, uint ross, byte[] rod, uint rodv, uint rods);
   [DllImport("iphlpapi.dll")] static extern int SendARP(uint ip, uint src, byte[] mac, ref int len);
-  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa, Grande, Prima, Aperta, Noi, Loro, Finita; internal bool Misura, Riprova, Vecchia, Detto; internal long MisOut, MisIn; internal int RispDim; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
+  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa, Grande, Prec, Prima, Aperta, Noi, Loro, Finita; internal bool Misura, Riprova, Vecchia, Detto; internal long MisOut, MisIn; internal int RispDim; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
   public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
   public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu, Ping; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
@@ -4777,9 +4777,9 @@ public static class RegNet {
   public static volatile bool Negato = false, SoloTabella = false;   // SoloTabella: per i test, come un utente non amministratore
   public static ConcurrentQueue<string[]> Novita = new ConcurrentQueue<string[]>();  // tipo, nome, ip, secondi, testo
   // Pagamenti lasciati a meta: mandata a un apparecchio una richiesta grande (l importo al POS), il collegamento e finito prima di una risposta grande (l esito).
-  // Grande: ora della richiesta. Prima: primo segno dell apparecchio dopo la richiesta. Aperta: l ultima volta che l ho visto aperto. Noi, Loro: chi lo ha chiuso per primo, questo PC o l apparecchio, e quando me ne sono accorto.
+  // Grande: ora della richiesta. Prec: ora di quella precedente allo stesso apparecchio. Prima: primo segno dell apparecchio dopo la richiesta. Aperta: l ultima volta che l ho visto aperto. Noi, Loro: chi lo ha chiuso per primo, questo PC o l apparecchio, e quando me ne sono accorto.
   // (l evento "chiuso" di Windows arriva solo quando hanno chiuso tutti e due: anche dopo molti secondi)
-  public static ConcurrentQueue<Coll> Lasciati = new ConcurrentQueue<Coll>(); static Dictionary<string, List<double>> pronti = new Dictionary<string, List<double>>();
+  public static ConcurrentQueue<Coll> Lasciati = new ConcurrentQueue<Coll>(); static Dictionary<string, List<double>> pronti = new Dictionary<string, List<double>>(); static Dictionary<string, DateTime> ultime = new Dictionary<string, DateTime>();
   static void Finito(Coll c) {
     if (c.Detto || c.Grande == VIVA || !RegEtw.Attivo || RegEtw.Dal > c.Grande || !Nomi.ContainsKey(c.Ip)) return;
     c.Detto = true; if (c.Risposta < c.Grande) { Lasciati.Enqueue(c.Copia()); return; }
@@ -4831,7 +4831,7 @@ public static class RegNet {
     var u = c.Ult; bool stesso = u != null && u.Testo == null && Math.Abs((t - u.A).TotalSeconds) <= unisci && (!disp || ((t - u.Da).TotalSeconds <= 5 && (o > 0) == (u.Out > 0) && (i > 0) == (u.In > 0)));
     if (stesso) { if (t > u.A) u.A = t; u.Out += o; u.In += i; } else { u = new Fatto { Da = t, A = t, Pid = c.Pid, Ip = c.Ip, Porta = c.Porta, Locale = c.Locale, Out = o, In = i }; c.Ult = u; Metti(u); }
     if (i > u.Max) u.Max = (int)Math.Min(i, 1000000000);
-    if (o >= 10 && t > c.Richiesta) c.Richiesta = t; if (o >= 100 && t > c.Grande) { c.Grande = t; c.Prima = VIVA; } else if (i > 0 && c.Grande > VIVA && t >= c.Grande && (c.Prima == VIVA || t < c.Prima)) c.Prima = t;
+    if (o >= 10 && t > c.Richiesta) c.Richiesta = t; if (o >= 100 && t > c.Grande) { c.Grande = t; c.Prima = VIVA; if (disp) { DateTime pre; c.Prec = ultime.TryGetValue(c.Ip, out pre) ? pre : VIVA; ultime[c.Ip] = t; } } else if (i > 0 && c.Grande > VIVA && t >= c.Grande && (c.Prima == VIVA || t < c.Prima)) c.Prima = t;
     if (i == 22 || i == 25) { bool primo; lock (avanza) primo = avanza.Add(c.Ip); if (primo && SoloAvanza(c.Ip, c.RispDim)) c.Risposta = DateTime.MinValue; }
     if (i >= 40 && ti > c.Risposta && !SoloAvanza(c.Ip, i)) { c.Risposta = ti; c.RispDim = (int)Math.Min(i, 1000000); }
   }
@@ -5503,7 +5503,8 @@ function DaLasciato($l) {
         $r.Fare += $manda
     }
     $testo += ' Se il POS ha chiesto lo stesso la carta e ha dato la ricevuta, il cliente ha pagato.'
-    # negli altri pagamenti di oggi quanto ci aveva messo?
+    # un POS a riposo ci mette di piu a svegliarsi: quanto tempo era passato? E negli altri pagamenti quanto ci aveva messo?
+    if ($l.Prec -gt $no) { $k = ($l.Grande - $l.Prec).TotalSeconds; $testo += ' L importo precedente a questo POS era di ' + $(if ($k -ge 90) { [string][math]::Round($k / 60) + ' minuti' } else { [string][int]$k + ' secondi' }) + ' prima.' }
     $p = @([RegNet]::Pronti($l.Ip) | Sort-Object); if ($p.Count) { $da = Virgola $p[0]; $x = Virgola $p[-1]; $testo += ' (' + $(if ($p.Count -eq 1) { 'Nell altro pagamento, riuscito,' } else { 'Negli altri ' + $p.Count + ' pagamenti, riusciti,' }) + ' il "ricevuto" era arrivato ' + $(if ($da -eq $x) { 'dopo ' + $x } else { 'tra ' + $da + ' e ' + $x }) + ' secondi.)' }
     $f = $q; foreach ($k in $l.Prima, $l.Finita) { if ($k -gt $f -and ($k - $q).TotalSeconds -le 15) { $f = $k } }; $r.Fine = $f.AddSeconds(0.5); $r.Perche = $testo; $r
 }
