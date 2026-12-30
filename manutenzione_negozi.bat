@@ -4055,7 +4055,7 @@ function Nota($soloNota) {
     $riga = New-Object System.Windows.Forms.FlowLayoutPanel; $riga.AutoSize = $true; $riga.Margin = '0,8,0,0'
     $bk = Tasto 'TASTIERA' 200 60 $null
     $bk.Add_Click({ $tb.Focus(); $tt = Join-Path $env:CommonProgramFiles 'microsoft shared\ink\TabTip.exe'; Start-Process osk.exe; if (-not $?) { Start-Process $tt } })
-    $bs = Tasto 'SALVA' 260 60 $verde; $bs.DialogResult = 'OK'
+    $bs = Tasto 'SALVA' 260 60 $verde
     $ba = Tasto 'ANNULLA' 200 60 $null; $ba.DialogResult = 'Cancel'
     $riga.Controls.AddRange(@($bk, $bs, $ba)); $pan.Controls.Add($riga)
     # pagina 2: sei sicuro? Se la cassa sta aspettando il cliente che paga lo dico
@@ -4071,10 +4071,11 @@ function Nota($soloNota) {
     $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
     $chiedi = {
         $a = LeggiAdesso; if ($a) { $st.Ult = $a; $st.Quando = Get-Date } elseif ($st.Ult -and ((Get-Date) - $st.Quando).TotalSeconds -lt 15) { $a = $st.Ult }
-        if (-not $a -or -not $a.Id) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
-        $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)"; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
+        if (-not $a -or -not $a.Id) { if ($st.Salvata) { $f.DialogResult = 'Cancel'; $f.Close(); return }; if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
+        $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
         # aspetta il POS: chi e alla cassa vede se il POS ha gia finito, il PC no
         $st.Pos = $a.Aspetta -and $a.Tipo -in 'POS', 'RETE'; $alt.Visible = [bool]$st.Pos
+        $bc.Text = $(if ($st.Pos) { "SBLOCCA TS RETAIL`n(sta aspettando il POS)" } else { "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)" })
         $x = $(if ($st.Pos) { $a.Chi + ' aspetta ancora la risposta di ' + $a.Aspetta + '. Guarda il POS: ha gia finito e dato il suo scontrino? Se si provo a sbloccare TS Retail senza chiuderlo. Se non basta lo chiudo e lo riapro.' }
             elseif ($a.Aspetta) { 'ATTENZIONE: ' + $a.Chi + ' sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
             elseif ($a.Bloccata) { $a.Chi + ' non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
@@ -4082,11 +4083,20 @@ function Nota($soloNota) {
         if ($dom.Text -ne $x) { $dom.Text = $x; $dom.ForeColor = $(if ($a.Aspetta) { $rosso } else { [System.Drawing.SystemColors]::ControlText }); $si.Text = $(if ($st.Pos) { "SI, IL POS HA FINITO`nSBLOCCA TS RETAIL" } elseif ($a.Aspetta) { 'CHIUDI LO STESSO' } else { 'SI, CHIUDI E RIAPRI' }); $non.Text = $(if ($st.Pos) { "NO, IL CLIENTE STA ANCORA PAGANDO`nASPETTO" } elseif ($a.Aspetta) { 'ASPETTO' } else { 'NO, TORNA INDIETRO' }) }
     }
     $bc.Add_Click({ & $chiedi; if ($bc.Enabled) { & $vai 2 } })
+    $testo = { $x = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text }); if ($tb.Text.Trim()) { $x += $tb.Text.Trim() }; ($x -join '; ') -replace '[\r\n]+', ' ' }
+    # l ultimo rapporto (il registratore lo ha appena aperto)
+    $ultimo = { Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' -and ((Get-Date) - $_.CreationTime).TotalMinutes -lt 60 } | Sort-Object CreationTime | Select-Object -Last 1 }
+    # ha toccato "POS ok, scontrino NON stampato" e TS Retail aspetta ancora il POS: salvo subito la nota e chiedo se sbloccarlo
+    $bs.Add_Click({
+        $u = & $ultimo
+        if ($st.Pos -and -not $st.Salvata -and $scelte[0].Tag -and $u) { $st.Salvata = & $testo; RegScrivi ('NOTA di chi era alla cassa: ' + $st.Salvata); Set-Content -LiteralPath (Join-Path $u.FullName 'nota.txt') -Value ((Ora) + ' ' + $st.Salvata) -Encoding UTF8; & $vai 2 }
+        else { $f.DialogResult = 'OK'; $f.Close() }
+    })
     $non.Add_Click({ & $vai 1 })
     # quello che hanno toccato o scritto va insieme alla richiesta: cosi entra nel rapporto prima che lo finisca
     $chiudi = { param($fin)
-        $t = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text }); if ($tb.Text.Trim()) { $t += $tb.Text.Trim() }; if ($fin -and -not ($t -match 'POS ok')) { $t += 'Il POS ha finito ed e uscito il suo scontrino, TS Retail aspettava ancora' }
-        Remove-Item -LiteralPath $fileEsito -Force; Set-Content -LiteralPath $fileChiudi -Value (@([string]$st.Id, [int]$st.Bloccata, [int][bool]$fin, (($t -join '; ') -replace '[\r\n]+', ' ')) -join '|') -Encoding UTF8; $st.Da = Get-Date
+        $t = & $testo; if ($fin -and $t -notmatch 'POS ok') { $t = $(if ($t) { $t + '; ' } else { '' }) + 'Il POS ha finito ed e uscito il suo scontrino, TS Retail aspettava ancora' }
+        Remove-Item -LiteralPath $fileEsito -Force; Set-Content -LiteralPath $fileChiudi -Value (@([string]$st.Id, [int]$st.Bloccata, [int][bool]$fin, $t) -join '|') -Encoding UTF8; $st.Da = Get-Date
         $esi.Text = $(if ($st.Pos) { 'Salvo le prove e sblocco TS Retail.' } else { 'Salvo le prove, chiudo TS Retail e lo riapro.' }) + ' Aspetta senza toccare niente...'; & $vai 3
     }
     $si.Add_Click({ & $chiudi $st.Pos }); $alt.Add_Click({ & $chiudi $false })
@@ -4108,15 +4118,10 @@ function Nota($soloNota) {
     if ($st.Nuovo) { Add-Type -AssemblyName Microsoft.VisualBasic; for ($k = 0; $k -lt 40; $k++) { $p = Get-Process -Id $st.Nuovo; if (-not $p -or $p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 500 }; if ($p) { try { [Microsoft.VisualBasic.Interaction]::AppActivate($st.Nuovo) } catch { } } }
     if ($r -ne 'OK' -and -not $st.Da) { return }
     if ($st.Da -and -not (Test-Path -LiteralPath $fileChiudi)) { return }   # la nota l ha gia salvata il registratore
-    $parti = @($scelte | Where-Object { $_.Tag } | ForEach-Object { $_.Text })
-    if ($tb.Text.Trim()) { $parti += $tb.Text.Trim() }
-    $t = $parti -join '; '
-    if (-not $t) { return }
+    $t = & $testo; if (-not $t -or $t -eq $st.Salvata) { return }
     RegScrivi ('NOTA di chi era alla cassa: ' + $t)
-    # la nota va nell ultimo rapporto (il registratore lo ha appena aperto)
-    Start-Sleep -Seconds 2
-    $u = Get-ChildItem -LiteralPath $dir -Directory | Where-Object { $_.Name -like 'blocco_*' } | Sort-Object CreationTime | Select-Object -Last 1
-    if ($u -and ((Get-Date) - $u.CreationTime).TotalMinutes -lt 60) {
+    Start-Sleep -Seconds 2; $u = & $ultimo
+    if ($u) {
         Set-Content -LiteralPath (Join-Path $u.FullName 'nota.txt') -Value ((Ora) + ' ' + $t) -Encoding UTF8
         # se il rapporto e gia finito la aggiungo adesso, se no la mette il registratore quando lo chiude (guardo per 12 secondi: puo finirlo proprio ora)
         $fr = Join-Path $u.FullName 'RAPPORTO.txt'
@@ -6211,14 +6216,17 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     }
     AggiornaAttesa $b; $asp = AttesaCliente $b; $v = Verdetto $s $b
     $x = [RegVita]::Leggi([uint32]$id); if ($eraBloccata -and -not ($x -and $x.Bloccata)) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
-    # aspetta il POS, che ha gia finito o e spento: prima stacco solo quel collegamento. TS Retail riceve un errore di rete, come se il cavo del POS si togliesse per un attimo, e di solito riparte con la vendita ancora aperta
-    if ($bl -and $asp -and $b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE') {
-        $k = [RegNet]::Stacca($b.Attesa.Ip, $b.Attesa.Porta, $b.Attesa.Locale); $t = Get-Date
+    # e fermo e ha un collegamento aperto con il POS (che ha gia finito, o e spento): prima stacco solo quello. TS Retail riceve un errore di rete, come se il cavo del POS si togliesse per un attimo, e di solito riparte con la vendita ancora aperta
+    $pc = $null
+    if ($bl -and $asp) { if ($b.Attesa -and $b.Attesa.Tipo -in 'POS', 'RETE') { $pc = $b.Attesa } }
+    elseif ($bl) { $pc = @([RegNet]::Situazione() | Where-Object { $_.Pid -eq $id -and $_.Stato -in 5, 8 -and $_.Out -gt 0 -and (ChiE $_.Ip $_.Porta).Tipo -eq 'POS' } | Sort-Object Richiesta) | Select-Object -Last 1 }
+    if ($pc) {
+        $nome = (ChiE $pc.Ip $pc.Porta).Nome; $k = [RegNet]::Stacca($pc.Ip, $pc.Porta, $pc.Locale); $t = Get-Date
         if ($k -eq 0) {
-            $b.Staccato = $t; $no = $true; while ($no -and ((Get-Date) - $t).TotalSeconds -lt 10 -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }
-            if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $b.Attesa.Nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
+            $b.Staccato = $t; $no = $true; while ($no -and ((Get-Date) - $t).TotalSeconds -lt $(if ($asp) { 10 } else { 6 }) -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }
+            if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito -or -not $asp) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
         }
-        RegScrivi ('staccare il collegamento con "' + $b.Attesa.Nome + '" non e bastato (' + $k + '): chiudo TS Retail')
+        RegScrivi ('staccare il collegamento con "' + $nome + '" non e bastato (' + $k + '): chiudo TS Retail')
         if ($s.P.HasExited) { $s.Pulsante = $true; ScriviEsito 'no' 0 'TS Retail si e chiuso: aprilo dalla sua icona.'; return }
     }
     # i programmi che ha aperto lui dalla sua stessa cartella (non EpsonFpMate)

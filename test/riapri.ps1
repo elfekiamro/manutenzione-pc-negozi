@@ -68,10 +68,10 @@ Chiudi2
 
 Titolo '2) sta aspettando il POS: avvisa'
 $c = CassaPronta 60; $v = $c.P.Id; Clic $c.B['POS muto']; Start-Sleep 9; $n = ApriNota
-if (Premi 'CHIUDI E RIAPRI TS RETAIL') {
+if (Premi '^SBLOCCA TS RETAIL') {
     Controlla 'dice di aspettare il cliente' ([bool](Aspetta 'TS Retail aspetta ancora la risposta di "POS muto" dalle [\d:]+\. Guarda il POS: ha gia finito' 6)); FotoSchermo 'nota4'
-    [void](Premi 'STA ANCORA PAGANDO'); Controlla 'aspetto: torna indietro e non chiude' ((Pulsante 'CHIUDI E RIAPRI TS RETAIL') -and -not $c.P.HasExited)
-    [void](Premi 'CHIUDI E RIAPRI TS RETAIL'); [void](Premi 'SBLOCCA LO STESSO')
+    [void](Premi 'STA ANCORA PAGANDO'); Controlla 'aspetto: torna indietro e non chiude' ((Pulsante '^SBLOCCA TS RETAIL') -and -not $c.P.HasExited)
+    [void](Premi '^SBLOCCA TS RETAIL'); [void](Premi 'SBLOCCA LO STESSO')
     $x = Aspetta 'ripartito senza chiuderlo.*Stava aspettando "POS muto": guarda li se il cliente ha pagato' 60; Controlla 'sbloccata senza chiuderla, e dice di guardare il POS' ([bool]$x -and -not $c.P.HasExited); FotoSchermo 'nota5'
     Start-Sleep 10; Controlla 'questo avviso resta finche non lo toccano' ([bool](Finestra)); [void](Premi '^OK$')
 }

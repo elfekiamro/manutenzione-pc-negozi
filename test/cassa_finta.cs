@@ -14,10 +14,10 @@ class Cassa : Form {
     var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 40) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
   }
   // un POS che manda anche gli avvisi da 22 byte, come i POS italiani. legge = false: non guarda mai se e arrivato qualcosa
-  static bool Pos17(string ip, int maxSec, bool legge) {
+  static bool Pos17(string ip, int maxSec, bool legge, bool ignora = false) {
     var c = new TcpClient(); c.Connect(ip, 1470); var s = c.GetStream(); s.ReadTimeout = maxSec * 1000; s.Write(new byte[170], 0, 170);
     if (!legge) { Thread.Sleep(maxSec * 1000); c.Close(); return false; }
-    var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 70) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
+    var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 70 && !ignora) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
   }
   void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   // lo scontrino passa da EpsonFpMate: lascio un file nella sua cartella e aspetto l esito (al massimo sec + 5 secondi), sempre nel thread della finestra
@@ -53,6 +53,7 @@ class Cassa : Form {
       P("POS17 non legge", () => { Pos17("127.0.0.52", sec, false); t.Text = "non letto " + DateTime.Now.Ticks; });
       P("POS17 ok e poi ferma", () => { Pos17("127.0.0.52", 60, true); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
       P("Cifra", () => { cifre.Text = cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });
+      P("POS17 ignora l esito", () => { Pos17("127.0.0.52", sec, true, true); t.Text = "errore di rete " + DateTime.Now.Ticks; });
       P("POS17 perso e poi ferma", () => { Pos17("127.0.0.53", sec, true); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
       return;
     }
