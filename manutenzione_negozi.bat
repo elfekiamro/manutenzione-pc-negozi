@@ -6152,10 +6152,6 @@ public class FinestraTasti : System.Windows.Forms.Form {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   public static string Titolo(IntPtr h) { var b = new StringBuilder(300); GetWindowText(h, b, 300); return b.ToString(); }
   public static IntPtr Trova(string t) { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { if (IsWindowVisible(h) && Titolo(h).Contains(t)) { r = h; return false; } return true; }, IntPtr.Zero); return r; }
-  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr x);
-  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
-  // (SendKeys, mentre scrive, fa girare gli altri messaggi: con due tocchi veloci su un PC lento un tasto si perdeva)
-  public static void Batti(byte vk) { byte s = (byte)MapVirtualKey(vk, 0); keybd_event(vk, s, 0, UIntPtr.Zero); keybd_event(vk, s, 2, UIntPtr.Zero); }
   public void Sopra() { SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); }
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override System.Windows.Forms.CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80 | 0x8; return cp; } }
@@ -6168,7 +6164,7 @@ $k = 1.0; try { $g = $f.CreateGraphics(); $k = $g.DpiX / 96; $g.Dispose() } catc
 $l = [int](74 * $k); $m = [int](6 * $k)
 $carattere = New-Object System.Drawing.Font('Segoe UI', 16, [System.Drawing.FontStyle]::Bold)
 $tasti = @(@('7', '8', '9', 'CANC'), @('4', '5', '6', 'S'), @('1', '2', '3', 'N'), @('0', 'ABC', 'X', 'OK'))
-$codici = @{ CANC = 8; OK = 13; S = 0x53; N = 0x4E }; foreach ($n in 0..9) { $codici[[string]$n] = 0x30 + $n }
+$manda = @{ CANC = '{BACKSPACE}'; OK = '{ENTER}' }
 for ($r = 0; $r -lt 4; $r++) {
     for ($c = 0; $c -lt 4; $c++) {
         $t = $tasti[$r][$c]
@@ -6182,7 +6178,7 @@ for ($r = 0; $r -lt 4; $r++) {
             if ($t -eq 'ABC') { Start-Process osk.exe; return }
             $h = [FinestraTasti]::GetForegroundWindow()
             if (-not [FinestraTasti]::Titolo($h).Contains($TITOLO)) { $h = [FinestraTasti]::Trova($TITOLO); if ($h -ne [IntPtr]::Zero) { [void][FinestraTasti]::SetForegroundWindow($h); Start-Sleep -Milliseconds 150 } }
-            if ([FinestraTasti]::Titolo([FinestraTasti]::GetForegroundWindow()).Contains($TITOLO)) { [FinestraTasti]::Batti($codici[$t]) }
+            if ([FinestraTasti]::Titolo([FinestraTasti]::GetForegroundWindow()).Contains($TITOLO)) { [System.Windows.Forms.SendKeys]::SendWait($(if ($manda[$t]) { $manda[$t] } else { $t.ToLower() })) }
         })
         $f.Controls.Add($b)
     }
