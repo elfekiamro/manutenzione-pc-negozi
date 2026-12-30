@@ -10,20 +10,22 @@ function FotoSchermo($nome) {
     $x = [Convert]::ToBase64String($m.ToArray()); for ($k = 0; $k -lt $x.Length; $k += 3000) { Write-Host ('FOTO|' + $nome + '|' + $x.Substring($k, [math]::Min(3000, $x.Length - $k))) }
 }
 $radice = [System.Windows.Automation.AutomationElement]::RootElement; $titolo = 'Cassa bloccata: cosa e successo?'
-function Finestra { Trova $radice $titolo 'Children' }
+# (cercata per titolo: mentre la cassa e bloccata una ricerca tra tutte le finestre resta ferma ad aspettarla)
+function Finestra { $h = [T]::FindWindow([NullString]::Value, $titolo); if ($h -ne [IntPtr]::Zero) { [System.Windows.Automation.AutomationElement]::FromHandle($h) } }
+$esclama = Centro (Trova $radice 'Segnala blocco cassa' 'Children')
 function ApriNota {
-    $p = Centro (Trova $radice 'Segnala blocco cassa' 'Children'); [void][T]::Tocca($p[0], $p[1]); $n = $null
+    [void][T]::Tocca($esclama[0], $esclama[1]); $n = $null
     for ($i = 0; $i -lt 40 -and -not $n; $i++) { Start-Sleep -Milliseconds 700; $n = Finestra }; Start-Sleep 1; $n
 }
 # un pulsante della finestra, cercato per una parte del nome (alcuni hanno due righe)
 function Pulsante($rx, $sec = 12) {
     for ($i = 0; $i -lt $sec * 2; $i++) {
-        $n = Finestra; if ($n) { $c = $n.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))); foreach ($e in $c) { if ($e.Current.Name -match $rx -and $e.Current.IsEnabled -and -not $e.Current.IsOffscreen) { return $e } } }
+        $n = Finestra; if ($n) { $c = $n.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition); foreach ($e in $c) { if ($e.Current.Name -match $rx -and $e.Current.IsEnabled -and -not $e.Current.IsOffscreen) { return $e } } }
         Start-Sleep -Milliseconds 500
     }
 }
 function Premi($rx, $sec = 12) { $e = Pulsante $rx $sec; if (-not $e) { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $rx); return $false }; $q = Centro $e; [void][T]::Tocca($q[0], $q[1]); Start-Sleep 1; $true }
-function Scritte { $n = Finestra; if (-not $n) { return '' }; $c = $n.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))); (@(foreach ($e in $c) { if (-not $e.Current.IsOffscreen) { $e.Current.Name } }) -join ' | ') }
+function Scritte { $n = Finestra; if (-not $n) { return '' }; $c = $n.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition); (@(foreach ($e in $c) { if (-not $e.Current.IsOffscreen) { $e.Current.Name } }) -join ' | ') }
 function Aspetta($rx, $sec) { for ($i = 0; $i -lt $sec * 2; $i++) { $x = Scritte; if ($x -match $rx) { return $x }; Start-Sleep -Milliseconds 500 }; Write-Host ('   scritte: ' + $x); '' }
 function Cassa2($vecchia) { for ($i = 0; $i -lt 60; $i++) { $p = Get-Process CassaFinta -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $vecchia -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1; if ($p) { return $p }; Start-Sleep -Milliseconds 500 } }
 function CassaPronta($sec) { $x = Cassa $sec; Start-Sleep 36; $x }

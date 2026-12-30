@@ -6041,7 +6041,7 @@ function ApriCome($i) {
 # per la finestra della nota: quale programma, se e bloccato e da quanto, chi sta aspettando
 function ScriviAdesso($s) {
     $r = '0|||0|'
-    if ($s -and $s.P -and -not $s.P.HasExited) {
+    if ($s -and $s.Apri -and -not $s.P.HasExited) {
         $x = [RegVita]::Leggi([uint32]$s.P.Id); $bl = $x -and $x.Bloccata; $chi = ''
         if ($s.B -and (AttesaCliente $s.B)) { $chi = $(if ($s.B.Attesa) { '"' + $s.B.Attesa.Nome + '" dalle ' + (OraDi $s.B.Attesa.Dal) } else { 'la cassa automatica' }) }
         $r = @($s.P.Id, $s.Nome, [int][bool]$bl, $(if ($bl) { [int]((Get-Date) - $x.BloccoDal).TotalSeconds } else { 0 }), $chi) -join '|'
@@ -6056,7 +6056,7 @@ function LeggiAdesso {
 function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
 function ChiudiRiapri($id, $eraBloccata) {
     $s = $aperte[$id]
-    if (-not $s -or $s.P.HasExited) { ScriviEsito 'no' 0 'TS Retail si era gia chiuso: aprilo dalla sua icona.'; return }
+    if (-not $s -or -not $s.Apri -or $s.P.HasExited) { ScriviEsito 'no' 0 'TS Retail si era gia chiuso: aprilo dalla sua icona.'; return }
     $x = [RegVita]::Leggi([uint32]$id); $bl = [bool]($x -and $x.Bloccata)
     if ($eraBloccata -and -not $bl) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
     RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'
@@ -6381,7 +6381,7 @@ function Guarda {
         }
         # finche la finestra della nota e aperta le dico come sta la cassa, e guardo se hanno toccato CHIUDI E RIAPRI
         if ($notaDal) {
-            if (-not $notaDi -or $notaDi.P.HasExited -or $notaDi.Etichetta -ne 'TS RETAIL') { $notaDi = @($aperte.Values | Where-Object { $_.Etichetta -eq 'TS RETAIL' }) | Select-Object -First 1 }
+            if (-not $notaDi -or -not $notaDi.Apri -or $notaDi.P.HasExited) { $notaDi = @($aperte.Values | Where-Object { $_.Apri }) | Select-Object -First 1 }   # (Apri: solo TS Retail, mai un altro programma)
             ScriviAdesso $notaDi
             if (Test-Path -LiteralPath $fileChiudi) {
                 $x = @([string](Get-Content -LiteralPath $fileChiudi -TotalCount 1) -split '\|'); $vecchio = ((Get-Date) - (Get-Item -LiteralPath $fileChiudi).LastWriteTime).TotalSeconds -gt 60; Remove-Item -LiteralPath $fileChiudi -Force
