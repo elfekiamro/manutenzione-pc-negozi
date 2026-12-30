@@ -23,6 +23,20 @@ Titolo 'Installa il registratore (27) sul PC con il database'
 Bat 27 | Write-Host
 Controlla 'attivita per leggere SQL' ([bool](Get-ScheduledTask -TaskName 'Problemi SQL cassa' -ErrorAction SilentlyContinue))
 
+Titolo 'Registratore messo da solo (singoli passaggi > 8) su un PC fatto con una versione vecchia: lo accende lui, salvando prima il valore originale'
+function Accesa { [int](Uno $adm "SELECT COUNT(*) FROM sys.dm_xe_sessions WHERE name = 'Negozio problemi cassa'") }
+function ComePrima { Fai $adm 'IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = ''Negozio problemi cassa'') DROP EVENT SESSION [Negozio problemi cassa] ON SERVER'; Fai $adm "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'blocked process threshold (s)', 0; RECONFIGURE; EXEC sp_configure 'show advanced options', 0; RECONFIGURE;" }
+$fc = "$M\backup_originale\sql_config.xml"
+ComePrima; Move-Item $fc "$fc.via"; Start-ScheduledTask 'Problemi SQL cassa'; Start-Sleep 12
+Controlla 'FAI TUTTO mai fatto (nessuna copia delle impostazioni): non tocca SQL' ((Accesa) -eq 0)
+Move-Item "$fc.via" $fc -Force; $x = @(Import-Clixml $fc | Select-Object * -ExcludeProperty Blocchi); $x | Export-Clixml $fc
+Controlla 'copia vecchia senza la soglia dei blocchi' (-not @(Import-Clixml $fc)[0].PSObject.Properties['Blocchi'])
+Bat 27 | Write-Host
+for ($i = 0; $i -lt 30 -and (Accesa) -eq 0; $i++) { Start-Sleep 1 }
+Controlla 'sessione accesa dal registratore' ((Accesa) -eq 1) ('dopo ' + $i + ' s')
+Start-Sleep 1; Controlla 'soglia dei blocchi 5 secondi' ([int](Uno $adm "SELECT CAST(value_in_use AS int) FROM sys.configurations WHERE name = 'blocked process threshold (s)'") -eq 5)
+$x = @(Import-Clixml $fc); Controlla 'valore originale salvato prima di cambiarlo' ($x[0].PSObject.Properties['Blocchi'] -and [int]$x[0].Blocchi -eq 0) ('Blocchi=' + $x[0].Blocchi)
+
 Titolo 'CASSA-1 lascia una transazione aperta, CASSA-2 aspetta'
 $c1 = Apri 'TS Retail' 'CASSA-1'; $c2 = Apri 'TS Retail' 'CASSA-2'
 Fai $c1 'BEGIN TRAN; UPDATE TOP (5000) dbo.Scontrini SET Importo = 1'

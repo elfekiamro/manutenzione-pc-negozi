@@ -23,6 +23,11 @@ Lancia 'riconosciuti' @('3', '2', 'S', 'N', 'A', '3', '3', 'N', '', '', '0', '0'
 $d = @(Get-Content 'C:\Manutenzione\dispositivi.txt'); $d | ForEach-Object { Write-Host ('   ' + $_) }
 if (@($d | Where-Object { $_ -eq 'POS carte|192.168.250.5|1024' }).Count -eq 1 -and -not ($d -match '192.168.250.6')) { Write-Host '   OK il POS riconosciuto e in elenco, la stampante no (risposto N)' } else { Write-Host '   !!! NO riconosciuti'; $script:male = 1 }
 Remove-Item 'C:\Manutenzione\blocchi\apparecchi.txt', 'C:\Manutenzione\dispositivi.txt' -Force
+Titolo 'REGISTRATORE da solo (singoli passaggi > 8): prima chiede POS, stampante e Paypod'
+Lancia 'registratore' @('8', '8', 'A', '1', '127.0.0.1', '', '', '0', '0', '0') 200
+$d = @(Get-Content 'C:\Manutenzione\dispositivi.txt'); $ta = Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue
+if ($d -contains 'POS carte|127.0.0.1|' -and $ta) { Write-Host ('   OK dispositivo in elenco e registratore installato (' + $ta.State + ')') } else { Write-Host ('   !!! NO registratore da solo: ' + ($d -join ' / ') + ' - attivita ' + [bool]$ta); $script:male = 1 }
+Remove-Item 'C:\Manutenzione\dispositivi.txt' -Force
 Titolo 'GOOGLE a mano: link sbagliato, poi togli'
 Lancia 'google' @('3', '3', 'http//sbagliato', '', '3', '3', 'NO', '', '0', '0', '0') 90
 Titolo 'EMAIL a mano: nome negozio e password'

@@ -202,6 +202,7 @@ echo    4 - Antivirus Defender + Firewall  (compatibili con TeamSystem e SQL)
 echo    5 - Database SQL: impostazioni veloci + manutenzione settimanale
 echo    6 - Velocizza il PC  (energia, servizi, app inutili, disco)
 echo    7 - Disattiva IPv6  (IPv4 predefinito)
+echo    8 - Registratore dei problemi della cassa  (1 minuto, la cassa puo restare aperta)
 call :scelta_sottomenu
 if "%SCELTA%"=="1" goto op_pulizia
 if "%SCELTA%"=="2" goto op_spegnimento
@@ -210,6 +211,7 @@ if "%SCELTA%"=="4" goto op_difesa
 if "%SCELTA%"=="5" goto op_sql
 if "%SCELTA%"=="6" goto op_velocizza
 if "%SCELTA%"=="7" goto op_ipv6off
+if "%SCELTA%"=="8" goto op_reginstalla
 goto menu
 
 :menu_emergenza
@@ -492,6 +494,7 @@ call :esegui_ps IPFISSO
 goto fine_op
 
 :op_reginstalla
+if not "%AUTO%"=="1" if not exist "%LOGDIR%\dispositivi.txt" call :esegui_ps DISPOSITIVI
 call :registratore
 goto fine_op
 
@@ -5589,6 +5592,7 @@ if (@(Istanze).Count) {
         $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
         $st = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName 'Problemi SQL cassa' -Action $a -Principal $pr -Settings $st -Force -ErrorAction Stop | Out-Null
+        Start-ScheduledTask -TaskName 'Problemi SQL cassa'   # la prima volta accende la registrazione dei problemi dentro SQL (se manca)
     } catch { Log ('Attivita Problemi SQL cassa non creata: ' + $_.Exception.Message) }
 } else { Unregister-ScheduledTask -TaskName 'Problemi SQL cassa' -Confirm:$false; Remove-Item -LiteralPath (Join-Path $env:LOGDIR 'problemi_sql.ps1') -Force }
 # registro del firewall: solo i pacchetti bloccati (per vedere se blocca il POS)
@@ -5609,7 +5613,7 @@ if ($ok -and ($cambiato -or $gira.Count -eq 0)) {
     $gira = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and [string]$_.CommandLine -match 'registratore\.ps1"?\s*$' })
 }
 if (-not $ok) { }
-elseif ($gira.Count) { Write-Host '       OK - acceso: quando c e un problema salva cosa e successo e qual e la causa probabile (e manda una email)'; Log 'Registratore blocchi cassa acceso' }
+elseif ($gira.Count) { Write-Host ('       OK - acceso: quando c e un problema salva cosa e successo e qual e la causa probabile' + $(if (LeggiEmail) { ' (e manda una email)' } else { ' (per averlo anche per email: opzione 3, poi 1)' })); Log 'Registratore blocchi cassa acceso' }
 elseif (-not (Get-CimInstance Win32_ComputerSystem).UserName) { Write-Host '       OK - installato: parte quando qualcuno accede a Windows'; Log 'Registratore blocchi cassa installato (nessuno collegato a Windows)' }
 else { Write-Host '       NO - installato ma non e partito: riavvia il PC'; Log 'Registratore blocchi cassa installato ma non partito' }
 Write-Host '       Alla cassa: quando qualcosa non va tocca il pulsante rosso "!" sul bordo dello schermo. Elenco dei problemi: opzione 4, poi 5'
@@ -5642,6 +5646,14 @@ foreach ($i in @(Istanze)) {
     if (-not $cn) { $r.Add('non riesco a leggere SQL ' + $i.Nome); continue }
     try { foreach ($x in @(SqlAdesso $cn)) { if ($x) { $r.Add([string]$x) } } } catch { $r.Add('lettura non riuscita: ' + $_.Exception.Message) }
     try { foreach ($p in (LeggiProblemiSql $cn (Get-Date).AddMinutes(-5) (Get-Date))) { $r.Add($p.Quando.ToString('HH:mm:ss') + ' ' + $p.Tipo + $(if ($p.Sec) { ' ' + $p.Sec + ' s' } else { '' }) + ': ' + $p.Testo) } } catch { }
+    # SQL non registra i problemi (es. registratore messo da solo, senza FAI TUTTO della versione nuova): lo accendo, dopo aver salvato il valore originale
+    try {
+        $fb = Join-Path $PSScriptRoot 'backup_originale\sql_config.xml'
+        if ([int](SqlValore $cn ("SELECT COUNT(*) FROM sys.dm_xe_sessions WHERE name = N'" + $SESSIONE_SQL + "'")) -eq 0 -and (Test-Path -LiteralPath $fb) -and @(Import-Clixml -LiteralPath $fb | Where-Object { $_.Istanza -eq $i.Server }).Count) {
+            $null = SistemaConfigSql $cn $i
+            Log ('Registrazione dei problemi SQL accesa: ' + (AccendiProblemiSql $cn))
+        }
+    } catch { Log ('Registrazione dei problemi SQL non accesa: ' + $_.Exception.Message) }
     $cn.Close()
 }
 if (-not $r.Count) { $r.Add('niente di strano in SQL: nessuna cassa ferma, nessuna richiesta lenta') }
