@@ -45,7 +45,7 @@ Controlla 'ha imparato come passano gli scontrini' ([string](Get-Content "$blocc
 Titolo '2) EpsonFpMate ha finito, TS Retail resta fermo'
 Clic $c.B['Carta e poi ferma']
 $x = Atteso 'colpa a TS Retail, con gli orari di EpsonFpMate' 70 'BLOCCO' 'TS RETAIL' 'passato a EpsonFpMate alle [\d:]+, che lo ha finito alle [\d:]+'
-if ($x) { $r = Rapporto $x; Controlla 'cronologia con lo scontrino e l esito' ($r -match 'SCONTR .*lascia a EpsonFpMate: sco\d+\.txt' -and $r -match 'SCONTR .*EpsonFpMate scrive l esito: sco\d+\.out'); Controlla 'come sta EpsonFpMate' ($r -match '--- EpsonFpMate' -and $r -match 'aperto dalle' -and $r -match 'cartella degli scontrini: C:\\Scontrini\\IN') }
+if ($x) { $r = Rapporto $x; Controlla 'cronologia con lo scontrino e l esito' ($r -match 'SCONTR .*lascia a EpsonFpMate: sco\d+\.txt' -and $r -match 'SCONTR .*EpsonFpMate scrive l esito: sco\d+\.out' -and $r -notmatch '\.tmp' -and $r -match 'EpsonFpMate --> Stampante'); Controlla 'come sta EpsonFpMate' ($r -match '--- EpsonFpMate' -and $r -match 'aperto dalle' -and $r -match 'cartella degli scontrini: C:\\Scontrini\\IN') }
 
 Titolo '3) il POS dice si, ma nessuno scontrino arriva a EpsonFpMate'
 Clic $c.B['Carta senza scontrino']
@@ -69,8 +69,13 @@ Modo 'messaggio'; Clic $c.B['Carta']
 $x = Atteso 'il messaggio' 40 'ERRORE' 'STAMPANTE' 'Stampante fiscale non collegata'
 $x = Atteso 'colpa a EpsonFpMate, con il messaggio' 60 'BLOCCO' 'EPSONFPMATE' 'forse nascosto dietro la cassa: .Stampante fiscale non collegata'
 FermaFp; Remove-Item 'C:\Scontrini\IN\*' -Force; Modo 'normale'; AvviaFp; Start-Sleep 30
+Controlla 'EpsonFpMate chiuso e riaperto subito: niente da salvare' (@(Nuove 1).Count -eq 0)
 
-Titolo '7) EpsonFpMate si chiude mentre la cassa lavora'
+Titolo '7) EpsonFpMate va in errore e poi viene chiuso a mano, mentre la cassa lavora'
+Modo 'errore'
+$x = Atteso 'errore di EpsonFpMate' 90 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'si e chiuso per errore \((System\.)?InvalidOperationException'
+Get-Process WerFault, WerFaultSecure -ErrorAction SilentlyContinue | Stop-Process -Force; Modo 'normale'; AvviaFp; Start-Sleep 30
+Controlla 'riaperto: niente altro da salvare' (@(Nuove 1).Count -eq 0)
 FermaFp
 $x = Atteso 'lo dice subito' 60 'PROGRAMMA CHIUSO' 'EPSONFPMATE' 'si e chiuso e non si e riaperto'
 Titolo '8) pagamento con EpsonFpMate chiuso'
@@ -95,16 +100,19 @@ Clic $c.B['Carta senza scontrino']
 $x = Atteso 'nessuno scontrino, senza averne visti passare prima' 70 'BLOCCO' 'TS RETAIL' 'nessuno scontrino nemmeno a EpsonFpMate'
 
 Titolo '12) configurazione scritta in altri modi, rovinata, cartella sparita'
+$rx = 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$'
 foreach ($k in 'setting', 'add', 'annidati') {
-    $n0 = Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$'; Set-Content $conf $stili[$k] -Encoding UTF8
-    for ($i = 0; $i -lt 50 -and (Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$') -le $n0; $i++) { Start-Sleep 1 }
-    Controlla ('configurazione "' + $k + '"') ((Registro 'EpsonFpMate: scontrini in C:\\Scontrini\\IN, esiti in C:\\Scontrini\\OUT$') -gt $n0) ([string]$i + ' s')
+    $n1 = Registro 'cartella non trovata'; Set-Content $conf '<vuota/>' -Encoding UTF8; for ($i = 0; $i -lt 50 -and (Registro 'cartella non trovata') -le $n1; $i++) { Start-Sleep 1 }
+    $n0 = Registro $rx; Set-Content $conf $stili[$k] -Encoding UTF8
+    for ($i = 0; $i -lt 50 -and (Registro $rx) -le $n0; $i++) { Start-Sleep 1 }
+    Controlla ('configurazione "' + $k + '"') ((Registro $rx) -gt $n0) ([string]$i + ' s')
 }
 Set-Content $conf '<rovinato><InputFolder>C:\Scontrini\IN'; for ($i = 0; $i -lt 50 -and -not (Registro 'configurazione non letta'); $i++) { Start-Sleep 1 }
 Controlla 'configurazione rovinata: solo una riga nel registro' ((Registro 'configurazione non letta') -eq 1)
 Clic $c.B['Carta']; Start-Sleep 14; Controlla 'le vendite vanno avanti come prima' (@(Nuove 2).Count -eq 0)
 Set-Content $conf $stili['voci'] -Encoding UTF8; Start-Sleep 35
 FermaFp; Remove-Item 'C:\Scontrini\IN' -Recurse -Force; Start-Sleep 40; $script:viste = @(Righe).Count   # (qui dice giustamente che EpsonFpMate si e chiuso)
+Controlla 'cartella sparita: non prende quella sopra' ((Registro 'scontrini in C:\\Scontrini,') -eq 0 -and [string](Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'EpsonFpMate: scontrini in' } | Select-Object -Last 1) -match 'cartella non trovata')
 Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 'EpsonFpMate' } | Select-Object -Last 8 | Write-Host
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 5; if (-not $c.P.HasExited) { $c.P.Kill() }
 

@@ -48,7 +48,7 @@ Controlla 'manutenzione SQL: spiega che non serve' ($log -match 'Qui non serve: 
 $disp = @(Get-Content "$M\dispositivi.txt" -ErrorAction SilentlyContinue); $disp | ForEach-Object { Write-Host ('   ' + $_) }
 Controlla 'POS e stampante in elenco, il doppione no' ($disp.Count -eq 2 -and $disp[0] -like 'POS carte|127.0.0.50*' -and $disp[1] -like 'Stampante fiscale|127.0.0.60*')
 Controlla 'FAI TUTTO completato' ($log -match 'FAI TUTTO completato')
-Controlla 'FAI TUTTO: nessuna riga ERRORE' (-not ($log -cmatch 'ERRORE'))
+$e = @($log -split "`r?`n" | Where-Object { $_ -cmatch 'ERRORE' -and $_ -notmatch 'email di prova NON mandata' }); Controlla 'FAI TUTTO: nessuna riga ERRORE (tranne l email: qui non puo partire)' ($e.Count -eq 0) ($e -join ' / ')
 
 Titolo 'Firewall: regola per i dispositivi, tolta quella che bloccava la cassa'
 $d = Get-NetFirewallRule -DisplayName 'Negozio - Dispositivi' -ErrorAction SilentlyContinue

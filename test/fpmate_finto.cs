@@ -1,5 +1,5 @@
 // EpsonFpMate finto: legge le cartelle da Settings.xml, guarda ogni 125 ms se c e uno scontrino, lo manda alla stampante, scrive l esito e toglie il file.
-// Il file modo.txt dice come si deve comportare: normale, piano (9 secondi), muta (la stampante non risponde), ignora (non prende i file), messaggio (stampante non collegata, chiede se riprovare)
+// Il file modo.txt dice come si deve comportare: normale, piano (9 secondi), muta (la stampante non risponde), ignora (non prende i file), messaggio (stampante non collegata, chiede se riprovare), errore (si chiude da solo)
 using System; using System.IO; using System.Net.Sockets; using System.Threading; using System.Windows.Forms; using System.Xml;
 class FpMateFinto {
   static string Voce(XmlDocument x, string n) { return x.SelectSingleNode("//" + n).InnerText; }
@@ -7,7 +7,7 @@ class FpMateFinto {
     var x = new XmlDocument(); x.Load(@"C:\ProgramData\EPSON\EpsonFpMate\Settings.xml"); string da = Voce(x, "InputFolder"), a = Voce(x, "OutputFolder");
     while (true) {
       Thread.Sleep(125); string modo = "normale"; try { modo = File.ReadAllText(@"C:\Scontrini\modo.txt").Trim(); } catch { }
-      if (modo == "ignora") continue;
+      if (modo == "ignora") continue; if (modo == "errore") throw new InvalidOperationException("prova");
       foreach (var f in Directory.GetFiles(da, "*.txt")) {
         if (modo == "messaggio") { MessageBox.Show("Stampante fiscale non collegata (192.168.1.60). Riprovare?", "EpsonFpMate", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning); }
         string esito = "ok";
