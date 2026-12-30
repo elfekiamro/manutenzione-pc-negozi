@@ -4818,10 +4818,10 @@ public static class RegNet {
     l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
   }
   // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto e in quanti pezzi da 5 secondi, misura tipica di domande e risposte, ora del primo
-  public class Abitudine { public int Volte, Domande, Quarti, Cinque; public double Byte, Sec; public long Out, Out1, In, MaxOut; public DateTime Primo; public bool Corta; }
+  public class Abitudine { public int Volte, Domande, Grandi, Quarti, Cinque; public double Byte, Sec; public long Out, Out1, In, MaxOut; public DateTime Primo; public bool Corta; }
   public static Abitudine Abitudini(string ip, int porta, DateTime da, DateTime a) {
     var r = new Abitudine(); var q = new HashSet<int>(); var k = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
-    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); k.Add((int)((a - f.Da).TotalSeconds / 5)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
+    foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); k.Add((int)((a - f.Da).TotalSeconds / 5)); if (f.Out > 0) o.Add(f.Out); if (f.Out >= 10) r.Grandi++; if (f.In > 0) n.Add(f.In); }
     o.Sort(); n.Sort(); r.Quarti = q.Count; r.Cinque = k.Count; r.Domande = o.Count; if (r.Volte > 0) r.Byte = b / r.Volte; if (o.Count > 0) { r.Out = o[(o.Count - 1) * 3 / 4]; r.Out1 = o[(o.Count - 1) / 4]; r.MaxOut = o[o.Count - 1]; } if (n.Count > 0) r.In = n[(n.Count - 1) * 3 / 4]; return r;
   }
   // domande tutte uguali mandate a intervalli regolari, almeno 8 volte e al secondo (lo stato chiesto ogni 20 o 30 secondi): le loro misure. Gli scontrini non sono mai cosi regolari
@@ -5231,6 +5231,9 @@ function Abitudine($ip, $porta, $t0, $nato) {
     if ($i -ge $t0) { return }
     $h = [RegNet]::Abitudini($ip, $porta, $i, $t0); if (-not $h.Volte -or ($corta -and ($h.Primo - $i).TotalSeconds -gt 40)) { return }
     $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds; $h.Corta = $corta
+    # POS (o un apparecchio non in elenco, che puo essere il POS): ogni pagamento comincia con una domanda della stessa misura, ma due pagamenti vicini non sono uno stato chiesto di continuo
+    if ((TipoDispositivo ([RegNet]::Nomi[$ip])) -notin 'STAMPANTE', 'PAYPOD' -and ($h.Grandi -lt 4 -or $h.Sec / $h.Grandi -gt 12)) { return }
+    if ($corta -and $h.Domande -lt $h.Sec / 15 + 1) { return }   # (due scontrini uguali appena aperto)
     # programma o registratore partiti da poco: bastano 4 domande tutte uguali e senza pause da quando e partito
     if ($corta -and $h.Sec -ge 6 -and $h.Domande -ge 4 -and $h.Out1 -eq $h.MaxOut -and $h.Cinque -ge [math]::Floor($h.Sec / 5)) { return $h }
     if ($h.Sec -lt 30 -or $h.Quarti -lt [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { return }
@@ -5329,8 +5332,8 @@ $nomiPid = @{}   # i programmi che guardo, anche quelli gia chiusi
 function NomePid($id) { $n = [string]$nomiPid[[int]$id]; if (-not $n) { $n = [string](Get-Process -Id $id).ProcessName }; $n }
 function Verdetto($s, $b) {
     $r = VerdettoBase $s $b; $muto = $b.Attesa -and -not $b.Attesa.Risposta
-    # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando
-    if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
+    # si stava aprendo e non aspettava ne il POS ne un apparecchio che non risponde: sta solo caricando (se ha gia fatto un pagamento con il POS era aperto da un pezzo)
+    if ($b.Esito -eq 'ripartito' -and -not $b.Segnalato -and -not $r.PosT -and (SiApre $s $b) -and ((-not $r.Normale -and $r.Colpa -in $s.Etichetta, 'DATABASE', 'PC LENTO', 'INTERNET', 'PROGRAMMA LOCALE') -or ($r.Colpa -in 'STAMPANTE', 'PAYPOD' -and -not $muto))) { $r.Normale = $true; $r.Colpa = 'AVVIO'; $r.Perche = 'il programma si stava aprendo' }
     $null = ConFpMate $s $b $r   # lo scontrino passa da EpsonFpMate?
     $null = ConPila $s $b $r   # dove era fermo, dentro il programma
     $r

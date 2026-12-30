@@ -200,6 +200,9 @@ if ($x) { Controlla 'durata del solo blocco vero' ([int]$x.Sec -ge 11 -and [int]
 Start-Sleep 3; Controlla 'niente altro' (@(Nuove 1).Count -eq 0)
 
 Titolo 'L) domanda aperta che nessuno vede: non e un blocco'
+# (la finestra nera del servizio di GitHub sta dietro alla cassa e scrive di continuo: la tolgo, se no sembra che la cassa cambi)
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Giu { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); }' -ErrorAction SilentlyContinue
+Get-Process | Where-Object { $_.MainWindowTitle -match 'hosted-compute-agent' } | ForEach-Object { [void][Giu]::ShowWindow($_.MainWindowHandle, 6) }; Start-Sleep 1; [void][T]::SetForegroundWindow([T]::FindWindow([NullString]::Value, 'Cassa finta - vendita')); Start-Sleep 1
 Clic $c.B['Domanda nascosta']; Start-Sleep 2
 foreach ($i in 1..8) { Start-Sleep 3; Clic $c.B['Ciclo'] }
 Start-Sleep 12
