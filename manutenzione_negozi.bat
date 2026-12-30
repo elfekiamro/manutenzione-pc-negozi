@@ -4217,10 +4217,11 @@ public static class RegW {
   // ultimi clic/tasti con il programma che era in primo piano
   static long[] inT = new long[128]; static uint[] inP = new uint[128]; static int inN = 0;
   static void Ingresso() { uint p = Pid(GetForegroundWindow()); lock (inT) { inT[inN % 128] = DateTime.Now.Ticks; inP[inN % 128] = p; inN++; } }
-  // tocchi e tasti dopo un certo momento: quante volte (una lettura del codice a barre = una volta), ora del primo e dell ultimo
-  public static long[] Tocchi(uint pid, long daTicks) {
+  // tocchi e tasti tra due momenti: quante volte (una lettura del codice a barre = una volta), ora del primo e dell ultimo
+  public static long[] Tocchi(uint pid, long daTicks) { return Tocchi(pid, daTicks, long.MaxValue); }
+  public static long[] Tocchi(uint pid, long daTicks, long aTicks) {
     long n = 0, primo = 0, ult = 0, volta = 0;   // stessa volta: a meno di 0,4 secondi dal precedente e di 1,5 dal primo della volta
-    lock (inT) { for (int k = Math.Max(0, inN - 128); k < inN; k++) { int i = k % 128; if (inP[i] != pid || inT[i] < daTicks) continue; if (n == 0) primo = inT[i]; if (n == 0 || inT[i] - ult > 4000000 || inT[i] - volta > 15000000) { n++; volta = inT[i]; } ult = inT[i]; } }
+    lock (inT) { for (int k = Math.Max(0, inN - 128); k < inN; k++) { int i = k % 128; if (inP[i] != pid || inT[i] < daTicks || inT[i] > aTicks) continue; if (n == 0) primo = inT[i]; if (n == 0 || inT[i] - ult > 4000000 || inT[i] - volta > 15000000) { n++; volta = inT[i]; } ult = inT[i]; } }
     return new long[] { n, primo, ult };
   }
   // le finestre del programma divise in 80 x 60 quadretti: per ognuno un numero che cambia se cambia anche un solo punto
@@ -4281,6 +4282,7 @@ public class RegVista {
   int[] rif, prec, v1 = new int[4800], v2 = new int[4800], v3 = new int[4800]; byte[] rumore = new byte[4800], nuovi = new byte[4800], fila = new byte[4800];
   List<int> orologi = new List<int>(); int calma = 0;
   public DateTime Dal = DateTime.Now;   // ultima volta che e cambiato qualcosa
+  public DateTime Forse = DateTime.MinValue;   // ultimo cambiamento dubbio: piccolo, appena scattato il minuto. Puo essere l orologio, o quello che hanno toccato
   public DateTime Pulito = DateTime.Now;
   public int Visti = 0;                 // cambiamenti visti mentre toccavano: finche non ne vedo qualcuno la foto potrebbe non funzionare su questo PC
   public string Cosa = "";              // quanti quadretti e dove (solo per i test)
@@ -4297,7 +4299,7 @@ public class RegVista {
     bool minuto = veri <= 8 && DateTime.Now.Second <= 5;
     if (tutti > 0) for (int i = 0; i < ora.Length; i++) if (ora[i] != rif[i] && prec[i] != rif[i]) { if (nessunoTocca && veri <= 8) Impara(i, ora[i]); rif[i] = ora[i]; }
     prec = ora; if (calma >= 5 && (DateTime.Now - Pulito).TotalMinutes >= 10) Dimentica();
-    bool cambia = (veri > 0 && !minuto) || adesso >= 150;
+    bool cambia = (veri > 0 && !minuto) || adesso >= 150; if (veri > 0 && !cambia) Forse = DateTime.Now;
     if (cambia) { Dal = DateTime.Now; if (!nessunoTocca && Visti < 1000) Visti++; Cosa = veri + " quadretti, da colonna " + primo % 80 + " riga " + primo / 80 + ", adesso " + adesso; } return cambia;
   }
   // un quadretto che da solo cambia a ogni foto, per 15 secondi, e prende sempre valori nuovi sono i secondi di un orologio (il cursore ne ha solo due, i soldi nel Paypod non arrivano cosi regolari)
@@ -5717,8 +5719,8 @@ function Guarda {
             $toccano = [RegW]::Tocchi([uint32]$pf, (Get-Date).AddSeconds(-8).Ticks)[0] -gt 0   # un cambiamento lo vedo anche 4 o 5 secondi dopo il tocco
             if ($v.Guarda([RegW]::Impronta([uint32]$pf), -not $toccano) -and $env:REG_DEBUG -and $toccano) { RegScrivi ('debug: la finestra cambia: ' + $v.Cosa) }
             if (-not $s.B) {
-                # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi. Solo se prima ho visto lo schermo cambiare con i tocchi, e al massimo 8 volte al giorno
-                $t = [RegW]::Tocchi([uint32]$pf, $v.Dal.Ticks); if ($ferme.Giorno -ne $ora.Date) { $ferme = @{ Giorno = $ora.Date; Volte = 0 } }
+                # tocchi rimasti senza effetto: almeno 4 volte, il primo da almeno 15 secondi (gli ultimi 5 secondi non contano: l effetto si deve ancora vedere). Solo se prima ho visto lo schermo cambiare con i tocchi, e al massimo 8 volte al giorno
+                $t = [RegW]::Tocchi([uint32]$pf, [math]::Max($v.Dal.Ticks, $v.Forse.Ticks), (Get-Date).AddSeconds(-5).Ticks); if ($ferme.Giorno -ne $ora.Date) { $ferme = @{ Giorno = $ora.Date; Volte = 0 } }
                 if ($t[0] -ge 4 -and ((Get-Date).Ticks - $t[1]) -ge 150000000 -and $v.Visti -ge 3 -and $ferme.Volte -lt 8) { Apri $s 'ferma' ('hanno toccato ' + $t[0] + ' volte e sullo schermo non e cambiato niente (Windows non la segna "Non risponde")') ([datetime][long]$t[1]) }
             }
             elseif ($s.B.Modale -and [RegFin]::Una($princ1[[uint32]$pf]).Abilitata) { $v.Riparti(); Chiudi $s 'ripartito' $ora 'hanno risposto alla finestra aperta e il programma e andato avanti' }

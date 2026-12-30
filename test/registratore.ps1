@@ -193,7 +193,7 @@ if (-not $x) { Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -match 
 Titolo 'I2) prima viva ma ferma, poi Non risponde: conta solo il blocco vero, il resto e una nota'
 Clic @($c.B['Paga normale'][0], ($c.B['Paga normale'][1] - 60)); Start-Sleep 6
 [void][T]::Tocca($c.B['Ferma poi bloccata'][0], $c.B['Ferma poi bloccata'][1])
-foreach ($i in 1..7) { Start-Sleep 4; [void][T]::Tocca($c.B['Ferma poi bloccata'][0], $c.B['Ferma poi bloccata'][1]) }
+foreach ($i in 1..8) { Start-Sleep 4; [void][T]::Tocca($c.B['Ferma poi bloccata'][0], $c.B['Ferma poi bloccata'][1]) }
 $x = Atteso 'blocco vero dopo la finestra ferma' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'
 if ($x) { Controlla 'durata del solo blocco vero' ([int]$x.Sec -ge 11 -and [int]$x.Sec -le 17) ($x.Sec + ' s'); Controlla 'dice che prima non cambiava' ([string](Get-Content ("$blocchi\" + $x.Cartella + '\RAPPORTO.txt') -Raw -Encoding UTF8) -match 'Prima: +gia dalle \d\d:\d\d:\d\d toccavano') }
 Start-Sleep 3; Controlla 'niente altro' (@(Nuove 1).Count -eq 0)

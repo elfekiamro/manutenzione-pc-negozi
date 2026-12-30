@@ -50,7 +50,7 @@ class Cassa : Form {
     P("Va in errore", () => { throw new InvalidOperationException("Riferimento a un oggetto non impostato (prova)"); });
     P("Esce con codice 3", () => { Environment.Exit(3); });
     P("Cifra", () => { cifre.Text = cifre.Text.StartsWith("art") || cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });
-    P("Ferma poi bloccata", () => { Enabled = false; var f = DateTime.Now.AddSeconds(32); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Thread.Sleep(14000); Enabled = true; BackColor = Color.Khaki; t.Text = "ok"; });
+    P("Ferma poi bloccata", () => { Enabled = false; var f = DateTime.Now.AddSeconds(38); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Thread.Sleep(14000); Enabled = true; BackColor = Color.Khaki; t.Text = "ok"; });
     P("Paga e stampa piano", () => { if (Pos("127.0.0.50", 60)) { Stampa("127.0.0.61"); t.Text = "pagato e stampato " + DateTime.Now.Ticks; } });
     P("Contanti", () => { Stampa("127.0.0.61"); t.Text = "contanti " + DateTime.Now.Ticks; });
     P("Chiude piano", () => { chiudePiano = true; Close(); });
