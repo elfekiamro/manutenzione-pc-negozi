@@ -8,13 +8,18 @@ $logf = "$M\log_$env:COMPUTERNAME.txt"
 $righe = Get-Content $bat
 
 function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
-function Esegui($opz, $nome) {
+$script:no = 0
+function Controlla($cosa, $ok) { if ($ok) { Write-Host ('   [OK] ' + $cosa) } else { Write-Host ('   [NO] ' + $cosa); $script:no++ } }
+# nessuna opzione deve scrivere ERRORE o il testo rosso di PowerShell ($attesi: righe che in quel punto sono giuste)
+function Esegui($opz, $nome, $attesi = '^$') {
     Titolo ('OPZIONE ' + $opz + ' (' + $nome + ')')
     $t0 = Get-Date
     $out = Join-Path $ris ('out_' + $nome + '.txt')
     & cmd.exe /c "`"$bat`" $opz" *> $out
     Get-Content $out | Where-Object { $_ -ne '' } | ForEach-Object { $_ -replace [char]12, '' } | Write-Host
     Write-Host ('---- fine opzione ' + $opz + ' in ' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min')
+    $err = @(Get-Content $out | Where-Object { $_ -cmatch 'ERRORE|CategoryInfo|FullyQualifiedErrorId|ParserError' -and $_ -notmatch $attesi })
+    Controlla ('opzione ' + $opz + ' (' + $nome + '): nessuna riga di errore' + $(if ($err.Count) { ' - ' + $err[0].Trim() } else { '' })) ($err.Count -eq 0)
 }
 function Attivita($n) {
     $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
@@ -92,6 +97,10 @@ $env:NEGOZIO_FINESTRA = '1'
 Remove-Item Env:\NEGOZIO_FINESTRA
 
 Esegui 11 '11_fai_tutto'
+$ft = [IO.File]::ReadAllText((Join-Path $ris 'out_11_fai_tutto.txt'))
+Controlla 'FAI TUTTO arriva alla verifica finale' ($ft -match 'Verifica finale' -and $ft -match 'RISULTATO')
+Controlla 'spegnimento: la riga e intera' ($ft -match 'aspetta, max 2 ore\)')
+Controlla 'ora italiana' ((& tzutil /g) -eq 'W. Europe Standard Time')
 foreach ($n in 'shutdown', 'Manutenzione SQL', 'Pulizia settimanale', 'Controllo giornaliero', 'Diagnosi PC', 'Diagnosi PC riprendi', 'Controllo dispositivi') { Attivita $n | Write-Host }
 Veloci 'DOPO FAI TUTTO'
 RiavviaSql 'il diritto volume vale dal riavvio'
@@ -298,6 +307,11 @@ Write-Host ('   google.txt: ' + (Get-Content "$M\google.txt" -ErrorAction Silent
 Attivita 'Avvio PC' | Write-Host
 Titolo 'FILE DALL UFFICIO: attivita notturna + Drive finto (file da 30 MB a pezzi da 8 MB e listino piccolo)'
 Attivita 'File dall ufficio' | Write-Host
+# l ora di partenza non deve avere il fuso scritto dentro (+01:00): d estate partirebbero un ora dopo
+foreach ($n in 'Avvio PC', 'File dall ufficio') {
+    $ore = @((Get-ScheduledTask -TaskName $n).Triggers | ForEach-Object { [string]$_.StartBoundary } | Where-Object { $_ })
+    Controlla ($n + ': ora senza fuso (' + ($ore -join ', ') + ')') ($ore.Count -gt 0 -and @($ore | Where-Object { $_ -notmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$' }).Count -eq 0)
+}
 New-Item -ItemType Directory -Force "$M\finto_drive" | Out-Null
 $rnd = New-Object byte[] (30MB + 12345); (New-Object Random 7).NextBytes($rnd); [IO.File]::WriteAllBytes("$M\finto_drive\grande.bin", $rnd)
 Set-Content "$M\finto_drive\listino prezzi.txt" -Value ('prezzi versione 1 ' * 500)
@@ -722,6 +736,8 @@ Stop-Job $web -ErrorAction SilentlyContinue; Remove-Job $web -Force -ErrorAction
 Write-Host ('   versione: ' + (Get-Content "$M\versione.txt" -Raw).Trim())
 
 Esegui 16 '16_ripristina'
+$rimaste = @('Manutenzione SQL', 'Pulizia settimanale', 'Controllo giornaliero', 'Diagnosi PC', 'Diagnosi PC riprendi', 'Avvio PC', 'File dall ufficio', 'File dall ufficio subito', 'Aggiornamento manutenzione', 'Registratore blocchi cassa', 'Problemi SQL cassa' | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
+Controlla ('dopo il ripristino nessuna attivita del file' + $(if ($rimaste) { ': ' + ($rimaste -join ', ') } else { '' })) ($rimaste.Count -eq 0)
 foreach ($n in 'shutdown', 'Manutenzione SQL', 'Pulizia settimanale', 'Controllo giornaliero', 'Diagnosi PC', 'Diagnosi PC riprendi', 'Controllo dispositivi', 'Segnale accensione', 'Avvio PC', 'Aggiornamento manutenzione') { Attivita $n | Write-Host }
 Write-Host ('   File dall ufficio dopo ripristino (deve essere ASSENTE): ' + $(if (Get-ScheduledTask -TaskName 'File dall ufficio' -ErrorAction SilentlyContinue) { 'PRESENTE' } else { 'ASSENTE' }) + ', file sul desktop rimasti: ' + @(Get-ChildItem 'C:\Users\Public\Desktop\File ufficio' -File -ErrorAction SilentlyContinue).Count)
 Write-Host ('   Avvio PC dopo ripristino (deve essere ASSENTE): ' + $(if (Get-ScheduledTask -TaskName 'Avvio PC' -ErrorAction SilentlyContinue) { 'PRESENTE' } else { 'ASSENTE' }))
@@ -743,8 +759,12 @@ Esegui 4 '4_windows_update_backup_vecchio'
 Write-Host ('Voci Windows Update nel backup dopo opzione 4: ' + @(Import-Clixml $fr | Where-Object { @('TargetReleaseVersion', 'ProductVersion', 'TargetReleaseVersionInfo', 'ExcludeWUDriversInQualityUpdate') -contains $_.Name }).Count)
 Write-Host ('WSAIFabricSvc nel backup servizi dopo opzione 7: ' + (@(Import-Clixml $fsv | Where-Object { $_.Name -eq 'WSAIFabricSvc' } | ForEach-Object { $_.StartMode }) -join ','))
 Write-Host ('Voci nel backup dopo opzione 7: ' + @(Import-Clixml $fr).Count + '   attivita_extra.xml esiste: ' + (Test-Path "$M\backup_originale\attivita_extra.xml"))
-Esegui 16 '16_ripristina_bis'
+Esegui 16 '16_ripristina_bis' 'non riesco a collegarmi'
 Veloci 'DOPO SECONDO RIPRISTINO (deve essere come PRIMA)'
 
 Titolo 'LOG (ultime 120 righe)'
 Get-Content $logf -Tail 120 | Write-Host
+
+Titolo ('RISULTATO: ' + $script:no + ' controlli NO')
+if ($script:no -gt 0) { exit 1 }
+exit 0

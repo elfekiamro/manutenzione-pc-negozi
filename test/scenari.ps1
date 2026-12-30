@@ -78,6 +78,7 @@ $r = Lancia $strano 11 $null 5400 'fai_tutto_senza_sql'
 Controlla 'FAI TUTTO finisce da solo' $r.Finito
 Controlla 'FAI TUTTO arriva alla fine (verifica finale e niente riavvio automatico)' ($r.Testo -match 'Verifica finale' -and $r.Testo -match 'riavvio NON eseguito')
 Controlla 'nessun errore di PowerShell (testo rosso)' (-not ($r.Testo -match 'CategoryInfo|FullyQualifiedErrorId|ParserError|non riconosciuto come nome|is not recognized as'))
+Controlla 'nessuna riga ERRORE' (-not ($r.Testo -cmatch 'ERRORE'))
 Controlla 'copia salvata in C:\Manutenzione' (Test-Path "$M\manutenzione_negozi.bat")
 foreach ($n in 'shutdown', 'Controllo giornaliero', 'Pulizia settimanale', 'Manutenzione SQL') { $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue; Write-Host ('   attivita ' + $n + ': ' + $(if ($t) { $t.State } else { 'ASSENTE' })) }
 Controlla 'senza SQL non crea la manutenzione SQL' (-not (Get-ScheduledTask -TaskName 'Manutenzione SQL' -ErrorAction SilentlyContinue))
@@ -90,6 +91,7 @@ Controlla 'VERIFICA finisce' ($r.Finito -and $r.Testo -match 'RISULTATO')
 Controlla 'VERIFICA dice SQL non installato' ($r.Testo -match 'SQL Server\s+non installato')
 $r = Lancia $strano 23 $null 900 'stato'
 Controlla 'STATO finisce' $r.Finito
+Controlla 'STATO dice che qui la manutenzione SQL non serve' ($r.Testo -match 'su questo PC non c e SQL' -and $r.Testo -notmatch 'NON IMPOSTATA \(opzione 1, FAI TUTTO\)')
 
 Titolo 'Opzioni SQL su PC senza SQL: 6 (impostazioni), 2 (nuova versione), 17 (aggiornamenti), 25 (modello)'
 foreach ($c in 6, 2, 17, 25) {
@@ -156,6 +158,7 @@ foreach ($c in 9, 14, 15, 5, 1, 3, 8, 18) {
     $r = Lancia $strano $c $null 1200 ('opzione_' + $c)
     Controlla ('opzione automatica ' + $c + ' finisce') $r.Finito
     Controlla ('opzione automatica ' + $c + ': nessun errore di PowerShell') (-not ($r.Testo -match 'CategoryInfo|FullyQualifiedErrorId|ParserError|is not recognized as|non riconosciuto come'))
+    Controlla ('opzione automatica ' + $c + ': nessuna riga ERRORE') (-not ($r.Testo -cmatch 'ERRORE'))
     if ($c -eq 15) { Write-Host ('   firewall dopo 15: ' + ((Get-NetFirewallProfile | ForEach-Object { $_.Name + '=' + $_.Enabled }) -join ', ')) }
     if ($c -eq 5) { Controlla 'firewall di nuovo acceso dopo la 5' (@(Get-NetFirewallProfile | Where-Object { -not $_.Enabled }).Count -eq 0) }
 }

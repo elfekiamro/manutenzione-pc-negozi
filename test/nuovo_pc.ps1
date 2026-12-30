@@ -5,6 +5,9 @@ $bat = Join-Path $root 'manutenzione_negozi.bat'
 $ris = Join-Path $root 'risultati'
 New-Item -ItemType Directory -Force $ris | Out-Null
 function Titolo($t) { Write-Host ''; Write-Host ('#################### ' + $t + ' ####################') }
+$script:no = 0
+function Controlla($cosa, $ok) { if ($ok) { Write-Host ('   [OK] ' + $cosa) } else { Write-Host ('   [NO] ' + $cosa); $script:no++ } }
+function Uscita($nome) { [IO.File]::ReadAllText((Join-Path $ris ('out_' + $nome + '.txt'))) }
 function Lancia($codice, $nome, $amb) {
     Titolo $nome
     foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$amb[$k], 'Process') }
@@ -14,6 +17,7 @@ function Lancia($codice, $nome, $amb) {
     Get-Content $out | Where-Object { $_ -ne '' } | ForEach-Object { $_ -replace [char]12, '' } | Write-Host
     Write-Host ('---- fine in ' + [math]::Round(((Get-Date) - $t0).TotalMinutes, 1) + ' min')
     foreach ($k in $amb.Keys) { [Environment]::SetEnvironmentVariable($k, $null, 'Process') }
+    Controlla ($nome + ': nessun errore di PowerShell') (-not ((Uscita $nome) -cmatch 'CategoryInfo|FullyQualifiedErrorId|ParserError'))
 }
 $pw = 'Cassa#Rete2026x'
 $sa = 'Sa.Prova.2026!x'
@@ -45,6 +49,8 @@ Lancia 24 'ruolo_sbagliato' @{ NUOVO_RUOLO = 'X' }
 $nomeVero = $env:COMPUTERNAME
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['NUOVO_GOOGLE'] = 'http://localhost:8766/exec'
 Lancia 24 'nuovo_principale_prima_del_riavvio' $p
+$u1 = Uscita 'nuovo_principale_prima_del_riavvio'
+Controlla 'riepilogo: 1) riavvia, 2) rilancia la 10 per SQL' ($u1 -match '1\) RIAVVIA il PC' -and $u1 -match '2\) rilancia l opzione 10 e rispondi S: SQL non e ancora installato' -and $u1 -match 'SQL Server:\s+non ancora installato' -and $u1 -match '3\) installa TS Retail' -and $u1 -match '4\) poi FAI TUTTO')
 Write-Host ('   link Google salvato dal PC nuovo: ' + (Get-Content 'C:\Manutenzione\google.txt' -ErrorAction SilentlyContinue))
 Write-Host ('   SQL installato prima del riavvio (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
 $fr = 'C:\Manutenzione\nuovo_pc_risposte.txt'
@@ -54,12 +60,16 @@ Write-Host ('   nome del negozio per email e Google (negozio.txt): ' + (Get-Cont
 # disco NVMe con settori da 16 KB (Windows 11): prima volta mette la correzione Microsoft e chiede il riavvio, NON installa SQL
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['SETTORE_FINTO'] = '16384'
 Lancia 24 'disco_settori_16k' $p
+$u1 = Uscita 'disco_settori_16k'
+Controlla 'disco 16K, riepilogo: 1) riavvia, 2) rilancia la 10, SQL non ancora installato' ($u1 -match '1\) RIAVVIA il PC' -and $u1 -match '2\) rilancia l opzione 10 e rispondi S: SQL non e ancora installato' -and $u1 -match 'SQL Server:\s+non ancora installato')
 $kSet = 'HKLM:\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device'
 Write-Host ('   correzione Microsoft nel registro (deve essere * 4095): ' + ((Get-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -ErrorAction SilentlyContinue).ForcedPhysicalSectorSizeInBytes -join ','))
 Write-Host ('   SQL installato (deve essere NO): ' + [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue))
 # dopo il riavvio (correzione gia messa) deve installare normalmente anche se il disco dice ancora 16 KB: niente giro infinito
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'; $p['SETTORE_FINTO'] = '16384'
 Lancia 24 'nuovo_principale' $p
+$u1 = Uscita 'nuovo_principale'
+Controlla 'riepilogo a posto: niente riavvio, 1) installa TS Retail, 2) FAI TUTTO' ($u1 -match '1\) installa TS Retail' -and $u1 -match '2\) poi FAI TUTTO' -and $u1 -notmatch 'RIAVVIA il PC' -and $u1 -match 'SQL Server:\s+\S+\\RETAIL')
 Remove-ItemProperty -LiteralPath $kSet -Name ForcedPhysicalSectorSizeInBytes -ErrorAction SilentlyContinue
 Write-Host ('   nome dopo il riavvio (deve essere quello di adesso, cambio annullato): ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 
@@ -126,10 +136,12 @@ Write-Host ('     cartelle viste con IP: ' + ((Get-ChildItem "\\127.0.0.1\C\" -E
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'S'; $p['NUOVO_PRINCIPALE'] = 'PC-CHE-NON-ESISTE'
 Lancia 24 'nuovo_secondario_sbagliato' $p
+Controlla 'secondario che non vede il principale: 1) sistema le righe con NO' ((Uscita 'nuovo_secondario_sbagliato') -match '1\) sistema le righe con NO e rilancia l opzione 10')
 & cmdkey /delete:PC-CHE-NON-ESISTE | Out-Null
 
 $p = $comune.Clone(); $p['NUOVO_RUOLO'] = 'P'; $p['NUOVO_NOMEPC'] = 'CASSA-PROVA'; $p['NUOVO_SAPW'] = $sa; $p['NUOVO_SALTA_SSMS'] = '1'
 Lancia 24 'nuovo_principale_cambio_nome' $p
+Controlla 'nome cambiato con SQL gia installato: 2) rilancia la 10 per il nome dentro SQL' ((Uscita 'nuovo_principale_cambio_nome') -match '1\) RIAVVIA il PC' -and (Uscita 'nuovo_principale_cambio_nome') -match '2\) rilancia l opzione 10 e rispondi S: mette il nome nuovo')
 Write-Host ('   nome dopo il riavvio: ' + (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName)
 Titolo 'DOPO IL RIAVVIO: risposte salvate, si dice solo S (nessuna altra domanda)'
 Write-Host ('   risposte salvate: ' + (Test-Path 'C:\Manutenzione\nuovo_pc_risposte.txt'))
@@ -178,3 +190,6 @@ $ssms = @(Get-ChildItem 'C:\Program Files\Microsoft SQL Server Management Studio
 Write-Host ('   Ssms.exe trovato: ' + $ssms.Count + ' ' + (($ssms | Select-Object -First 1).FullName))
 Write-Host ('   cartella download tolta: ' + (-not (Test-Path 'C:\Manutenzione\download')))
 Stop-Job $web; Remove-Job $web -Force
+Titolo ('RISULTATO PC NUOVO: ' + $script:no + ' controlli NO')
+if ($script:no -gt 0) { exit 1 }
+exit 0

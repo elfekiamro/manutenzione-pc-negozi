@@ -400,6 +400,9 @@ echo    NON SPEGNERE IL COMPUTER
 echo ==================================================
 call :conferma_cassa
 if not "%CASSA_OK%"=="1" goto fine_op
+:: l'ora italiana va messa PRIMA di creare le attivita della notte: Windows decide quando partono nel momento in cui le crea;
+:: se il fuso cambia dopo (PC nuovo in inglese), fino al riavvio partono all'ora sbagliata: lo spegnimento anche di giorno
+tzutil /s "W. Europe Standard Time" >nul 2>&1
 set "EMAIL_SOLO_SE_MANCA=1"
 call :email
 if not "%AUTO%"=="1" if not exist "%LOGDIR%\google.txt" call :esegui_ps GOOGLE
@@ -1811,6 +1814,7 @@ function AttivitaAvvio {
     $t1 = New-ScheduledTaskTrigger -AtStartup
     $t1.Delay = 'PT2M'
     $t2 = New-ScheduledTaskTrigger -Daily -At '10:30'
+    $t2.StartBoundary = (Get-Date -Format 'yyyy-MM-dd') + 'T10:30:00'   # senza +01:00: se no con l ora legale parte alle 11:30
     $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
     $im = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     $cosa = @()
@@ -1830,6 +1834,7 @@ function AttivitaFileUfficio($google) {
     }
     $az = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path (CartellaManutenzione) 'file_ufficio.ps1') + '"')
     $tr = New-ScheduledTaskTrigger -Daily -At '01:30'
+    $tr.StartBoundary = (Get-Date -Format 'yyyy-MM-dd') + 'T01:30:00'
     $pr = New-ScheduledTaskPrincipal -UserId (NomeSystem) -LogonType ServiceAccount -RunLevel Highest
     $im = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     $esito = ''
@@ -2226,7 +2231,7 @@ function Verifica {
     if (-not $cfg) { V 'NO' 'Email' 'non configurata: opzione 3 (email) (senza email non arrivano avvisi e report)' }
     else {
         $ultima = $null
-        if ($env:LOG -and (Test-Path -LiteralPath $env:LOG)) { $ultima = Get-Content -LiteralPath $env:LOG -Tail 20000 | Where-Object { $_ -match '(Email|Report settimanale).*inviat[oa]' } | Select-Object -Last 1 }
+        if ($env:LOG -and (Test-Path -LiteralPath $env:LOG)) { $ultima = Get-Content -LiteralPath $env:LOG -Tail 20000 | Where-Object { $_ -match '(Email|Report settimanale).*inviat[oa]' -and $_ -notmatch '\] Verifica: ' } | Select-Object -Last 1 }
         if ($ultima -and $ultima -match 'NON inviat') { V 'NO' 'Email' ('configurata per ' + $cfg.Negozio + ', ma l ultima NON e partita: ' + $ultima.Substring(0, [math]::Min(150, $ultima.Length))) }
         elseif ($ultima) { $q = ''; if ($ultima -match '^\[([^\]]+)\]') { $q = $matches[1].Trim() }; V 'OK' 'Email' ('negozio ' + $cfg.Negozio + ', ultima partita il ' + $q) }
         else { V 'OK' 'Email' ('configurata, negozio ' + $cfg.Negozio + ' (nessuna email nel log recente)') }
@@ -3955,8 +3960,10 @@ foreach ($v in @(SSMSVecchi)) {
 Remove-Item -LiteralPath $dl -Recurse -Force
 Write-Host ''
 Write-Host '   I file di installazione scaricati sono stati cancellati.'
-Write-Host '   I backup dei database fatti prima di aggiornare restano nella cartella Backup di SQL:'
-Write-Host '   se tra qualche giorno tutto funziona, puoi cancellarli.'
+if (@(Istanze).Count -gt 0) {
+    Write-Host '   I backup dei database fatti prima di aggiornare restano nella cartella Backup di SQL:'
+    Write-Host '   se tra qualche giorno tutto funziona, puoi cancellarli.'
+}
 if ($riavvio) { Write-Host '   FATTO - serve un RIAVVIO per completare' } else { Write-Host '   FATTO' }
 #FINE_SQLUPDATE
 
@@ -5669,7 +5676,6 @@ function Guarda {
     Pulisci
     $aperte = @{}; $noti = @{}; $vista = @{}; $ferme = @{ Giorno = $null; Volte = 0 }
     $giro = 0; $tmVisto = [datetime]::MinValue; $tmDal = $null; $fileRete = ''; $comeRete = ''
-    $escluse = [string]$PID
     while ($true) {
         # Windows si spegne: i programmi si chiudono per questo, non e un problema
         if ([RegFin]::InChiusura()) { Start-Sleep -Seconds 3; continue }
@@ -6548,11 +6554,19 @@ $righe = @(('PC NUOVO - ' + $negozio + ' - ' + (Get-Date -Format 'dd/MM/yyyy HH:
     ('Ruolo:        ' + $(if ($ruolo -eq 'P') { 'PRINCIPALE (database)' } else { 'SECONDARIO, usa il database di ' + $principale })),
     ('Nome PC:      ' + $nomePc + $(if ($rinominato) { '  (dopo il riavvio)' } else { '' })),
     ('IP:           ' + $ip + $(if ($ipFisso) { '   (fisso: ' + $ipFisso + ')' } else { '' })), ('AnyDesk:      ' + $idAd), ('Utente rete:  ' + $utente + ' (Amministratori) - password: quella scelta, non salvata qui'))
-if ($ruolo -eq 'P' -and -not $istanza) { $righe += 'SQL Server:   non ancora installato (riavvia e rilancia l opzione 10)' }
+$serveRiavvio = $serveRiavvio -or $rinominato
+$sqlQui = ($ruolo -ne 'P') -or (@(Istanze).Count -gt 0)
+if (-not $sqlQui) { $righe += 'SQL Server:   non ancora installato' }
 elseif ($ruolo -eq 'P') { $righe += @(('Database:     ' + $nomeDb), ('SQL Server:   ' + $nomePc + '\' + $istanza + '   porta ' + $porta + '   (per TeamSystem: ' + $nomePc + ',' + $porta + ')'), ('Collation:    ' + $(if ($collation) { $collation } else { 'vedi SSMS' })), 'Utente SQL:   sa (password: quella scelta, non salvata qui)', ('Cartella:     \\' + $nomePc + '\C')) }
-$righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:', $(if ($rinominato) { '  1) RIAVVIA il PC' } else { '  1) -' }),
-    $(if ($ruolo -eq 'P') { '  2) se SQL non e installato (prima del riavvio non lo installa), rilancia l opzione 10' } else { '  2) se qualcosa e NO, sistemalo e rilancia l opzione 10' }),
-    '  3) installa TS Retail, stampante Epson, Paypod', '  4) poi FAI TUTTO (opzione 1) come in tutti i negozi')
+$passi = @()
+$rispS = $(if ($serveRiavvio) { ' e rispondi S' } else { '' })
+if ($serveRiavvio) { $passi += 'RIAVVIA il PC' }
+if (-not $sqlQui) { $passi += ('rilancia l opzione 10' + $rispS + ': SQL non e ancora installato') }
+elseif ($ruolo -eq 'P' -and $rinominato) { $passi += 'rilancia l opzione 10 e rispondi S: mette il nome nuovo del PC anche dentro SQL' }
+elseif (@($risultati | Where-Object { $_ -match '^\s+NO' }).Count) { $passi += ('sistema le righe con NO e rilancia l opzione 10' + $rispS) }
+$passi += @('installa TS Retail, stampante Epson, Paypod', 'poi FAI TUTTO (opzione 1) come in tutti i negozi')
+$righe += @('', 'Esito:') + @($risultati) + @('', 'Adesso:')
+for ($k = 0; $k -lt $passi.Count; $k++) { $righe += ('  ' + ($k + 1) + ') ' + $passi[$k]) }
 # Il "come prima" del ripristino (9 > 4) per il firewall e quello del PC appena preparato, non quello di Windows
 # appena installato: cosi un ripristino non chiude mai le porte che servono agli altri PC del negozio
 if (-not (Get-ScheduledTask -TaskName 'Controllo giornaliero')) {
@@ -6569,10 +6583,9 @@ Write-Host '=================================================='
 Write-Host ('   Questo riepilogo e anche sul desktop: ' + $fr)
 Log ('PC nuovo (' + $(if ($ruolo -eq 'P') { 'principale' } else { 'secondario di ' + $principale }) + ') negozio ' + $negozio + ', nome ' + $nomePc + ': ' + (@($risultati | Where-Object { $_ -match '^\s+NO' }).Count) + ' passaggi NO')
 # risposte salvate solo se serve il riavvio (dopo basta dire S); se no le cancello
-$serveRiavvio = $serveRiavvio -or $rinominato
 if ($serveRiavvio) {
     Write-Host ''
-    Write-Host '   Le risposte sono salvate: dopo il riavvio rilancia l opzione 10 e rispondi S, senza riscrivere niente.'
+    Write-Host '   Le risposte sono salvate: se dopo il riavvio rilanci l opzione 10 rispondi S, senza riscrivere niente.'
     if (-not $AUTO -and -not $daTest) {
         if (Chiedi '   Riavvio il PC adesso?' $true) {
             Log 'PC nuovo: riavvio chiesto alla fine dell opzione 10'
@@ -7043,14 +7056,17 @@ try {
 
 #INIZIO_STATOSQL
 $t = Get-ScheduledTask -TaskName 'Manutenzione SQL'
-if ($t) { '   Prossima: ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   NON IMPOSTATA (opzione 1, FAI TUTTO)' }
-$u = UltimaSQL
-if (-not $u) { '   Ultima: non ancora eseguita' } else {
-    '   Ultima: ' + $u.Data + '  ->  ' + $u.Esito
-    foreach ($r in $u.Righe) { '     ' + $r }
+if (-not $t -and @(Istanze).Count -eq 0) { '   Qui non serve: su questo PC non c e SQL, il database e sul PC principale' }
+else {
+    if ($t) { '   Prossima: ' + ('{0:dd/MM/yyyy HH:mm}' -f ($t | Get-ScheduledTaskInfo).NextRunTime) } else { '   NON IMPOSTATA (opzione 1, FAI TUTTO)' }
+    $u = UltimaSQL
+    if (-not $u) { '   Ultima: non ancora eseguita' } else {
+        '   Ultima: ' + $u.Data + '  ->  ' + $u.Esito
+        foreach ($r in $u.Righe) { '     ' + $r }
+    }
+    '   SQL in dettaglio:'
+    foreach ($x in @(DettagliSql)) { '     ' + $x }
 }
-'   SQL in dettaglio:'
-foreach ($x in @(DettagliSql)) { '     ' + $x }
 '   PC in dettaglio:'
 foreach ($x in @(DettagliPC)) { '     ' + $x }
 $cr = @(CrashCassa 7)
