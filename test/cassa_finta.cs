@@ -2,7 +2,7 @@
 using System; using System.Drawing; using System.Net.Sockets; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
 class Cassa : Form {
   [DllImport("kernel32.dll")] static extern void RaiseException(uint c, uint f, uint n, IntPtr a);
-  TextBox t = new TextBox(); int riga = 0; static int sec = 20; static bool lenta = false, conFile = false; bool chiudePiano = false;
+  TextBox t = new TextBox(); int riga = 0; static int sec = 20; static bool lenta = false, conFile = false, pos17 = false; bool chiudePiano = false;
   Label cifre = new Label(), orologio = new Label(); System.Windows.Forms.Timer ogni = new System.Windows.Forms.Timer(), dopo = new System.Windows.Forms.Timer(); int tasti = 0, articoli = 0;
   void P(string nome, Action a) {
     var b = new Button(); b.Text = nome; b.Name = nome; b.SetBounds(20 + 260 * (riga % 3), 60 + 75 * (riga / 3), 250, 65); riga++;
@@ -12,6 +12,12 @@ class Cassa : Form {
   bool Pos(string ip, int maxSec) {
     var c = new TcpClient(); c.Connect(ip, 1024); var s = c.GetStream(); s.ReadTimeout = maxSec * 1000; s.Write(new byte[62], 0, 62);
     var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 40) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
+  }
+  // un POS che manda anche gli avvisi da 22 byte, come i POS italiani. legge = false: non guarda mai se e arrivato qualcosa
+  static bool Pos17(string ip, int maxSec, bool legge) {
+    var c = new TcpClient(); c.Connect(ip, 1470); var s = c.GetStream(); s.ReadTimeout = maxSec * 1000; s.Write(new byte[170], 0, 170);
+    if (!legge) { Thread.Sleep(maxSec * 1000); c.Close(); return false; }
+    var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 70) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); return true; } } } catch { c.Close(); return false; }
   }
   void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   // lo scontrino passa da EpsonFpMate: lascio un file nella sua cartella e aspetto l esito (al massimo sec + 5 secondi), sempre nel thread della finestra
@@ -39,6 +45,14 @@ class Cassa : Form {
       P("Carta e poi ferma", () => { if (Pos("127.0.0.50", 60)) ConFile(); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
       P("Carta senza scontrino", () => { Pos("127.0.0.50", 60); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
       P("Lascia e va avanti", () => { Lascia("solo" + DateTime.Now.ToString("HHmmssff")); t.Text = "lasciato " + DateTime.Now.Ticks; });
+      return;
+    }
+    if (pos17) {
+      P("POS17 normale", () => { if (Pos17("127.0.0.52", 60, true)) Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; });
+      P("POS17 perso", () => { Pos17("127.0.0.53", sec, true); t.Text = "senza esito " + DateTime.Now.Ticks; });
+      P("POS17 non legge", () => { Pos17("127.0.0.52", sec, false); t.Text = "non letto " + DateTime.Now.Ticks; });
+      P("POS17 ok e poi ferma", () => { Pos17("127.0.0.52", 60, true); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
+      P("Cifra", () => { cifre.Text = cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });
       return;
     }
     Shown += (s, e) => { if (lenta) BeginInvoke((Action)(() => Thread.Sleep(12000))); };
@@ -87,7 +101,7 @@ class Cassa : Form {
     var c = new Cassa(); c.P("Display bloccato", () => { display.BeginInvoke((Action)(() => Thread.Sleep(12000))); }); c.FormClosed += (s, e) => Application.Exit(); c.Show(app); Application.Run();
   }
   [STAThread] static void Main(string[] a) {
-    if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta"; conFile = a.Length > 1 && a[1] == "file";
+    if (a.Length > 0) sec = int.Parse(a[0]); lenta = a.Length > 1 && a[1] == "lenta"; conFile = a.Length > 1 && a[1] == "file"; pos17 = a.Length > 1 && a[1] == "pos17";
     Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
     Application.EnableVisualStyles(); if (a.Length > 1 && a[1] == "delphi") ComeDelphi(); else Application.Run(new Cassa());
   }

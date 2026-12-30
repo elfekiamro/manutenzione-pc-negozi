@@ -1,0 +1,68 @@
+# Il cliente ha pagato, il POS ha dato il suo scontrino, ma TS Retail resta ad aspettare: l esito e arrivato al PC o no? Con un POS come quelli italiani (avvisi da 22 byte, esito da 74)
+$ErrorActionPreference = 'Continue'
+$tr = Get-Content '.\test\riapri.ps1' -Raw; . ([scriptblock]::Create($tr.Substring(0, $tr.IndexOf("Titolo '1) bloccata"))))
+Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470')
+Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $reg = AvviaRegistratore 'p'; Start-Sleep 25
+function Cassa17($sec) {
+    $p = Start-Process $exe -ArgumentList @([string]$sec, 'pos17') -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
+    for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
+    Start-Sleep 1; [void][T]::SetForegroundWindow($h); $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
+    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
+    Start-Sleep 36; @{ P = $p; B = $d }
+}
+$perso = 'Il POS ha finito e ha dato il suo scontrino.*l esito non .*arrivato.*solo un avviso, non l esito.*si e perso tra il POS e questo PC'
+
+Titolo '1) pagamento normale con gli avvisi: niente da segnalare'
+$c = Cassa17 30; foreach ($i in 1, 2) { Clic $c.B['POS17 normale']; Start-Sleep 14 }
+Controlla 'nessun problema registrato' (@(Nuove 4).Count -eq 0); Controlla 'li conta come attese normali' ((Registro 'attesa normale: .*POS 17') -ge 1) ([string](Registro 'attesa normale: .*POS 17'))
+
+Titolo '2) il POS finisce ma l esito non arriva mai: toccano la cassa, poi il pulsante'
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 perso']; Start-Sleep 14
+foreach ($i in 1..3) { [void](Tocco $c.B['Cifra']); Start-Sleep -Milliseconds 1500 }
+$cart = $null; for ($i = 0; $i -lt 16 -and -not $cart; $i++) { Start-Sleep 1; $cart = Get-ChildItem $blocchi -Directory -Filter 'blocco_*' | Where-Object { $_.CreationTime -gt $t1 } | Select-Object -First 1 }
+Controlla 'toccano mentre aspetta il POS: raccoglie subito le prove' ([bool]$cart) ('dopo ' + [int]((Get-Date) - $t1).TotalSeconds + ' secondi')
+$n = ApriNota
+if (Premi 'CHIUDI E RIAPRI TS RETAIL') {
+    Controlla 'chiede se il POS ha finito' ([bool](Aspetta 'TS Retail aspetta ancora la risposta di "POS 17 perso" dalle [\d:]+\. Guarda il POS: ha gia finito e dato il suo scontrino' 6)); Start-Sleep 1; FotoSchermo 'pos1'
+    $r = (Finestra).Current.BoundingRectangle; Controlla 'sta nello schermo' ($r.Top -ge 0 -and $r.Bottom -le [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height) ([string]$r)
+    Controlla 'si puo chiudere anche se il pagamento e annullato' ([bool](Pulsante 'PAGAMENTO ANNULLATO O POS SPENTO' 3))
+    [void](Premi 'STA ANCORA PAGANDO'); Controlla 'aspetto: non chiude' ((Pulsante 'CHIUDI E RIAPRI TS RETAIL') -and -not $c.P.HasExited)
+    [void](Premi 'CHIUDI E RIAPRI TS RETAIL'); [void](Premi 'SI, IL POS HA FINITO')
+    $x = Aspetta 'il cliente HA GIA PAGATO: rifai lo scontrino senza mandare di nuovo l importo al POS' 60; Controlla 'riaperta, e dice di non far pagare di nuovo' ([bool]$x); FotoSchermo 'pos2'; [void](Premi '^OK$')
+}
+$x = Atteso 'l esito non e arrivato' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' $perso
+if ($x) {
+    $r = Rapporto $x; Controlla 'la frase di chi era alla cassa' ($r -match 'Chi era alla cassa dice:.*Il POS ha finito ed e uscito il suo scontrino'); Controlla 'che cosa fare' ($r -match 'Cosa fare: chiama l assistenza del POS.*TeamSystem')
+    Controlla 'gli avvisi nella cronologia' ($r -match '44 byte \(= avviso, non e l esito\)' -and $r -notmatch '= ESITO'); Controlla 'la funzione che aspettava' ($r -match 'Dentro il programma: aspettava una risposta dalla rete')
+}
+$p = Cassa2 $v; if ($p) { Controlla 'aperta con gli stessi argomenti' ((Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.Id)).CommandLine -match 'CassaFinta\.exe" 120 pos17\s*$') }
+
+Titolo '3) lo stesso, ma toccano la nota e chiudono da Task Manager'
+Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNota
+[void](Premi 'Pagamento con bancomat: POS ok'); [void](Premi '^SALVA$'); Start-Sleep 5; Start-Process taskmgr.exe; Start-Sleep 9; Stop-Process -Id $c.P.Id -Force; Start-Sleep 1; Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force
+$x = Atteso 'con la nota' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' $perso; if ($x) { Controlla 'la nota e nel rapporto' ((Rapporto $x) -match 'Chi era alla cassa dice:.*POS ok, scontrino NON stampato') }
+
+Titolo '4) l esito arriva al PC ma il programma non lo legge'
+Chiudi2; $c = Cassa17 30; Clic $c.B['POS17 non legge']
+$x = Atteso 'esito non letto' 80 'BLOCCO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte, dopo [78] secondi\).*Il POS lo ha mandato 3 volte, perche TS Retail non gli ha risposto.*NIENTE'
+Titolo '5) l esito arriva, il programma risponde ricevuto e poi resta fermo'
+Start-Sleep 5; Clic $c.B['POS17 ok e poi ferma']
+$x = Atteso 'esito letto' 80 'BLOCCO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte, dopo [78] secondi\).*gli ha anche risposto "ricevuto" alle [\d:]+: l esito lo aveva.*NIENTE'
+
+Titolo '6) senza gli eventi esatti di Windows (contatori)'
+Chiudi2; Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $env:REG_ETW = '0'; $reg = AvviaRegistratore 'q'; Start-Sleep 25; $c = Cassa17 30; $null = @(Nuove 1)
+Clic $c.B['POS17 perso']; $x = Atteso 'contatori: gli avvisi non sono l esito' 90 'BLOCCO' 'POS' 'non ha .*mandato l esito.*solo un avviso'
+Start-Sleep 5; Clic $c.B['POS17 non legge']; $x = Atteso 'contatori: esito arrivato' 90 'BLOCCO' 'TS RETAIL' 'ha risposto alle .*bloccato altri'
+Start-Sleep 5; Clic $c.B['POS17 normale']; Start-Sleep 14; Controlla 'contatori: pagamento normale' (@(Nuove 4).Count -eq 0)
+
+Titolo 'Errori del registratore'
+Controlla 'registratore ancora acceso' (-not $reg.HasExited)
+$e = @(Get-Content (Join-Path $env:TEMP 'reg_err*.txt') -ErrorAction SilentlyContinue); Controlla 'nessun errore' ($e.Count -eq 0); $e | Select-Object -First 40 | Write-Host
+$min = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { [string]$_.Resources -match 'registratore|Manutenzione' }); Controlla 'Defender non segnala niente' ($min.Count -eq 0) ($min | ForEach-Object { [string]$_.Resources })
+Get-Content "$blocchi\registro_*.txt" | Where-Object { $_ -notmatch 'debug:' } | Write-Host
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*C:\dito.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Bat 30 | Write-Host
+Stop-Process -Id $fin.Id -Force -ErrorAction SilentlyContinue
+Write-Host ''
+Write-Host ('RISULTATO: ' + $(if ($script:no) { [string]$script:no + ' controlli NON riusciti' } else { 'tutto OK' }))
+[Environment]::Exit([math]::Min(1, $script:no))
