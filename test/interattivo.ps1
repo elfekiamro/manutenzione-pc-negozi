@@ -23,6 +23,17 @@ Lancia 'riconosciuti' @('3', '2', 'S', 'N', 'A', '3', '3', 'N', '', '', '0', '0'
 $d = @(Get-Content 'C:\Manutenzione\dispositivi.txt'); $d | ForEach-Object { Write-Host ('   ' + $_) }
 if (@($d | Where-Object { $_ -eq 'POS carte|192.168.250.5|1024' }).Count -eq 1 -and -not ($d -match '192.168.250.6')) { Write-Host '   OK il POS riconosciuto e in elenco, la stampante no (risposto N)' } else { Write-Host '   !!! NO riconosciuti'; $script:male = 1 }
 Remove-Item 'C:\Manutenzione\blocchi\apparecchi.txt', 'C:\Manutenzione\dispositivi.txt' -Force
+Titolo 'DISPOSITIVI: il POS scritto nelle impostazioni di TS Retail, basta dire S. Un altro aggiunto a mano: avvisa'
+$cfg = 'C:\TeamSystem Software\Retail 6.2\FrontEnd\POSConfig'; New-Item -ItemType Directory -Force $cfg | Out-Null
+$rt = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 | Sort-Object RouteMetric | Select-Object -First 1; $b3 = $rt.NextHop -replace '\.\d+$', '.'
+New-NetNeighbor -InterfaceIndex $rt.ifIndex -IPAddress ($b3 + '68') -LinkLayerAddress 'B400164C0472' -State Permanent | Out-Null
+Set-Content "$cfg\TSRetailPOSPayment.config" ("HOST=" + $b3 + "68`r`nPORT=4016`r`nSEND_TIMEOUT=10000`r`nSTOPWATCH_TIMER=50000") -NoNewline
+Lancia 'posconfig' @('3', '2', 'S', 'C', '', '', '0', '0', '0') 100
+$d = @(Get-Content 'C:\Manutenzione\dispositivi.txt'); $u = [string](Get-Content "$env:TEMP\int_posconfig.txt" -Raw)
+if ($d -contains ('POS carte|' + $b3 + '68|') -and $u -match 'nelle impostazioni di TS Retail il POS e \S+68 porta 4016 \(in rete c e\)' -and $u -match '68 - risponde' -and $u -match 'B4-00-16-4C-04-72 +POS Ingenico, non risponde al ping') { Write-Host '   OK trovato da solo, in rete c e, nessuna porta da provare' } else { Write-Host ('   !!! NO POS dalle impostazioni: ' + ($d -join ' / ')); $script:male = 1 }
+Set-Content 'C:\Manutenzione\dispositivi.txt' 'POS carte|127.0.0.1|'; Lancia 'posdiverso' @('3', '2', 'N', '', '', '0', '0', '0') 100
+if ([string](Get-Content "$env:TEMP\int_posdiverso.txt" -Raw) -match 'ATTENZIONE: in elenco il POS e 127\.0\.0\.1, ma nelle impostazioni di TS Retail e \S+68') { Write-Host '   OK avvisa che sono diversi' } else { Write-Host '   !!! NO avviso POS diverso'; $script:male = 1 }
+Remove-NetNeighbor -IPAddress ($b3 + '68') -Confirm:$false; Remove-Item $cfg -Recurse -Force; Remove-Item 'C:\Manutenzione\dispositivi.txt' -Force
 Titolo 'REGISTRATORE da solo (singoli passaggi > 8): prima chiede POS, stampante e Paypod'
 Lancia 'registratore' @('8', '8', 'A', '1', '127.0.0.1', '', '', '0', '0', '0') 200
 $d = @(Get-Content 'C:\Manutenzione\dispositivi.txt'); $ta = Get-ScheduledTask -TaskName 'Registratore blocchi cassa' -ErrorAction SilentlyContinue

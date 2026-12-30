@@ -19,6 +19,11 @@ class Cassa : Form {
     if (!legge) { Thread.Sleep(maxSec * 1000); c.Close(); return false; }
     var b = new byte[2000]; try { while (true) { int n = s.Read(b, 0, 2000); if (n == 0) return false; if (n >= 70 && !ignora) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); c.Close(); return true; } } } catch { c.Close(); return false; }
   }
+  // come fanno certi programmi: ogni secondo e mezzo guarda se e arrivato qualcosa, fino a un tempo massimo. Se il collegamento cade non se ne accorge
+  static void Pos17Tempo(string ip, int maxSec) {
+    var c = new TcpClient(); c.Connect(ip, 1470); var s = c.GetStream(); s.Write(new byte[170], 0, 170); var b = new byte[2000]; var f = DateTime.Now.AddSeconds(maxSec);
+    while (DateTime.Now < f) { try { if (s.DataAvailable) { int n = s.Read(b, 0, 2000); if (n >= 70) { s.Write(new byte[] { 6, 3, 122 }, 0, 3); break; } } } catch { } Thread.Sleep(1500); } c.Close();
+  }
   void Stampa(string ip = "127.0.0.60") { var c = new TcpClient(); c.Connect(ip, 9100); var s = c.GetStream(); s.Write(new byte[210], 0, 210); s.Read(new byte[200], 0, 200); c.Close(); }
   // lo scontrino passa da EpsonFpMate: lascio un file nella sua cartella e aspetto l esito (al massimo sec + 5 secondi), sempre nel thread della finestra
   static void Lascia(string nome) { System.IO.File.WriteAllText(@"C:\Scontrini\IN\" + nome + ".tmp", "printRecItem 1 Prova 12,50 " + new string('x', 180)); System.IO.File.Move(@"C:\Scontrini\IN\" + nome + ".tmp", @"C:\Scontrini\IN\" + nome + ".txt"); }
@@ -50,6 +55,7 @@ class Cassa : Form {
     if (pos17) {
       P("POS17 normale", () => { if (Pos17("127.0.0.52", 60, true)) Stampa(); t.Text = "pagato " + DateTime.Now.Ticks; });
       P("POS17 perso", () => { Pos17("127.0.0.53", sec, true); t.Text = "senza esito " + DateTime.Now.Ticks; });
+      P("POS17 con tempo", () => { Pos17Tempo("127.0.0.54", 45); t.Text = "tempo finito " + DateTime.Now.Ticks; });
       P("POS17 non legge", () => { Pos17("127.0.0.52", sec, false); t.Text = "non letto " + DateTime.Now.Ticks; });
       P("POS17 ok e poi ferma", () => { Pos17("127.0.0.52", 60, true); Thread.Sleep(sec * 1000); t.Text = "ripartita " + DateTime.Now.Ticks; });
       P("Cifra", () => { cifre.Text = cifre.Text.Length > 18 ? "7" : cifre.Text + "7"; });

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-2"
+set "VERSIONE=30/12/2026-3"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -1702,9 +1702,36 @@ function MettiIpFisso($info, $scelta) {
         return [pscustomobject]@{ Ok = $false; Testo = ('IP fisso NON messo (' + $m + '): ' + $come) }
     }
 }
+# molti POS non rispondono al ping (nel menu del POS: PING = NO). Allora chiedo alla rete se qualcuno ha quell indirizzo (ARP): non apre nessuna porta e non disturba.
+# Torna il numero della scheda di rete, oppure niente
+function SchedaRete($ip) {
+    $buona = '^(?!(00-){5}00|(FF-){5}FF)([0-9A-F]{2}-){5}[0-9A-F]{2}$'
+    for ($i = 0; $i -lt 20; $i++) {
+        if ($i % 10 -eq 0) { try { [void](New-Object System.Net.NetworkInformation.Ping).Send($ip, 500) } catch { } }   # (fa partire la domanda)
+        $n = @(Get-NetNeighbor -IPAddress $ip -ErrorAction SilentlyContinue); if (-not $n.Count -and $i -ge 1) { break }   # non e nella rete di questo PC
+        $n = @($n | Where-Object { [string]$_.LinkLayerAddress -match $buona })
+        $x = @($n | Where-Object { [string]$_.State -in 'Reachable', 'Permanent' }) | Select-Object -First 1
+        if ($x) {
+            # e la scheda del router, che risponde al posto degli altri? Allora non so niente
+            $gw = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | ForEach-Object { [string]$_.NextHop } | Where-Object { $_ -ne '0.0.0.0' })
+            if ($gw -notcontains $ip -and @(foreach ($g in $gw) { Get-NetNeighbor -IPAddress $g -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.LinkLayerAddress } }) -contains $x.LinkLayerAddress) { return '' }
+            return [string]$x.LinkLayerAddress
+        }
+        if ($i -ge 8 -and -not @($n | Where-Object { [string]$_.State -in 'Stale', 'Delay', 'Probe' }).Count) { break }   # nessuno
+        Start-Sleep -Milliseconds 500
+    }
+    ''
+}
+# come risponde: 'ping', 'rete' (al ping no, ma c e) o niente
+function ComeRisponde($ip) {
+    try { if ((New-Object System.Net.NetworkInformation.Ping).Send($ip, 1500).Status -eq 'Success') { return 'ping' } } catch { }
+    if (SchedaRete $ip) { return 'rete' }
+    if (-not @(Get-NetNeighbor -IPAddress $ip -ErrorAction SilentlyContinue).Count -and (RispondePing $ip)) { return 'ping' }
+    ''
+}
 function DispositivoRisponde($d) {
-    # prima il ping: aprire la porta del POS puo disturbare un pagamento (accetta un solo collegamento per volta)
-    if (RispondePing $d.Ip) { return $true }
+    # la porta per ultima: aprire quella del POS puo disturbare un pagamento (accetta un solo collegamento per volta)
+    if (ComeRisponde $d.Ip) { return $true }
     [bool]($d.Porta -and (RispondePorta $d.Ip $d.Porta))
 }
 # Cerca i dispositivi nella rete del negozio (ping veloce di tutta la rete del PC)
@@ -1728,7 +1755,7 @@ function VicinidiRete {
         if (-not $risp -and $conta[$mac[$ip]] -gt 3) { continue }
         $nota = @()
         if ($ip -eq $gw) { $nota += 'router' }
-        if (MacEpson $mac[$ip]) { $nota += 'EPSON' }
+        if (MacEpson $mac[$ip]) { $nota += 'EPSON' } elseif (MacPos $mac[$ip]) { $nota += 'POS Ingenico' } elseif (MacPaypod $mac[$ip]) { $nota += 'Paypod' }
         if (-not $risp) { $nota += 'non risponde al ping' }
         [pscustomobject]@{ Ip = $ip; Mac = [string]$mac[$ip]; Nota = ($nota -join ', ') }
     }
@@ -2392,6 +2419,9 @@ function TipoDispositivo($nome) {
     'ALTRO'
 }
 function MacEpson($mac) { [string]$mac -match '^(00-26-AB|64-EB-8C|AC-18-26|44-D2-44|38-1A-52|9C-AE-D3|A4-EE-57|B0-E8-92|DC-CD-2F|E0-BB-9E|F8-D0-27|00-00-48)' }
+# apparecchi che si riconoscono dalla scheda di rete: POS Ingenico, cassa automatica Paypod
+function MacPos($mac) { [string]$mac -match '^(54-E1-40|B4-00-16|00-03-81)' }
+function MacPaypod($mac) { [string]$mac -match '^00-19-B8' }
 function IpMiei { @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { [string]$_.IPAddress }) }
 function IpLocale($ip) { $ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)' }
 # SQL Server Browser risponde con le istanze SQL di un PC e la loro porta (anche se la porta non e 1433)
@@ -2431,8 +2461,31 @@ function SalvaPrincipale($nome, $ip, $porta) {
     Set-Content -LiteralPath $f -Value $r -Encoding ASCII
     if ($?) { Log ('PC principale (database): ' + $nome + ' ' + $ip + ' porta ' + $porta) }
 }
-# apparecchi della rete con cui parla adesso TS Retail (o visti dal registratore) e non ancora in elenco: aiuta a trovare l IP di POS, stampante, Paypod.
-# Tipo = che cosa sembra, se il registratore lo ha riconosciuto (POS carte, Stampante fiscale)
+# il POS scritto nelle impostazioni di TS Retail (FrontEnd\POSConfig\TSRetailPOSPayment.config): indirizzo, porta e tempi. Lo leggo soltanto, non lo cambio mai
+function PosTsRetail {
+    $c = @(Get-Process | Where-Object { [string]$_.Path -match 'TeamSystem|TSRetail|TS Retail' -and [string]$_.Path -notmatch 'Microsoft SQL Server' } | ForEach-Object { Split-Path $_.Path })
+    $c += @(foreach ($x in @(CartelleCassa)) { Get-Item -Path (Join-Path $x 'FrontEnd'), (Join-Path $x '*\FrontEnd') | ForEach-Object { $_.FullName } })
+    foreach ($x in @($c | Select-Object -Unique)) {
+        $f = Join-Path $x 'POSConfig\TSRetailPOSPayment.config'; if (-not (Test-Path -LiteralPath $f)) { continue }
+        $h = @{}; $righe = @(Get-Content -LiteralPath $f | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -match '^\w+\s*=' })
+        foreach ($r in $righe) { $k, $v = $r -split '\s*=\s*', 2; $h[$k.ToUpper()] = $v }
+        $ip = $null; if (-not [System.Net.IPAddress]::TryParse([string]$h['HOST'], [ref]$ip) -or -not ((IpLocale $ip.ToString()) -or ($env:REG_TEST -eq '1' -and $ip.ToString() -like '127.*'))) { continue }
+        $att = 0; if ([string]$h['STOPWATCH_TIMER'] -match '^\d{4,7}$') { $att = [int]([int]$h['STOPWATCH_TIMER'] / 1000) }
+        return [pscustomobject]@{ Ip = $ip.ToString(); Porta = $(if ([string]$h['PORT'] -match '^\d{1,5}$') { $h['PORT'] } else { '' }); Attesa = $att; Righe = $righe; File = $f }
+    }
+}
+# la stampante scritta nelle impostazioni di EpsonFpMate (solo se in rete c e davvero una Epson a quell indirizzo)
+function StampanteFpMate {
+    foreach ($f in @(Get-Item -Path (Join-Path $env:ProgramData 'EPSON\EpsonFpMate\Settings.xml'), (Join-Path $env:SystemDrive '\Users\*\AppData\Local\VirtualStore\ProgramData\EPSON\EpsonFpMate\Settings.xml') | Sort-Object LastWriteTime -Descending)) {
+        $io = @(IpMiei)
+        foreach ($m in [regex]::Matches([string](Get-Content -LiteralPath $f.FullName -Raw), '(?<![\d.])\d{1,3}(\.\d{1,3}){3}(?![\d.])')) {
+            $ip = $m.Value; $x = $null; if ($io -contains $ip -or -not (IpLocale $ip) -or -not [System.Net.IPAddress]::TryParse($ip, [ref]$x)) { continue }
+            if (MacEpson (SchedaRete $ip)) { return $ip }
+        }
+    }
+}
+# apparecchi della rete con cui parla adesso TS Retail (o visti dal registratore, o scritti nelle impostazioni) e non ancora in elenco: aiuta a trovare l IP di POS, stampante, Paypod.
+# Tipo = che cosa sembra (POS carte, Stampante fiscale, Cassa automatica Paypod); Da = da dove lo so
 function ApparecchiCassa {
     $noti = @(LeggiDispositivi | ForEach-Object { $_.Ip }) + @(IpMiei)
     $pr = Principale; if ($pr) { $noti += $pr.Ip }
@@ -2441,7 +2494,14 @@ function ApparecchiCassa {
     foreach ($c in @(Get-NetTCPConnection -State Established, SynSent, CloseWait | Where-Object { $pids -contains $_.OwningProcess })) { $v[[string]$c.RemoteAddress] = [string]$c.RemotePort }
     $f = Join-Path (CartellaManutenzione) 'blocchi\apparecchi.txt'
     if (Test-Path -LiteralPath $f) { foreach ($r in @(Get-Content -LiteralPath $f)) { $p = @($r -split '\|'); if ($p.Count -ge 4 -and $p[3]) { $tipi[$p[0]] = $p[3]; $v[$p[0]] = $p[1] }; if ($p.Count -ge 2 -and -not $v.Contains($p[0])) { $v[$p[0]] = $p[1] } } }
-    foreach ($ip in @($v.Keys)) { if ((IpLocale $ip) -and $noti -notcontains $ip -and $v[$ip] -ne '1433') { [pscustomobject]@{ Ip = $ip; Porta = $v[$ip]; Tipo = [string]$tipi[$ip] } } }
+    $da = @{}
+    $x = PosTsRetail; if ($x) { $tipi[$x.Ip] = 'POS carte'; $da[$x.Ip] = 'nelle impostazioni di TS Retail il POS e'; if (-not $v.Contains($x.Ip) -or $x.Porta) { $v[$x.Ip] = $x.Porta } }
+    $x = StampanteFpMate; if ($x) { $tipi[$x] = 'Stampante fiscale'; $da[$x] = 'nelle impostazioni di EpsonFpMate la stampante e'; if (-not $v.Contains($x)) { $v[$x] = '' } }
+    foreach ($ip in @($v.Keys)) {
+        if (-not (IpLocale $ip) -or $noti -contains $ip -or $v[$ip] -eq '1433') { continue }
+        if (-not $tipi[$ip]) { $m = SchedaRete $ip; $tipi[$ip] = $(if (MacEpson $m) { 'Stampante fiscale' } elseif (MacPos $m) { 'POS carte' } elseif (MacPaypod $m) { 'Cassa automatica Paypod' } else { '' }) }
+        [pscustomobject]@{ Ip = $ip; Porta = $v[$ip]; Tipo = [string]$tipi[$ip]; Da = [string]$da[$ip] }
+    }
 }
 
 # --- Problemi della cassa registrati (C:\Manutenzione\blocchi\problemi.csv): blocchi, chiusure, errori, rete, SQL ---
@@ -4066,6 +4126,7 @@ function Nota($soloNota) {
     # pagina 3: come e andata
     $pan3 = Pagina; $pan3.Visible = $false; $esi = Scritta '' 6; $pan3.Controls.Add($esi)
     $fatto = Tasto 'OK' 700 80 $verde; $fatto.Margin = '3,16,3,3'; $fatto.Visible = $false; $fatto.DialogResult = 'OK'; $pan3.Controls.Add($fatto)
+    $presto = Tasto "NON ASPETTO`nCHIUDI E RIAPRI TS RETAIL" 700 80 $rosso; $presto.Margin = '3,16,3,3'; $presto.Visible = $false; $pan3.Controls.Add($presto)
     $f.Controls.AddRange(@($pan, $pan2, $pan3)); $f.AcceptButton = $bs; $f.CancelButton = $ba
     $st = @{ Pagina = 1; Id = 0; Bloccata = $false; Da = $null; Nuovo = 0; Nata = (Get-Date) }
     $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
@@ -4100,13 +4161,21 @@ function Nota($soloNota) {
         $esi.Text = $(if ($st.Pos) { 'Salvo le prove e sblocco TS Retail.' } else { 'Salvo le prove, chiudo TS Retail e lo riapro.' }) + ' Aspetta senza toccare niente...'; & $vai 3
     }
     $si.Add_Click({ & $chiudi $st.Pos }); $alt.Add_Click({ & $chiudi $false })
+    $presto.Add_Click({ Set-Content -LiteralPath $fileSubito -Value (Ora) -Encoding ASCII; $presto.Visible = $false; $esi.Text = 'Chiudo TS Retail e lo riapro. Aspetta senza toccare niente...' })
     # ogni secondo: TS Retail e aperto? sta aspettando qualcuno? ho finito?
     $og = New-Object System.Windows.Forms.Timer; $og.Interval = 1000
     $og.Add_Tick({
         if ($st.Pagina -lt 3) { & $chiedi; return }
         if ($fatto.Visible) { $f.TopMost = $true; if ($st.Chiudi -and (Get-Date) -gt $st.Chiudi) { $f.DialogResult = 'OK'; $f.Close() }; return }
         $x = @(); if (Test-Path -LiteralPath $fileEsito) { $x = @([string](Get-Content -LiteralPath $fileEsito -TotalCount 1 -Encoding UTF8) -split '\|', 3) }
-        if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
+        # il POS e staccato, TS Retail riparte da solo tra poco: conto i secondi, e chi ha fretta puo chiuderlo
+        if ($x.Count -ge 3 -and $x[0] -eq 'aspetta') {
+            if (-not $st.Fino) { $st.Fino = (Get-Date).AddSeconds([int]$x[1]); $presto.Visible = $true; $f.CenterToScreen() }
+            if ($presto.Visible) { $st.Da = Get-Date; $esi.Text = $x[2] + ' Aspetto ancora ' + [math]::Max(0, [int]($st.Fino - (Get-Date)).TotalSeconds) + ' secondi.' }
+            if (((Get-Date) - $st.Da).TotalSeconds -lt 60 -and (Get-Date) -lt $st.Fino.AddSeconds(60)) { return }; $x = @()
+        }
+        $presto.Visible = $false
+        if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120 -and -not $st.Fino) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
         $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
         $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen(); $f.TopMost = $true   # davanti anche a TS Retail che si sta riaprendo
     }); $og.Start(); & $chiedi
@@ -4697,7 +4766,7 @@ public static class RegNet {
   [DllImport("iphlpapi.dll")] static extern int SendARP(uint ip, uint src, byte[] mac, ref int len);
   public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa; internal bool Misura, Riprova, Vecchia; internal long MisOut, MisIn; internal int RispDim; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
   public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
-  public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu; public int Falliti, Ms; public DateTime Dal, UltOk; }
+  public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu, Ping; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
   public static volatile Dictionary<string, string> Nomi = new Dictionary<string, string>();  // IP -> nome del dispositivo
   static volatile HashSet<uint> dispU = new HashSet<uint>();   // gli stessi IP come numeri (confronto veloce)
@@ -4847,9 +4916,14 @@ public static class RegNet {
   static void Battito() {
     var pg = new Ping(); int g = 0;
     while (true) {
-      bool dubbio = false; g++;
+      bool dubbio = false; g++; string rm = "";
+      foreach (var b in Bersagli) if (b.Nome == "router") { if (b.Mac == null) { rm = ChiediMac(b.Ip); if (rm.Length > 0) b.Mac = rm; } else rm = b.Mac; }
       foreach (var b in Bersagli) {
-        int ms = -1; try { var r = pg.Send(b.Ip, 1000); if (r.Status == IPStatus.Success) ms = (int)r.RoundtripTime; } catch { }
+        // molti POS non rispondono al ping per impostazione: chiedo alla rete se qualcuno ha quell indirizzo (ARP). Non vale se risponde il router al posto suo.
+        // A questi il ping lo riprovo solo ogni tanto; un apparecchio mai visto lo cerco ogni tanto (chi non c e fa perdere 4 secondi)
+        int ms = -1; bool senza = b.HaRisposto && !b.Ping, tanto = g % 6 == 1;
+        if (!senza || tanto) try { var r = pg.Send(b.Ip, 1000); if (r.Status == IPStatus.Success) ms = (int)r.RoundtripTime; } catch { }
+        if (ms >= 0) b.Ping = true; else if (senza || (!b.Ping && tanto)) { string m = ChiediMac(b.Ip); if (m.Length > 0 && (m != rm || b.Nome == "router")) ms = 0; }
         DateTime ora = DateTime.Now;
         if (ms >= 0) {
           if (b.Giu) { int s = (int)(ora - b.Dal).TotalSeconds; b.Giu = false; Metti(new Fatto { Da = ora, A = ora, Ip = b.Ip, Testo = "risponde di nuovo in rete (fermo da " + s + " secondi)" }); Novita.Enqueue(new string[] { "torna", b.Nome, b.Ip, s.ToString(), b.Dal.ToString("yyyy-MM-dd HH:mm:ss") }); }
@@ -4857,7 +4931,7 @@ public static class RegNet {
           if (g % 6 == 1) Mac(b, ora);
         } else if (b.HaRisposto) {
           b.Falliti++; if (b.Falliti == 1) b.Dal = ora;
-          if (b.Falliti == 3 && !b.Giu) { b.Giu = true; Metti(new Fatto { Da = b.Dal, A = b.Dal, Ip = b.Ip, Testo = "NON RISPONDE piu in rete (ping)" }); Novita.Enqueue(new string[] { "giu", b.Nome, b.Ip, "0", b.Dal.ToString("yyyy-MM-dd HH:mm:ss") }); }
+          if (b.Falliti == 3 && !b.Giu) { b.Giu = true; Metti(new Fatto { Da = b.Dal, A = b.Dal, Ip = b.Ip, Testo = "NON RISPONDE piu in rete" + (b.Ping ? " (ping)" : "") }); Novita.Enqueue(new string[] { "giu", b.Nome, b.Ip, "0", b.Dal.ToString("yyyy-MM-dd HH:mm:ss") }); }
           if (!b.Giu) dubbio = true;
         }
       }
@@ -5080,6 +5154,7 @@ public static class RegFilm {
 function Attivita($da, $a) { @($attivita.ToArray() | Where-Object { $_.T -ge $da -and $_.T -le $a }) }
 
 # --- rete della cassa: chi c e dietro un indirizzo ---
+$posTs = $null; $stFp = ''; $stFpDopo = [datetime]::MinValue   # POS e stampante scritti nelle impostazioni di TS Retail e di EpsonFpMate
 $ioSono = @(); $princ = $null; $sqlQui = $false; $bersagli = @{}; $visti = @{}; $giu = @{}; $ricon = @{}
 $apparecchi = Join-Path $dir 'apparecchi.txt'   # IP|porta|quando|che cosa sembra
 foreach ($x in @(Get-Content -LiteralPath $apparecchi)) { $y = @($x -split '\|'); if ($y.Count -ge 4 -and $y[3]) { $ricon[$y[0]] = $y[3] } }
@@ -5094,6 +5169,10 @@ function AggiornaRete {
         if (-not [System.Net.IPAddress]::TryParse($d.Ip, [ref]$x)) { continue }
         $nomi[$d.Ip] = $d.Nome; [void]$el.Add(@($d.Nome, $d.Ip))
     }
+    # scritti nelle impostazioni dei programmi: li conosco anche se nessuno li ha messi in elenco
+    $script:posTs = PosTsRetail
+    if ((Get-Date) -ge $stFpDopo) { $script:stFp = [string](StampanteFpMate); $script:stFpDopo = (Get-Date).AddMinutes($(if ($stFp) { 240 } else { 30 })) }
+    foreach ($x in @(@($(if ($posTs) { $posTs.Ip }), 'POS carte (dalle impostazioni di TS Retail)'), @($stFp, 'Stampante fiscale (dalle impostazioni di EpsonFpMate)'))) { if ($x[0] -and -not $nomi.ContainsKey($x[0])) { $nomi[$x[0]] = $x[1]; [void]$el.Add(@($x[1], $x[0])) } }
     # riconosciuti dal registratore: li uso solo qui, in elenco li mette chi gestisce il negozio (opzione 3 > 2)
     foreach ($ip in @($ricon.Keys)) { if (-not $nomi.ContainsKey($ip)) { $nomi[$ip] = $ricon[$ip] + ' (riconosciuto da solo)'; [void]$el.Add(@($nomi[$ip], $ip)) } }
     if ($princ -and $princ.Ip) { [void]$el.Add(@(('PC principale ' + $princ.Nome), $princ.Ip)) }
@@ -5131,6 +5210,7 @@ $schede = @{}
 function Riconosci($ip, $porta) {
     if (-not $schede.ContainsKey($ip)) { $schede[$ip] = [RegNet]::ChiediMac($ip) }
     if ($porta -in 9100, 515, 631 -or (MacEpson $schede[$ip])) { return 'Stampante fiscale' }
+    if (MacPos $schede[$ip]) { return 'POS carte' } elseif (MacPaypod $schede[$ip]) { return 'Cassa automatica Paypod' }
     $f = @([RegNet]::Fatti((Get-Date).AddMinutes(-12), (Get-Date)) | Where-Object { $_.Ip -eq $ip -and $_.Porta -eq $porta -and -not $_.Testo })
     for ($i = 0; $i -lt $f.Count; $i++) { if ($f[$i].Out -ge 20 -and $f[$i].In -ge 1 -and $f[$i].In -le 6 -and @($f | Select-Object -Skip ($i + 1) | Where-Object { [RegNet]::Esito($_) -and $_.Da -gt $f[$i].A.AddSeconds(1) }).Count) { return 'POS carte' } }
     ''
@@ -5328,6 +5408,13 @@ function SiApre($s, $b) { [bool]($s.Nato -and ($b.Inizio - $s.Nato).TotalSeconds
 
 # --- CAUSA PROBABILE: una riga che dice dove guardare, e perche ---
 function OraDi($t) { ([datetime]$t).ToString('HH:mm:ss') }
+# come sta un apparecchio in rete
+function StatoBers($x) { $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto -and $x.Ping) { 'risponde (' + $x.Ms + ' ms)' } elseif ($x.HaRisposto) { 'in rete c e (al ping non risponde)' } else { 'non ha mai risposto' }) }
+# il tempo massimo per il POS scritto nelle impostazioni di TS Retail (STOPWATCH_TIMER) c entra?
+function OltreIlTempo($a, $sec) {
+    if ($a.Tipo -ne 'POS' -or -not $posTs -or $posTs.Attesa -lt 10 -or $posTs.Ip -ne $a.Ip -or $sec -lt $posTs.Attesa) { return '' }
+    ' Nelle impostazioni di TS Retail il tempo per il POS e ' + $posTs.Attesa + ' secondi (STOPWATCH_TIMER): qui era gia passato.'
+}
 # SQL su questo PC: QUESTA cassa stava aspettando il database? (le altre casse che aspettano non c entrano con questo blocco)
 function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
 # il PC era al limite durante il blocco? Processore, disco e memoria sono misurati ogni 2 secondi
@@ -5432,7 +5519,7 @@ function VerdettoBase($s, $b) {
                     $r.Colpa = 'POS, ESITO NON ARRIVATO'
                     $r.Perche += '. Il POS ha finito e ha dato il suo scontrino (lo dice chi era alla cassa), ma ' + $(if ($ch) { 'alle ' + (OraDi $ch) + ', dopo ' + $da + ' secondi, il collegamento si e chiuso e a questo PC l esito non e arrivato' } else { 'dopo ' + $da + ' secondi a questo PC l esito non era ancora arrivato' }) + $acceso + '.'
                 } else { $r.Perche += $(if ($ch) { ', poi alle ' + (OraDi $ch) + ' (dopo ' + $da + ' secondi) il collegamento si e chiuso e il POS non ha mandato l esito' } else { ' e dopo ' + $da + ' secondi il POS non ha ancora mandato l esito' }) + $acceso + '.' }
-                $r.Perche += InAttesa $a $fine
+                $r.Perche += (OltreIlTempo $a $da) + (InAttesa $a $fine)
                 if ($fin) { $r.Perche += ' L esito si e perso tra il POS e questo PC, e ' + $prog + ' e rimasto ad aspettarlo.' }
                 else { $r.Perche += ' O il cliente non ha finito di pagare, o il POS si e fermato.' + $(if ($b.Insiste -and $b.Insiste.N -ge 2) { ' Dalle ' + (OraDi $b.Insiste.Dal) + ' hanno toccato la cassa ' + $b.Insiste.N + ' volte: di solito vuol dire che il POS aveva gia finito.' } else { '' }) }
                 if ($r.Perche -match 'e sparito dalla rete') { $r.Colpa = 'RETE / ' + $r.Colpa }
@@ -5467,7 +5554,7 @@ function VerdettoBase($s, $b) {
             return $r
         }
         $r.Perche = '"' + $a.Nome + $(if ($a.Byte -lt 0) { '" ha chiuso il collegamento alle ' + (OraDi $a.Risposta) + ' (di solito succede dopo l esito, ' + $att + ' secondi dopo la richiesta), ma ' } else { '" ha risposto alle ' + (OraDi $a.Risposta) + ' (' + $a.Byte + ' byte, dopo ' + $att + ' secondi), ma ' }) + $prog + ' e rimasto bloccato altri ' + [int]$dopo + ' secondi' + $(if ($b.Esito -eq 'chiuso') { ', fino a quando lo hanno chiuso' } else { '' }) + '.'
-        if ($a.Tipo -eq 'POS') { $r.Perche += DopoEsito $a.Ip $a.Risposta $a.Byte $fine }
+        if ($a.Tipo -eq 'POS') { $r.Perche += (OltreIlTempo $a $att) + (DopoEsito $a.Ip $a.Risposta $a.Byte $fine) }
         if ($a.Tipo -eq 'POS') { if ($st) { $r.Perche += ' Dopo ha parlato con la stampante alle ' + (OraDi $st.Da) + $(if ($stR) { ', che ha risposto.' } elseif ([RegNet]::Esatto) { ', ma la stampante NON ha risposto.' } else { '.' }) } elseif ($conPos -match 'NIENTE') { $r.Perche += ' Dopo la risposta del POS non ha mandato NIENTE alla stampante fiscale: per questo manca lo scontrino.' } }
         return $r
     }
@@ -5691,7 +5778,7 @@ function LogProgramma($b) {
     if ($null -eq $script:cartLog) { $script:cartLog = @(@(CartelleCassa) + @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA '*TeamSystem*'), (Join-Path $env:APPDATA '*TeamSystem*') -Directory | ForEach-Object { $_.FullName })) }
     $out = New-Object System.Collections.Generic.List[string]
     $lim = (Get-Date).AddMinutes(-15)
-    $file = @(foreach ($c in @($cartLog) + @($(if ($fpm.Conf) { Split-Path $fpm.Conf }))) { Get-ChildItem -LiteralPath $c -Recurse -File | Where-Object { $_.LastWriteTime -gt $lim -and $_.Length -gt 0 -and ($_.Extension -in '.log', '.err', '.trc' -or ($_.Extension -in '.txt', '.xml', '.json' -and $_.FullName -match 'log|trace|errori|error')) } }) | Sort-Object LastWriteTime -Descending | Select-Object -First 6
+    $file = @(foreach ($c in @($cartLog) + @($(if ($fpm.Conf) { Split-Path $fpm.Conf }))) { Get-ChildItem -LiteralPath $c -Recurse -File | Where-Object { $_.LastWriteTime -gt $lim -and $_.Length -gt 0 -and ($_.Extension -in '.log', '.err', '.trc' -or ($_.Extension -in '.txt', '.xml', '.json' -and $_.FullName -match 'log|trace|errori|error|POSConfig|POSPayment')) } }) | Sort-Object LastWriteTime -Descending | Select-Object -First 6
     foreach ($f in $file) {
         try {
             $fs = New-Object IO.FileStream($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
@@ -5844,9 +5931,13 @@ function ScriviRapporto($s, $b) {
     if ($b.Modale) { $r.Add('Finestra che aspetta una risposta: ' + $b.Modale) }
     if ($b.Fin.Count) { $r.Add('Finestre aperte:'); foreach ($x in $b.Fin) { $r.Add('  ' + $x) } }
     if ($b.ListaAttese.Count) { $r.Add('Collegamenti che aspettavano una risposta:'); foreach ($x in $b.ListaAttese) { $r.Add('  ' + $x.Nome + ' (' + $x.Ip + ':' + $x.Porta + ') dalle ' + (OraDi $x.Dal) + ', aspetta: ' + $x.Cosa) } }
-    $r.Add(''); $r.Add('--- Apparecchi della cassa in rete (ping) ---')
+    $r.Add(''); $r.Add('--- Apparecchi della cassa in rete ---')
     if (-not $bersagli.Count) { $r.Add('  nessuno impostato: opzione 3 > 2') }
-    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' }) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    foreach ($x in [RegNet]::Bersagli) { $r.Add('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + (StatoBers $x) + $(if ($x.MacPrima) { '   ATTENZIONE: due apparecchi con lo stesso IP? scheda ' + $x.Mac + ', prima ' + $x.MacPrima } else { '' })) }
+    if ($posTs) {
+        $r.Add(''); $r.Add('--- Il POS nelle impostazioni di TS Retail (' + (Split-Path $posTs.File -Leaf) + ') ---'); $r.Add('  ' + ($posTs.Righe -join '   '))
+        if ($posTs.Righe -match '^ENABLE_LOG_FILE\s*=\s*false') { $r.Add('  Il registro del POS di TS Retail e spento (ENABLE_LOG_FILE): acceso, TeamSystem vedrebbe che cosa si dicono il POS e il programma') }
+    }
     if ($fpm.In.Count) { $r.Add(''); $r.Add('--- EpsonFpMate (passa gli scontrini alla stampante) ---'); foreach ($x in @(StatoFpMate)) { $r.Add('  ' + $x) } }
     if ($b.Fw.Count) { $r.Add(''); $r.Add('--- Bloccati dal firewall di Windows (da chi -> porta di questo PC) ---'); foreach ($x in $b.Fw) { $r.Add('  ' + $x) } }
     if ($b.Sql.Count) { $r.Add(''); $r.Add('--- Database (SQL su questo PC) in quel momento ---'); foreach ($x in $b.Sql) { $r.Add('  ' + $x) } }
@@ -6147,7 +6238,7 @@ function GuardaFpMate($proc, $ora, $cassaAperta, $inBlocco) {
 # --- Chiudere e riaprire TS Retail, come con Task Manager ma a tocchi ---
 # Lo chiede chi e alla cassa: pulsante rosso "!", poi CHIUDI E RIAPRI TS RETAIL. Da solo il registratore non chiude mai la cassa.
 # La finestra della nota e un altro processo: si parlano con questi file
-$fileAdesso = Join-Path $dir 'adesso.txt'; $fileChiudi = Join-Path $dir 'chiudi.txt'; $fileEsito = Join-Path $dir 'riaperto.txt'
+$fileAdesso = Join-Path $dir 'adesso.txt'; $fileChiudi = Join-Path $dir 'chiudi.txt'; $fileEsito = Join-Path $dir 'riaperto.txt'; $fileSubito = Join-Path $dir 'subito.txt'
 # come e stato aperto un programma: file, argomenti, da amministratore o no. Lo guardo appena lo vedo, quando e bloccato puo essere tardi
 function ComeAperto($p) {
     $i = @{ Nome = $p.ProcessName; Exe = [string]$p.Path; Arg = ''; Elev = $false; SenzaArg = $false }; if (-not $i.Exe) { return }
@@ -6203,7 +6294,7 @@ function LeggiAdesso {
     $f = Get-Item -LiteralPath $fileAdesso; if (-not $f -or ((Get-Date) - $f.LastWriteTime).TotalSeconds -gt 30) { return }
     $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 6) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4]; Tipo = [string]$x[6]; Chi = 'TS Retail' + $(if ($x[5]) { ' (finestra "' + $x[5] + '")' } else { '' }) } }
 }
-# $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no
+# $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no; aspetta = non e finita, al posto del numero del programma ci sono i secondi
 function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
 # $posFinito: chi e alla cassa ha visto uscire lo scontrino del POS; $nota: quello che ha toccato prima nella finestra
 function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
@@ -6211,7 +6302,7 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     if (-not $s -or -not $s.Apri -or $s.P.HasExited) { ScriviEsito 'no' 0 'TS Retail si era gia chiuso: aprilo dalla sua icona.'; return }
     $x = [RegVita]::Leggi([uint32]$id); $bl = [bool]($x -and $x.Bloccata)
     if ($eraBloccata -and -not $bl) { ScriviEsito 'ripartito' $id 'TS Retail intanto e ripartito da solo: non l ho chiuso.'; return }
-    RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'
+    RegScrivi 'CHIUDI E RIAPRI: lo ha chiesto chi e alla cassa'; Remove-Item -LiteralPath $fileSubito -Force
     if (-not $s.B) { $s.B = NuovoBlocco $s $(if ($bl) { 'nr' } else { 'segnalato' }) $(if ($bl) { 'la finestra del programma non risponde' } else { 'chi e alla cassa lo ha chiuso e riaperto' }) $(if ($bl) { $x.BloccoDal } else { Get-Date }) }
     $b = $s.B; $b.Segnalato = $true; $b.PosFinito = [bool]$posFinito; CreaCartella $s $b
     $fn = Join-Path $b.Cart 'nota.txt'   # (se ha gia toccato SALVA la nota c e gia)
@@ -6232,7 +6323,13 @@ function ChiudiRiapri($id, $eraBloccata, $posFinito, $nota) {
     if ($pc) {
         $nome = (ChiE $pc.Ip $pc.Porta).Nome; $k = [RegNet]::Stacca($pc.Ip, $pc.Porta, $pc.Locale); $t = Get-Date
         if ($k -eq 0) {
-            $b.Staccato = $t; $no = $true; while ($no -and ((Get-Date) - $t).TotalSeconds -lt $(if ($asp) { 10 } else { 6 }) -and -not $s.P.HasExited) { Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata) }
+            $b.Staccato = $t; $no = $true; $fino = $t.AddSeconds($(if ($asp) { 10 } else { 6 })); $ultimo = $fino; $detto = $false
+            # TS Retail ha un suo tempo massimo per il POS, scritto nelle impostazioni: se sta per finire aspetto quello, invece di chiudere il programma e perdere la vendita
+            if ($posTs -and $posTs.Attesa -and $posTs.Ip -eq $pc.Ip) { $x = $(if ($asp) { $pc.Dal } else { $pc.Richiesta }).AddSeconds($posTs.Attesa + 8); if ($x -gt $ultimo -and ($x - $t).TotalSeconds -le 120) { $ultimo = $x } }
+            while ($no -and (Get-Date) -lt $ultimo -and -not $s.P.HasExited) {
+                Start-Sleep -Milliseconds 300; $x = [RegVita]::Leggi([uint32]$id); $no = [bool]($x -and $x.Bloccata)
+                if ($no -and (Get-Date) -ge $fino) { if (Test-Path -LiteralPath $fileSubito) { break }; if (-not $detto -and ($ultimo - (Get-Date)).TotalSeconds -ge 3) { $detto = $true; ScriviEsito 'aspetta' ([int]($ultimo - (Get-Date)).TotalSeconds) 'Ho staccato il collegamento con il POS. TS Retail ha un suo tempo massimo di attesa: di solito quando finisce riparte da solo, con la vendita ancora aperta.' } }
+            }
             if (-not $no -and -not $s.P.HasExited) { ScriviEsito 'attenzione' $id ('TS Retail e ripartito senza chiuderlo: la vendita dovrebbe essere ancora aperta. ' + $(if ($posFinito -or -not $asp) { 'Se sulla ricevuta del POS il pagamento risulta riuscito, il cliente HA GIA PAGATO: chiudi la vendita senza mandare di nuovo l importo al POS.' } else { 'Stava aspettando "' + $nome + '": guarda li se il cliente ha pagato, prima di rifare il pagamento.' })); return }
         }
         RegScrivi ('staccare il collegamento con "' + $nome + '" non e bastato (' + $k + '): chiudo TS Retail')
@@ -6364,8 +6461,8 @@ function Messaggi {
         $p = Get-Process -Id $m.Pid; $s = @{ P = $p; Nome = [string]$p.ProcessName; Path = [string]$p.Path; Etichetta = $(if ($p.Path -match $altriRx) { $p.ProcessName.ToUpper() } else { 'TS RETAIL' }) }
         $b = @{ Inizio = $m.Quando; Motivo = ('MESSAGGIO DI ERRORE: ' + $breve); Fine = $null; Cart = $cart; Tocchi = @(SalvaTocchi $cart $m.Quando) }
         $r = @(('MESSAGGIO DI ERRORE sullo schermo della cassa: ' + $breve), ('Riguarda: ' + $colpa), '', ('Negozio:   ' + (NomeNegozio) + '    PC: ' + $env:COMPUTERNAME), ('Quando:    ' + $m.Quando.ToString('dd/MM/yyyy HH:mm:ss')), ('Programma: ' + $s.Nome + '   ' + $s.Path), ('Pulsanti:  ' + $m.Pulsanti), '', '--- Cosa e successo prima (3 minuti) ---')
-        $r += @(Cronologia $s $b $m.Quando.AddSeconds(2)); $r += @('', '--- Apparecchi della cassa in rete (ping) ---')
-        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + $(if ($x.Giu) { 'NON RISPONDE dalle ' + (OraDi $x.Dal) } elseif ($x.HaRisposto) { 'risponde (' + $x.Ms + ' ms)' } else { 'non ha mai risposto al ping' })) }
+        $r += @(Cronologia $s $b $m.Quando.AddSeconds(2)); $r += @('', '--- Apparecchi della cassa in rete ---')
+        foreach ($x in [RegNet]::Bersagli) { $r += ('  ' + ([string]$x.Nome).PadRight(28) + ([string]$x.Ip).PadRight(17) + (StatoBers $x)) }
         $ev = @(EventiWindows $s $m.Quando.AddMinutes(-5)); if ($ev.Count) { $r += @('', '--- Errori di Windows ---') + $ev }
         $r += @('', '--- File in questa cartella ---', 'schermo.jpg: lo schermo con il messaggio'); if ($b.Tocchi.Count) { $r += 'tocchi_prima.jpg: lo schermo a ogni tocco, gli ultimi ' + $b.Tocchi.Count + ' prima del messaggio (cerchio rosso = dove hanno toccato; il numero e quello scritto nella cronologia)' }
         $r | Set-Content -LiteralPath (Join-Path $cart 'RAPPORTO.txt') -Encoding UTF8
@@ -7685,12 +7782,16 @@ if ($manuale) {
     Write-Host '--- POS, stampante fiscale e Paypod di QUESTA cassa ---'
     Write-Host '   Servono per il controllo di ogni mattina e per sapere da dove viene il problema quando la cassa si blocca.'
     Write-Host '   Serve solo l indirizzo IP di ognuno (e scritto nelle impostazioni di TS Retail).'
-    # quelli che il registratore ha gia riconosciuto guardando con chi parla TS Retail: basta dire S
-    foreach ($x in @(ApparecchiCassa | Where-Object { $_.Tipo })) {
-        if (([string](Read-Host ('   TS Retail parla con ' + $x.Ip + ' (porta ' + $x.Porta + '): sembra "' + $x.Tipo + '". E giusto? Lo metto in elenco? (S/N)'))).Trim().ToUpper() -ne 'S') { continue }
+    # quelli che so gia trovare da solo (impostazioni di TS Retail e di EpsonFpMate, con chi parla TS Retail): basta dire S
+    Write-Host '   Un momento, guardo quali conosco gia...'
+    foreach ($x in @(ApparecchiCassa | Where-Object { $_.Tipo } | Sort-Object { @('POS carte', 'Stampante fiscale').IndexOf($_.Tipo) -lt 0 }, Tipo)) {
+        $c = ComeRisponde $x.Ip
+        Write-Host ''
+        Write-Host ('   ' + $x.Tipo + ': ' + $(if ($x.Da) { $x.Da + ' ' + $x.Ip } else { 'TS Retail parla con ' + $x.Ip }) + $(if ($x.Porta) { ' porta ' + $x.Porta } else { '' }) + $(if ($c) { ' (in rete c e)' } else { '. ATTENZIONE: adesso in rete non risponde' }))
+        if (([string](Read-Host '   Lo metto in elenco? (S/N)')).Trim().ToUpper() -ne 'S') { continue }
         $nome = $x.Tipo; $k = 2; while (@(LeggiDispositivi | Where-Object { $_.Nome -eq $nome }).Count) { $nome = $x.Tipo + ' ' + $k; $k++ }
-        Add-Content -LiteralPath $f -Value ($nome + '|' + $x.Ip + '|' + $(if (RispondePing $x.Ip) { '' } else { $x.Porta }))
-        Log ('Dispositivi in rete: aggiunto ' + $nome + ' (' + $x.Ip + '), riconosciuto dal registratore')
+        Add-Content -LiteralPath $f -Value ($nome + '|' + $x.Ip + '|' + $(if ($c) { '' } else { $x.Porta }))
+        Log ('Dispositivi in rete: aggiunto ' + $nome + ' (' + $x.Ip + '), trovato da solo')
     }
 }
 if (-not $manuale) { [void](Mostra); Cerca }
@@ -7719,10 +7820,12 @@ while ($manuale) {
         $gia = @($lista | Where-Object { $_.Ip -eq $ip }) | Select-Object -First 1
         if ($gia) { Write-Host ('     ' + $ip + ' e gia in elenco: ' + $gia.Nome); continue }
         $porta = ''
-        if (RispondePing $ip) { Write-Host '     Risponde al ping: OK' }
+        $c = ComeRisponde $ip
+        if ($c -eq 'ping') { Write-Host '     Risponde al ping: OK' }
+        elseif ($c) { Write-Host '     In rete c e (al ping non risponde: e normale, molti POS sono impostati cosi): OK' }
         else {
             Write-Host '     Non risponde al ping, provo le porte piu comuni...'
-            foreach ($pt in 80, 443, 9100, 8080, 8000, 10000, 4000, 5000) { if (RispondePorta $ip $pt) { $porta = [string]$pt; break } }
+            foreach ($pt in @(@($prop | Where-Object { $_.Ip -eq $ip -and $_.Porta } | ForEach-Object { [int]$_.Porta }) + @(80, 443, 9100, 8080, 8000, 10000, 4000, 5000) | Select-Object -Unique)) { if (RispondePorta $ip $pt) { $porta = [string]$pt; break } }
             if ($porta) { Write-Host ('     Risponde sulla porta ' + $porta + ': OK, uso questa') }
             elseif (([string](Read-Host '     Non risponde. E acceso e collegato? Lo aggiungo lo stesso? (S/N)')).Trim().ToUpper() -ne 'S') { continue }
         }
@@ -7740,6 +7843,8 @@ while ($manuale) {
     }
 }
 Write-Host ''
+$x = PosTsRetail; $y = @(LeggiDispositivi | Where-Object { (TipoDispositivo $_.Nome) -eq 'POS' })
+if ($x -and $y.Count -and @($y | ForEach-Object { $_.Ip }) -notcontains $x.Ip) { Write-Host ('   ATTENZIONE: in elenco il POS e ' + (@($y | ForEach-Object { $_.Ip }) -join ', ') + ', ma nelle impostazioni di TS Retail e ' + $x.Ip + ': uno dei due e sbagliato.') }
 if (Get-NetFirewallRule -DisplayName 'Negozio - *') { $null = RegolaDispositivi }
 Write-Host ('   ' + (AttivitaAvvio))
 #FINE_DISPOSITIVI

@@ -2,12 +2,19 @@
 $ErrorActionPreference = 'Continue'
 $tr = Get-Content '.\test\riapri.ps1' -Raw; . ([scriptblock]::Create($tr.Substring(0, $tr.IndexOf("Titolo '1) bloccata"))))
 Add-Content 'C:\Manutenzione\dispositivi.txt' @('POS 17|127.0.0.52|1470', 'POS 17 perso|127.0.0.53|1470')
+# questo POS non e in elenco: sta solo nelle impostazioni di TS Retail, con il suo tempo massimo
+$cfg = 'C:\TeamSystem Software\Retail 6.2\FrontEnd\POSConfig'; New-Item -ItemType Directory -Force $cfg | Out-Null
+Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSEND_TIMEOUT=10000`r`nRECEIVE_TIMEOUT=10000`r`nENABLE_PRINT_ECR=false`r`nENABLE_LOG_FILE=false`r`nTHREAD_SLEEP=1500`r`nSTOPWATCH_TIMER=45000" -NoNewline
+# un POS che non risponde al ping ma in rete c e (scheda Ingenico), e uno che non c e proprio. (Il router di queste macchine non risponde al ping)
+$rt = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 | Sort-Object RouteMetric | Select-Object -First 1; $b3 = $rt.NextHop -replace '\.\d+$', '.'
+New-NetNeighbor -InterfaceIndex $rt.ifIndex -IPAddress ($b3 + '78') -LinkLayerAddress 'B400164C0472' -State Permanent | Out-Null
+Add-Content 'C:\Manutenzione\dispositivi.txt' @(('POS senza ping|' + $b3 + '78|'), ('POS spento|' + $b3 + '79|'))
 Stop-Process -Id $reg.Id -Force; Start-Sleep 2; $reg = AvviaRegistratore 'p'; Start-Sleep 25
 function Cassa17($sec) {
     $p = Start-Process $exe -ArgumentList @([string]$sec, 'pos17') -PassThru; $null = $p.Handle; $h = [IntPtr]::Zero
     for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [T]::FindWindow([NullString]::Value, 'Cassa finta - vendita') }
     Start-Sleep 1; [void][T]::SetForegroundWindow($h); $w = [System.Windows.Automation.AutomationElement]::FromHandle($h); $d = @{}
-    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
+    foreach ($n in 'POS17 normale', 'POS17 perso', 'POS17 con tempo', 'POS17 non legge', 'POS17 ok e poi ferma', 'Cifra', 'POS17 perso e poi ferma', 'POS17 ignora l esito') { $e = Trova $w $n; if ($e) { $d[$n] = @(Centro $e) } else { $script:no++; Write-Host ('   !!! NO pulsante non trovato: ' + $n) } }
     Start-Sleep 36; @{ P = $p; B = $d }
 }
 $perso = 'Il POS ha finito e ha dato il suo scontrino.*l esito non .*arrivato.*solo un avviso, non l esito.*si e perso tra il POS e questo PC'
@@ -58,6 +65,27 @@ Titolo '2e) esito arrivato, programma fermo per altro: staccare non basta'
 Start-Sleep 5; Clic $c.B['POS17 non legge']; Start-Sleep 14; $n = ApriNota
 if ((Premi '^CHIUDI E RIAPRI TS RETAIL') -and (Premi 'SI, CHIUDI E RIAPRI')) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*Il POS aveva gia risposto alle [\d:]+ e non vedo passare lo scontrino' 90; Controlla 'riaperta' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
 $x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' 'ha risposto alle [\d:]+ \(74 byte'
+
+Titolo '2f) TS Retail non si accorge che il POS e staccato, ma ha un suo tempo massimo (nelle impostazioni): aspetto quello'
+Chiudi2; $c = Cassa17 120; $v = $c.P.Id; $t1 = Get-Date; Clic $c.B['POS17 con tempo']; Start-Sleep 9; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO')) {
+    $x = Aspetta 'Ho staccato il collegamento con il POS\. TS Retail ha un suo tempo massimo.*Aspetto ancora \d+ secondi' 40; Controlla 'dice quanto aspetta' ([bool]$x) $x; FotoSchermo 'pos4'
+    Controlla 'si puo non aspettare' ([bool](Pulsante '^NON ASPETTO' 2))
+    $x = Aspetta 'ripartito senza chiuderlo.*HA GIA PAGATO' 60; $s = [int]((Get-Date) - $t1).TotalSeconds; Controlla 'riparte da sola con il suo tempo, non la chiude' ([bool]$x -and -not $c.P.HasExited -and $s -ge 40 -and $s -le 60) ("dopo $s secondi dalla richiesta"); [void](Premi '^OK$')
+}
+$x = Atteso 'rapporto' 60 'SEGNALATO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+if ($x) { $r = Rapporto $x; Controlla 'il POS lo conosce dalle impostazioni di TS Retail' ($r -match 'POS carte \(dalle impostazioni di TS Retail\)'); Controlla 'le impostazioni sono nel rapporto' ($r -match 'HOST=127\.0\.0\.54 +PORT=1470.*STOPWATCH_TIMER=45000' -and $r -match 'Il registro del POS di TS Retail e spento')
+    Controlla 'POS che non risponde al ping: in rete c e' ($r -match 'POS senza ping +\S+ +in rete c e \(al ping non risponde\)'); Controlla 'quello spento no' ($r -match 'POS spento +\S+ +non ha mai risposto'); @($r -split "`r?`n" | Select-String 'Apparecchi della cassa in rete' -Context 0, 16) | ForEach-Object { Write-Host $_ } }
+Titolo '2g) lo stesso, ma non vogliono aspettare'
+Start-Sleep 5; $v = $c.P.Id; Clic $c.B['POS17 con tempo']; Start-Sleep 9; $n = ApriNota
+if ((Premi '^SBLOCCA TS RETAIL') -and (Premi 'SI, IL POS HA FINITO') -and (Premi '^NON ASPETTO' 40)) { $x = Aspetta 'Fatto, TS Retail si sta riaprendo.*HA GIA PAGATO' 60; Controlla 'chiusa e riaperta subito' ([bool]$x -and $c.P.HasExited); [void](Premi '^OK$') }
+$x = Atteso 'rapporto' 60 'BLOCCO CHIUSO A MANO' 'POS, ESITO NON ARRIVATO' 'l esito non era ancora arrivato'
+Titolo '2h) nessuno tocca niente: oltre il suo tempo massimo lo dice'
+Chiudi2; $c = Cassa17 60; Clic $c.B['POS17 perso']; Start-Sleep 2; Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.53`r`nPORT=1470`r`nSTOPWATCH_TIMER=20000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
+$x = Atteso 'oltre il tempo' 100 'BLOCCO' 'POS' 'Nelle impostazioni di TS Retail il tempo per il POS e 20 secondi \(STOPWATCH_TIMER\): qui era gia passato'
+Set-Content "$cfg\TSRetailPOSPayment.config" "HOST=127.0.0.54`r`nPORT=1470`r`nSTOPWATCH_TIMER=45000" -NoNewline; Set-Content 'C:\Manutenzione\dispositivi.txt' (Get-Content 'C:\Manutenzione\dispositivi.txt')
+# il POS senza ping sparisce dalla rete: se ne accorge lo stesso
+Remove-NetNeighbor -IPAddress ($b3 + '78') -Confirm:$false; for ($i = 0; $i -lt 90 -and -not (Registro 'RETE: "POS senza ping" .* non risponde piu'); $i++) { Start-Sleep 1 }; Controlla 'POS senza ping sparito dalla rete: se ne accorge' ((Registro 'RETE: "POS senza ping" .* non risponde piu') -ge 1) ("dopo $i secondi")
 
 Titolo '3) lo stesso, ma toccano la nota e chiudono da Task Manager'
 Chiudi2; $c = Cassa17 120; Clic $c.B['POS17 perso']; Start-Sleep 12; $n = ApriNota

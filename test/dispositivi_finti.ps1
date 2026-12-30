@@ -25,5 +25,5 @@ $codice = {
         $c.Close()
     }
 }
-foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod'), @('127.0.0.71', 8080, 'paypod'), @('127.0.0.62', 9100, 'paypod'), @('127.0.0.63', 9100, 'muta'), @('127.0.0.52', 1470, 'pos17'), @('127.0.0.53', 1470, 'pos17 perso')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
+foreach ($x in @('127.0.0.50', 1024, 'pos'), @('127.0.0.51', 1024, 'muto'), @('127.0.0.60', 9100, 'stampante'), @('127.0.0.61', 9100, 'stampante piano'), @('127.0.0.70', 8080, 'paypod'), @('127.0.0.71', 8080, 'paypod'), @('127.0.0.62', 9100, 'paypod'), @('127.0.0.63', 9100, 'muta'), @('127.0.0.52', 1470, 'pos17'), @('127.0.0.53', 1470, 'pos17 perso'), @('127.0.0.54', 1470, 'pos17 perso')) { $ps = [powershell]::Create().AddScript($codice).AddArgument($x[0]).AddArgument($x[1]).AddArgument($x[2]); [void]$ps.BeginInvoke() }
 while ($true) { Start-Sleep 5 }
