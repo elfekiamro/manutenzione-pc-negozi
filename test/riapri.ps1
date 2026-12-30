@@ -52,6 +52,7 @@ for ($i = 0; $i -lt 60 -and -not (Test-Path "$blocchi\Microsoft.Diagnostics.Runt
 Titolo '1) bloccata: la chiude e la riapre'
 $c = CassaPronta 90; $v = $c.P.Id; Clic $c.B['Blocco interno']; Start-Sleep 10
 $n = ApriNota; Controlla 'finestra aperta' ([bool]$n)
+[void](Tocco $esclama); Start-Sleep 6; Controlla 'toccato due volte: una finestra sola' (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'registratore\.ps1"? nota' }).Count -eq 1)
 if ($n) { $r = $n.Current.BoundingRectangle; Controlla 'sta nello schermo' ($r.Top -ge 0 -and $r.Bottom -le [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height) ([string]$r) }
 $b = Pulsante 'CHIUDI E RIAPRI TS RETAIL'; Start-Sleep 1; FotoSchermo 'nota1'
 if (Premi 'CHIUDI E RIAPRI TS RETAIL') { Controlla 'chiede conferma e dice da quanto non risponde' ([bool](Aspetta 'TS Retail non risponde da \d+ secondi' 5)); FotoSchermo 'nota2' }

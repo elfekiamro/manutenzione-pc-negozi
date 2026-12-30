@@ -4026,6 +4026,8 @@ function Ora { Get-Date -Format 'dd/MM/yyyy HH:mm:ss' }
 function RegScrivi($t) { Add-Content -LiteralPath $log -Value ('[' + (Ora) + '] ' + $t) }
 
 function Nota($soloNota) {
+    # una finestra sola, anche se toccano il "!" piu volte
+    $mx = New-Object System.Threading.Mutex($false, 'Local\NotaCassa'); if (-not $mx.WaitOne(0)) { return }
     # dall icona: prima faccio fotografare la cassa adesso (anche se non e "Non risponde"), poi chiedo la nota
     if (-not $soloNota) { Set-Content -LiteralPath $flagSegnala -Value (Ora) -Encoding ASCII }
     # finestra a tocchi (gli schermi dei negozi sono touch, senza tastiera)
@@ -4067,8 +4069,8 @@ function Nota($soloNota) {
     $st = @{ Pagina = 1; Id = 0; Bloccata = $false; Da = $null; Nuovo = 0; Nata = (Get-Date) }
     $vai = { param($n) $st.Pagina = $n; $pan.Visible = $n -eq 1; $pan2.Visible = $n -eq 2; $pan3.Visible = $n -eq 3; $f.CenterToScreen() }
     $chiedi = {
-        $a = LeggiAdesso
-        if (-not $a) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
+        $a = LeggiAdesso; if ($a) { $st.Ult = $a; $st.Quando = Get-Date } elseif ($st.Ult -and ((Get-Date) - $st.Quando).TotalSeconds -lt 15) { $a = $st.Ult }
+        if (-not $a -or -not $a.Id) { if ($st.Pagina -eq 2) { & $vai 1 }; $bc.Enabled = $false; $bc.BackColor = [System.Drawing.SystemColors]::Control; if (((Get-Date) - $st.Nata).TotalSeconds -gt 12) { $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(TS Retail non e aperto, o il registratore e spento)" }; return }
         $bc.Enabled = $true; $bc.BackColor = $rosso; $bc.ForeColor = 'White'; $bc.Text = "CHIUDI E RIAPRI TS RETAIL`n(prima salvo le prove del problema)"; $st.Id = $a.Id; $st.Bloccata = $a.Bloccata
         $x = $(if ($a.Aspetta) { 'ATTENZIONE: ' + $a.Chi + ' sta aspettando ' + $a.Aspetta + '. Se il cliente sta ancora pagando ASPETTA che finisca: se lo chiudo adesso il pagamento puo andare a buon fine senza scontrino.' }
             elseif ($a.Bloccata) { $a.Chi + ' non risponde da ' + $a.Sec + ' secondi. Salvo le prove, lo chiudo e lo riapro: ci metto circa 20 secondi. La vendita aperta in questo momento si puo perdere.' }
@@ -4085,11 +4087,11 @@ function Nota($soloNota) {
     $og = New-Object System.Windows.Forms.Timer; $og.Interval = 1000
     $og.Add_Tick({
         if ($st.Pagina -lt 3) { & $chiedi; return }
-        if ($fatto.Visible) { if ($st.Chiudi -and (Get-Date) -gt $st.Chiudi) { $f.DialogResult = 'OK'; $f.Close() }; return }
+        if ($fatto.Visible) { $f.TopMost = $true; if ($st.Chiudi -and (Get-Date) -gt $st.Chiudi) { $f.DialogResult = 'OK'; $f.Close() }; return }
         $x = @(); if (Test-Path -LiteralPath $fileEsito) { $x = @([string](Get-Content -LiteralPath $fileEsito -TotalCount 1 -Encoding UTF8) -split '\|', 3) }
         if ($x.Count -lt 3) { if (((Get-Date) - $st.Da).TotalSeconds -lt 120) { return }; $x = @('no', '0', 'Non ci sono riuscito: chiudi TS Retail da Task Manager, o riavvia il PC.') }
         $esi.Text = $x[2]; if ($x[0] -ne 'ok') { $esi.Font = $grande; if ($x[0] -ne 'ripartito') { $esi.ForeColor = $rosso } } else { $st.Chiudi = (Get-Date).AddSeconds(6) }
-        $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen()
+        $st.Nuovo = [int]$x[1]; $fatto.Visible = $true; $f.CenterToScreen(); $f.TopMost = $true   # davanti anche a TS Retail che si sta riaprendo
     }); $og.Start(); & $chiedi
     # se nessuno tocca niente per 5 minuti, salvo quello che c e
     $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 300000; $tm.Add_Tick({ $f.DialogResult = 'OK'; $f.Close() }); $tm.Start()
@@ -4660,7 +4662,7 @@ public static class RegNet {
   [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Riga r, int type, byte[] rw, uint ver, uint size, uint off);
   [DllImport("iphlpapi.dll")] static extern uint GetPerTcpConnectionEStats(ref Riga r, int type, IntPtr rw, uint rwv, uint rws, IntPtr ros, uint rosv, uint ross, byte[] rod, uint rodv, uint rods);
   [DllImport("iphlpapi.dll")] static extern int SendARP(uint ip, uint src, byte[] mac, ref int len);
-  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa; internal bool Misura, Riprova; internal long MisOut, MisIn; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
+  public class Coll { public uint Pid; public string Ip; public int Porta, Locale, Stato; public bool Entrata; public long Out, In; public DateTime Nato, UltOut, UltIn, Richiesta, Risposta, Chiusa; internal bool Misura, Riprova, Vecchia; internal long MisOut, MisIn; internal Fatto Ult; internal uint Visto; public Coll Copia() { return (Coll)MemberwiseClone(); } }
   public class Fatto { public DateTime Da, A; public uint Pid; public string Ip; public int Porta, Locale, Max; public long Out, In; public string Testo; }
   public class Bers { public string Nome, Ip, Mac, MacPrima; public bool HaRisposto, Giu; public int Falliti, Ms; public DateTime Dal, UltOk; }
   public static volatile HashSet<uint> Pids = new HashSet<uint>();          // programmi di cassa
@@ -4679,8 +4681,9 @@ public static class RegNet {
   static int dim = 65536; static IntPtr buf = Marshal.AllocHGlobal(65536); static uint giro = 0;
   static int Pt(int v) { return ((v & 255) << 8) | ((v >> 8) & 255); }
   static string Ipt(uint a) { return (a & 255) + "." + ((a >> 8) & 255) + "." + ((a >> 16) & 255) + "." + (a >> 24); }
+  static DateTime partito = DateTime.Now;
   public static void Avvia() {
-    var a = new Thread(() => { while (true) { try { Passo(); } catch { } Thread.Sleep(Esatto && !Veloce ? 700 : 300); } }); a.IsBackground = true; a.Start();
+    partito = DateTime.Now; var a = new Thread(() => { while (true) { try { Passo(); } catch { } Thread.Sleep(Esatto && !Veloce ? 700 : 300); } }); a.IsBackground = true; a.Start();
     var b = new Thread(Battito); b.IsBackground = true; b.Start();
   }
   static readonly DateTime VIVA = DateTime.MinValue;
@@ -4730,7 +4733,7 @@ public static class RegNet {
         string k = Chiave(r.la, Pt((int)r.lp), r.ra, Pt((int)r.rp)); Coll c; bool finita = st == 11 || st == 12 || st == 1;
         if (!coll.TryGetValue(k, out c)) {
           if (!mio || finita) continue;
-          c = new Coll { Pid = pid, Ip = Ipt(r.ra), Porta = Pt((int)r.rp), Locale = Pt((int)r.lp), Stato = st, Nato = ora };
+          c = new Coll { Pid = pid, Ip = Ipt(r.ra), Porta = Pt((int)r.rp), Locale = Pt((int)r.lp), Stato = st, Nato = ora, Vecchia = (ora - partito).TotalSeconds < 5 };
           c.Entrata = asc.ContainsKey(c.Locale); coll[k] = c;
           if (st == 3) Stato(c, ora, "prova a collegarsi"); else if (!esatto) Stato(c, ora, c.Entrata ? "collegato (chiama lui questo PC)" : "collegato");
         } else if (c.Stato != st && c.Chiusa == VIVA) {
@@ -4756,6 +4759,7 @@ public static class RegNet {
     if (!c.Misura) { uint e = SetPerTcpConnectionEStats(ref r, 1, acceso, 0, 1, 0); if (e == 5) Negato = true; if (e != 0) return; c.Misura = true; }
     byte[] d = new byte[96]; if (GetPerTcpConnectionEStats(ref r, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, d, 0, 96) != 0) return;
     long o = BitConverter.ToInt64(d, 0) - c.MisOut, i = BitConverter.ToInt64(d, 16) - c.MisIn;
+    if (c.Vecchia) { c.Vecchia = false; c.MisOut += o; c.MisIn += i; return; }   // era gia aperto (e gia misurato) prima che partissi: questi byte sono di prima
     if (o <= 0 && i <= 0) return;
     c.MisOut += o; c.MisIn += i; Scambio(c, ora, o, i, disp, 1.5);
   }
@@ -4766,7 +4770,7 @@ public static class RegNet {
     l.Sort((x, y) => x.Da.CompareTo(y.Da)); return l.ToArray();
   }
   // come TS Retail parla di solito con un apparecchio (porta 0 = tutte): quanti scambi, byte in media, in quanti quarti di minuto e in quanti pezzi da 5 secondi, misura tipica di domande e risposte, ora del primo
-  public class Abitudine { public int Volte, Domande, Quarti, Cinque; public double Byte, Sec; public long Out, Out1, In, MaxOut; public DateTime Primo; }
+  public class Abitudine { public int Volte, Domande, Quarti, Cinque; public double Byte, Sec; public long Out, Out1, In, MaxOut; public DateTime Primo; public bool Corta; }
   public static Abitudine Abitudini(string ip, int porta, DateTime da, DateTime a) {
     var r = new Abitudine(); var q = new HashSet<int>(); var k = new HashSet<int>(); var o = new List<long>(); var n = new List<long>(); double b = 0;
     foreach (var f in Fatti(da, a)) { if (f.Testo != null || f.Ip != ip || f.Da < da || (porta != 0 && f.Porta != porta)) continue; if (r.Volte++ == 0) r.Primo = f.Da; b += f.Out + f.In; q.Add((int)((a - f.Da).TotalSeconds / 15)); k.Add((int)((a - f.Da).TotalSeconds / 5)); if (f.Out > 0) o.Add(f.Out); if (f.In > 0) n.Add(f.In); }
@@ -5171,7 +5175,7 @@ function Abitudine($ip, $porta, $t0, $nato) {
     $i = $t0.AddSeconds(-180); $corta = $false; foreach ($x in $nato, $reteDal) { if ($x -and $x -gt $i) { $i = $x; $corta = $true } }
     if ($i -ge $t0) { return }
     $h = [RegNet]::Abitudini($ip, $porta, $i, $t0); if (-not $h.Volte -or ($corta -and ($h.Primo - $i).TotalSeconds -gt 40)) { return }
-    $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds
+    $h.Sec = ($t0 - $(if ($corta) { $h.Primo } else { $i })).TotalSeconds; $h.Corta = $corta
     # programma o registratore partiti da poco: bastano 4 domande tutte uguali e senza pause da quando e partito
     if ($corta -and $h.Sec -ge 6 -and $h.Domande -ge 4 -and $h.Out1 -eq $h.MaxOut -and $h.Cinque -ge [math]::Floor($h.Sec / 5)) { return $h }
     if ($h.Sec -lt 30 -or $h.Quarti -lt [math]::Floor($h.Sec / 15) - $(if ($corta) { 0 } else { 1 })) { return }
@@ -5187,10 +5191,10 @@ function SoloSfondo($ip, $da, $a, $nato, $pos = $false) {
     $q = [RegNet]::Abitudini($ip, 0, $da, $a); if (-not $q.Volte) { return $true }
     $sec = [math]::Max(3, ($a - $da).TotalSeconds)
     if ($q.Volte / $sec -lt 2 * $h.Volte / $h.Sec -and $q.Byte -lt 1.3 * $h.Byte -and $q.Byte -gt 0.7 * $h.Byte) { return $true }
-    # registratore partito da poco: nei primi secondi domanda e risposta erano una riga sola, poi due. Allora conto le domande, e i byte per ogni domanda
-    if (-not $h.Domande -or -not $q.Domande) { return $false }
-    $b0 = $h.Byte * $h.Volte / $h.Domande; $b1 = $q.Byte * $q.Volte / $q.Domande
-    $q.Domande / $sec -lt 2 * $h.Domande / $h.Sec -and $b1 -lt 1.3 * $b0 -and $b1 -gt 0.7 * $b0
+    # registratore partito da poco: nei primi secondi piu domande e risposte stavano in una riga sola. Allora confronto i byte al secondo
+    if (-not $h.Corta) { return $false }
+    $v0 = $h.Byte * $h.Volte / $h.Sec; $v1 = $q.Byte * $q.Volte / $sec
+    $v1 -lt 1.5 * $v0 -and $v1 -gt 0.6 * $v0 -and $q.MaxOut -le 1.5 * $h.MaxOut
 }
 function TogliSfondo($lista, $t0, $nato) { foreach ($x in $lista) { if ($x -and -not ($x.Cosa -eq 'risposta' -and $x.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and (SoloSfondo $x.Ip $t0 (Get-Date) $nato ($x.Tipo -eq 'POS')))) { $x } } }
 # domande e risposte continue con un apparecchio per tutto il tempo (es. Paypod interrogato ogni mezzo secondo mentre il cliente mette i soldi, stampante che stampa riga per riga)
@@ -5257,6 +5261,8 @@ function OraDi($t) { ([datetime]$t).ToString('HH:mm:ss') }
 function SqlDiQui($b) { @($b.Sql | Where-Object { $_ -match ('^(\S+ BLOCCO TRA CASSE .*: )?' + [regex]::Escape($env:COMPUTERNAME) + ' \(.*(aspetta da|ad aspettare|richiesta in corso da)') }) | Select-Object -First 1 }
 # il PC era al limite durante il blocco? Processore, disco e memoria sono misurati ogni 2 secondi
 function PcLento($b, $fine) {
+    # solo fino a quando ho cominciato a raccogliere le prove: la copia della memoria occupa il disco, ma non e lei la causa
+    if ($b.ProveDal -and $b.ProveDal -lt $fine -and ($b.ProveDal - $b.Inizio).TotalSeconds -ge 4) { $fine = $b.ProveDal }
     $m = [RegPc]::Media($b.Inizio, $fine); $l = @()
     if ($m[5] -eq 0) { return '' }
     if ($m[0] -ge 90 -and $b.Cpu -lt 50) { $l += 'processore al ' + $m[0] + '%' + $(if ($b.TopCpu) { ', lo usava di piu ' + $b.TopCpu } else { '' }) }
@@ -5441,15 +5447,30 @@ function ScriviPila($id, $tid, $file) {
     if ($dt) { $dt.Dispose() }
     [IO.File]::WriteAllLines($file + '.x', $r.ToArray()); Move-Item -LiteralPath ($file + '.x') -Destination $file -Force
 }
-# durante il blocco: fino a 3 letture, per vedere se resta nello stesso punto
-function AvviaPila($s, $b) {
-    if (-not $b.Cart -or $b.Fine -or $b.Pile.Count -ge 3 -or -not $s.P -or $s.P.HasExited -or -not (Test-Path -LiteralPath $pilaDll)) { return }
-    if ($b.Pile.Count) { $u = $b.Pile[-1]; if (-not $u.P.HasExited -or ((Get-Date) - $u.T).TotalSeconds -lt $(if ($b.Pile.Count -eq 1) { 7 } else { 20 })) { return } }
+function LeggiDaFuori($s, $f) {
+    if (-not $s.P -or $s.P.HasExited -or -not (Test-Path -LiteralPath $pilaDll)) { return }
     $x = [RegVita]::Leggi([uint32]$s.P.Id); $h = $(if ($x) { $x.H } else { [RegFin]::Principali()[[uint32]$s.P.Id] }); if (-not $h) { return }
     $ps = Join-Path $env:SystemRoot ($(if ([RegFilm]::A32($s.P.Handle)) { 'SysWOW64' } else { 'System32' }) + '\WindowsPowerShell\v1.0\powershell.exe')
-    $f = Join-Path $b.Cart ('pila' + ($b.Pile.Count + 1) + '.tmp')
     $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $PSCommandPath + '"'), 'pila', [string]$s.P.Id, [string][RegFin]::Una($h).Thread, ('"' + $f + '"')) -WindowStyle Hidden -PassThru
-    if ($p) { $null = $p.Handle; $b.Pile += @{ T = (Get-Date); P = $p; F = $f; Letta = $null } }
+    if ($p) { $null = $p.Handle; @{ T = (Get-Date); P = $p; F = $f; Letta = $null } }
+}
+# durante il blocco: fino a 3 letture, per vedere se resta nello stesso punto
+function AvviaPila($s, $b) {
+    if (-not $b.Cart -or $b.Fine -or $b.Pile.Count -ge 3) { return }
+    if ($b.Pile.Count) { $u = $b.Pile[-1]; if (-not $u.P.HasExited -or ((Get-Date) - $u.T).TotalSeconds -lt $(if ($b.Pile.Count -eq 1) { 7 } else { 20 })) { return } }
+    $x = LeggiDaFuori $s (Join-Path $b.Cart ('pila' + ($b.Pile.Count + 1) + '.tmp')); if ($x) { $b.Pile += $x }
+}
+# una lettura di prova, una volta per ogni apertura di TS Retail, in un momento tranquillo: cosi so se su questo PC funziona, e quando serve e gia pronta (la prima volta e lenta)
+function ProvaPila($s, $ora) {
+    if (-not $s.Prova) {
+        if (-not $s.Nato -or ($ora - $s.Nato).TotalSeconds -lt 120 -or [RegW]::Tocchi([uint32]$s.P.Id, $ora.AddSeconds(-30).Ticks)[0]) { return }
+        $s.Prova = LeggiDaFuori $s (Join-Path $dir 'pila_prova.tmp'); return
+    }
+    if ($s.Prova.F -and $s.Prova.P.HasExited) {
+        $b = @{ Fine = $null; Pile = @($s.Prova) }; $x = @(LeggiPile $b); $e = $(if ($s.Prova.Letta) { $s.Prova.Letta.Errore } else { 'nessuna risposta' })
+        RegScrivi ('prova: funzioni di ' + $s.Nome + ' ' + $(if ($x.Count) { 'lette, in ' + [math]::Round(($s.Prova.P.ExitTime - $s.Prova.T).TotalSeconds, 1) + ' secondi (' + $x[0].Fin.Count + ' nella finestra, altri ' + $x[0].Altri.Count + ' lavori)' } else { 'NON lette: ' + $e }))
+        Remove-Item -LiteralPath $s.Prova.F, ($s.Prova.F + '.x') -Force; $s.Prova.F = ''
+    }
 }
 # quello che hanno letto: le letture fatte quando il blocco era gia finito non servono
 function LeggiPile($b) {
@@ -5723,7 +5744,7 @@ function ScriviRapporto($s, $b) {
     $r | Set-Content -LiteralPath (Join-Path $b.Cart 'RAPPORTO.txt') -Encoding UTF8
 }
 function NuovoBlocco($s, $tipo, $motivo, $inizio) {
-    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
+    @{ Tipo = $tipo; Motivo = $motivo; Inizio = $inizio; Fine = $null; FineTesto = ''; Esito = ''; Cart = ''; UltTocco = $null; Raccolto = $false; TopCpu = ''; TopDisco = ''; Foto = $false; Attesa = $null; ListaAttese = @(); Fin = @(); Modale = ''; Cpu = -1; Stato = @(); Pc = @(); Fw = @(); FwDisp = ''; Sql = @(); Eventi = @(); Log = @(); Dump = ''; DumpProc = $null; DumpFile = ''; Crash = ''; Verd = $null; Pile = @(); Dove = $null; Tocchi = @(); ProveDal = $null; Segnalato = $false; Nato = $s.Nato; NrDal = $(if ($tipo -eq 'nr') { $inizio } else { $null }); Prima = '' }
 }
 function Apri($s, $tipo, $motivo, $inizio, $gia) {
     $b = $(if ($gia) { $gia } else { NuovoBlocco $s $tipo $motivo $inizio })
@@ -5763,7 +5784,7 @@ function CreaCartella($s, $b) {
 }
 function Raccogli($s, $b) {
     if ($b.Raccolto) { return }
-    $b.Raccolto = $true; CreaCartella $s $b; AvviaPila $s $b
+    $b.Raccolto = $true; $b.ProveDal = Get-Date; CreaCartella $s $b; AvviaPila $s $b
     $b.Tocchi = @(SalvaTocchi $b.Cart $b.Inizio)
     if ($b.Fine) { FirewallAdesso $b; LogProgramma $b; return }   # gia finito: il resto non serve piu
     if (-not $s.P.HasExited) {
@@ -6054,7 +6075,7 @@ function ScriviAdesso($s) {
 }
 function LeggiAdesso {
     $f = Get-Item -LiteralPath $fileAdesso; if (-not $f -or ((Get-Date) - $f.LastWriteTime).TotalSeconds -gt 30) { return }
-    $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 6 -and [int]$x[0]) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4]; Chi = 'TS Retail' + $(if ($x[5]) { ' (finestra "' + $x[5] + '")' } else { '' }) } }
+    $x = @([string](Get-Content -LiteralPath $fileAdesso -TotalCount 1 -Encoding UTF8) -split '\|'); if ($x.Count -ge 6) { @{ Id = [int]$x[0]; Nome = $x[1]; Bloccata = $x[2] -eq '1'; Sec = [int]$x[3]; Aspetta = $x[4]; Chi = 'TS Retail' + $(if ($x[5]) { ' (finestra "' + $x[5] + '")' } else { '' }) } }
 }
 # $esito: ok, attenzione (riaperto, ma c e da controllare), ripartito, no
 function ScriviEsito($esito, $id, $testo) { Set-Content -LiteralPath $fileEsito -Value (@($esito, $id, $testo) -join '|') -Encoding UTF8; RegScrivi ('CHIUDI E RIAPRI: ' + $testo) }
@@ -6346,7 +6367,7 @@ function Guarda {
                 }
                 elseif ($s.B.Tipo -ne 'nr') { $s.B.Tipo = 'nr'; $s.B.NrDal = $x.BloccoDal; $s.B.Attesa = $null; if ($x.BloccoDal -lt $s.B.Inizio) { $s.B.Inizio = $x.BloccoDal }; $s.B.Motivo = 'la finestra del programma non risponde' + $(if ($s.B.Segnalato) { ' (segnalato alla cassa)' } else { '' }) }
             }
-            if ($s.B) { Segui $s }
+            if ($s.B) { Segui $s } elseif ($s.Apri) { ProvaPila $s $ora }
             $s.UltAttese = @(Attese)
         }
         # 3) toccano ma sullo schermo non succede niente (bloccata senza "Non risponde")

@@ -47,7 +47,7 @@ class Cassa : Form {
     P("POS muto", () => { Pos("127.0.0.51", sec + 10); t.Text = "pos muto"; });
     P("POS spento", () => { try { Pos("192.0.2.10", 5); } catch { } t.Text = "pos spento"; });
     P("Blocco interno", () => { Thread.Sleep(sec * 1000); t.Text = "ok"; });
-    P("Ciclo", () => { var f = DateTime.Now.AddSeconds(sec); while (DateTime.Now < f) { } t.Text = "ok"; });
+    P("Ciclo", () => { var f = DateTime.Now.AddSeconds(sec); double z = 0; while (DateTime.Now < f) for (int i = 1; i < 300000; i++) z += 1.0 / i; t.Text = z > 0 ? "ok" : ""; });
     P("Viva ma ferma", () => { Enabled = false; var f = DateTime.Now.AddSeconds(sec + 20); while (DateTime.Now < f) { Application.DoEvents(); Thread.Sleep(50); } Enabled = true; BackColor = Color.LightYellow; t.Text = "ok"; });
     P("Errore POS", () => { MessageBox.Show("Errore di comunicazione con il POS (timeout)", "TS Retail", MessageBoxButtons.OK, MessageBoxIcon.Error); });
     P("Articolo sconosciuto", () => { MessageBox.Show("Articolo non trovato: codice non valido 8001234567890", "TS Retail"); });

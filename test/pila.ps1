@@ -65,7 +65,7 @@ if ($x) { $r = Rapporto $x; Controlla 'foto dei tocchi anche per gli errori' ((T
 Tasto 0x0D; Start-Sleep 2; $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
 
 Titolo '6) chiusa da Task Manager mentre era ferma'
-$c = Cassa 60; Start-Sleep 38; Clic $c.B['Blocco interno']; Start-Sleep 11
+$c = Cassa 60; Start-Sleep 135; Clic $c.B['Blocco interno']; Start-Sleep 11
 Start-Process taskmgr.exe; Start-Sleep 7; Stop-Process -Id $c.P.Id -Force
 $x = Atteso 'chiusa a mano' 60 'BLOCCO CHIUSO A MANO' 'TS RETAIL' ('Era nella funzione ' + $suo + ': ' + $pausa)
 Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -86,6 +86,7 @@ if ($x) { Controlla 'nel verdetto del POS niente funzione' ($x.Testo -notmatch '
 Dentro '32 bit, POS' $x 'aspettava una risposta dalla rete' 'Cassa\.Pos'
 $c.P.CloseMainWindow() | Out-Null; Start-Sleep 6
 
+Controlla 'lettura di prova con la cassa che va' ((Registro 'prova: funzioni di CassaFinta.* lette, in') -ge 1)
 Titolo '8) libreria rovinata: il rapporto si fa lo stesso, poi la riscarica'
 Set-Content $dll 'rovinata'; $c = Cassa; Start-Sleep 38; Clic $c.B['Blocco interno']
 $x = Atteso 'senza funzione' 60 'BLOCCO' 'TS RETAIL' 'era fermo da solo'
