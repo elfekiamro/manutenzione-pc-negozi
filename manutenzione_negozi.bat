@@ -4969,6 +4969,15 @@ function AggiornaAttesa($b) {
     $a = $b.Attesa
     if (-not $a) { return }
     $fine = $(if ($b.Fine) { $b.Fine.AddSeconds(1) } else { Get-Date })
+    # dopo la risposta ha mandato un altra domanda sullo stesso collegamento: non stava aspettando questa (es. lo stato chiesto ogni secondo in sottofondo). La tolgo e riguardo
+    if ($a.Cosa -eq 'risposta' -and $a.Tipo -in 'STAMPANTE', 'PAYPOD', 'ALTRO', 'RETE' -and $a.Min -le 1) {
+        $ris = $false
+        foreach ($f in [RegNet]::Fatti($a.Dal, $fine)) {
+            if ($f.Testo -or $f.Ip -ne $a.Ip -or $f.Locale -ne $a.Locale) { continue }
+            if ($ris -and $f.Out -gt 0 -and $f.Da -gt $a.Dal.AddSeconds(0.3)) { $b.Attesa = $null; return }
+            if ($f.In -gt 0 -and $f.A -gt $a.Dal) { $ris = $true }
+        }
+    }
     if ([RegNet]::Nomi.ContainsKey($a.Ip) -or $a.Min -gt 1) {
         $min = $a.Min; if ($a.Tipo -eq 'POS') { $min = 40 }
         # stampante: le risposte allo stato, chiesto di continuo su un altro collegamento, non sono la risposta allo scontrino
@@ -5604,6 +5613,7 @@ function Uscita($s, $tm, $tmVecchio) {
     if ($crash) { } elseif ($null -ne $cod -and $cod -lt -1 -and $cod -ne -805306369) { $crash = 'codice ' + ('0x{0:X8}' -f $cod) }
     $daWindows = ($cod -eq -805306369)   # chiuso dalla finestra di Windows "il programma non risponde"
     $aMano = $tm -or $daWindows -or $cod -eq -1
+    if ($s.B) { if ([RegNet]::Esatto) { [void][RegEtw]::Aspetta(6000) }; AggiornaAttesa $s.B }
     # si chiude normalmente (fine giornata: salva e chiude): la finestra ferma per un po mentre si chiude non e un problema
     if ($s.B -and $s.B.Tipo -eq 'nr' -and -not $crash -and -not $aMano -and $cod -eq 0 -and -not $s.B.Segnalato -and ($quando - $s.B.Inizio).TotalSeconds -lt 40 -and -not ($s.B.Attesa -and $s.B.Attesa.Tipo -in 'POS', 'STAMPANTE', 'PAYPOD', 'RETE', 'ALTRO' -and -not (SoloSfondo $s.B.Attesa.Ip $s.B.Inizio $quando $s.Nato ($s.B.Attesa.Tipo -eq 'POS')))) { Annulla $s; return }
     if (-not $s.B) {
