@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 :: Versione del file: cambia a ogni modifica, cosi sai cosa c'e su ogni PC
-set "VERSIONE=30/12/2026-9"
+set "VERSIONE=30/12/2026-10"
 title Manutenzione PC negozi
 set "CARTELLA_BAT=%~dp0"
 
@@ -6437,7 +6437,7 @@ function NotaAperta { $m = $null; try { if ([System.Threading.Mutex]::TryOpenExi
 $lasciati = New-Object System.Collections.ArrayList; $posMuti = @{}; $filePosOk = Join-Path $dir 'pos_con_esito.txt'; $posOk = @(Get-Content -LiteralPath $filePosOk)
 function GuardaLasciati {
     $x = $null; while ([RegNet]::Lasciati.TryDequeue([ref]$x)) { [void]$lasciati.Add($x) }
-    if (-not $lasciati.Count) { return }
+    if (-not $lasciati.Count -and $giro % 100) { return }   # (quali POS mandano un esito lo guardo una volta al minuto, e quando serve)
     foreach ($ip in @([RegNet]::ConEsito())) { if ($posOk -notcontains $ip -and (ChiE $ip 0).Tipo -eq 'POS') { $script:posOk += $ip; Add-Content -LiteralPath $filePosOk -Value $ip } }
     foreach ($l in @($lasciati)) {
         $s = $aperte[[int]$l.Pid]; if ($s -and $s.B) { continue }   # sto seguendo un blocco: quando finisce vedo se lo racconta gia lui

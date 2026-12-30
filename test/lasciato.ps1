@@ -21,6 +21,7 @@ $vendita = '^torna alla vendita '; $manca = 'TS RETAIL, NON HA ASPETTATO IL POS'
 Titolo '1) il POS risponde subito: pagamento normale'
 $c = Apri17 60; $null = @(Nuove 1); Paga '127.0.0.57'; Start-Sleep 24
 Controlla 'pagato' ((Casella2) -match '^pagato ') (Casella2); Controlla 'niente da segnare' (@(Nuove 4).Count -eq 0)
+for ($i = 0; $i -lt 90 -and @(Get-Content "$blocchi\pos_con_esito.txt") -notcontains '127.0.0.57'; $i++) { Start-Sleep 1 }; Controlla 'ricorda che questo POS un esito lo manda' (@(Get-Content "$blocchi\pos_con_esito.txt") -contains '127.0.0.57') ("dopo $i secondi")
 
 Titolo '2) il POS dice "ricevuto" dopo 2,6 secondi: TS Retail ne aspetta 1,5'
 Paga '127.0.0.57'; Controlla 'la cassa e tornata alla vendita' ((Casella2) -match $vendita) (Casella2)
