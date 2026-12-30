@@ -5687,7 +5687,8 @@ function ScriviPila($id, $tid, $file) {
             if ($k) { Start-Sleep -Milliseconds 30; $rt.Flush() }
             $t = @($rt.Threads | Where-Object { $_.IsAlive -and $_.OSThreadId -eq $tid })[0]; if (-not $t) { break }
             $g = @(Funzioni $t); if ($g.Count -gt $f.Count) { $f = $g; $ora = Get-Date }
-            if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait' -or ($k -ge 5 -and $f.Count -and -not (Libero $f))) { break }
+            if (-not $f.Count) { continue }   # (a volte una lettura torna vuota, anche se il thread aspetta)
+            if ([string]((Get-Process -Id $id).Threads | Where-Object { $_.Id -eq $tid }).ThreadState -eq 'Wait' -or ($k -ge 5 -and -not (Libero $f))) { break }
         }
         if ($f.Count) { $r.Add('O|' + $ora.ToString('yyyy-MM-dd HH:mm:ss.fff')); $r.Add('T|' + $tid + '|finestra'); foreach ($d in $f | Select-Object -First 90) { $r.Add('F|' + $d) }
             # con chi sta parlando in rete: serve per sbloccarlo senza chiuderlo
